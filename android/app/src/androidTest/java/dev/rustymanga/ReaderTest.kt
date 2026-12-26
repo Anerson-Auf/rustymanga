@@ -57,7 +57,7 @@ class ReaderTest {
         org.junit.Assume.assumeTrue(account == "guest" || account == "yes" || account == "next")
         val m = model()
         val title = uniffi.rustymanga_mobile.Title("mangabuff", "/manga/laki-miya", "Лаки Мия",
-            null, null, "https://mangabuff.ru/", null, null)
+            null, null, "https://mangabuff.ru/", null, null, null)
         ui.runOnIdle { m.book(title) }
         ui.waitUntil(35000) { !m.discovering }
         val s = requireNotNull(m.selection)
@@ -144,7 +144,7 @@ class ReaderTest {
         val m = model()
         ui.waitUntil(30000) { !m.searching }
         val naruto = uniffi.rustymanga_mobile.Title("mangalib", "195--naruto", "Наруто",
-            "Naruto", null, "https://mangalib.me/", "Манга", 1999)
+            "Naruto", null, "https://mangalib.me/", "Манга", 1999, null)
         val catalogs = mutableSetOf<List<String>>()
         for ((role, id) in listOf("Издатель" to 165L, "Перевод" to 9L, "Автор и художник" to 74904L)) {
             ui.runOnIdle { m.book(naruto) }
@@ -172,7 +172,7 @@ class ReaderTest {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("arrows") == "yes")
         val m = model()
         val title = uniffi.rustymanga_mobile.Title("mangalib", "195--naruto", "Наруто",
-            "Naruto", null, "https://mangalib.me/", "Манга", 1999)
+            "Naruto", null, "https://mangalib.me/", "Манга", 1999, null)
         ui.runOnIdle { m.book(title) }
         ui.waitUntil(35000) { !m.discovering }
         val s = requireNotNull(m.selection)

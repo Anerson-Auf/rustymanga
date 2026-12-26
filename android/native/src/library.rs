@@ -1,4 +1,36 @@
 use super::*;
+use application::library::Status;
+
+#[derive(uniffi::Record)]
+pub struct WorkInfo {
+    pub title: Title,
+    pub aliases: Vec<String>,
+    pub status: String,
+    pub folders: Vec<String>,
+    pub watch: bool,
+    pub tags: Vec<String>,
+    pub unread: i32,
+    pub fresh: Vec<String>,
+    pub offset: f32,
+    pub last_read: i64,
+    pub continuous: Option<bool>,
+}
+
+#[derive(uniffi::Record)]
+pub struct WorkEdit {
+    pub status: String,
+    pub folders: Vec<String>,
+    pub watch: bool,
+    pub continuous: Option<bool>,
+}
+
+#[derive(uniffi::Record)]
+pub struct LocalChapter {
+    pub number: String,
+    pub volume: Option<String>,
+    pub site: String,
+    pub team: Option<String>,
+}
 
 #[derive(uniffi::Record)]
 pub struct Mark {
@@ -10,6 +42,7 @@ pub struct Mark {
 }
 #[derive(uniffi::Record)]
 pub struct Shelf {
+    pub works: Vec<WorkInfo>,
     pub history: Vec<Mark>,
     pub pins: Vec<Mark>,
     pub continuous: bool,
@@ -24,6 +57,28 @@ impl Mobile {
             favorite: b.favorite,
         };
         Shelf {
+            works: lib
+                .collection
+                .works
+                .iter()
+                .map(|w| WorkInfo {
+                    title: Title::from_item(w.item.clone(), &self.registry),
+                    aliases: w
+                        .aliases
+                        .iter()
+                        .map(|id| format!("{}:{}", id.source.as_str(), id.external_id))
+                        .collect(),
+                    status: w.status.label().into(),
+                    folders: w.folders.clone(),
+                    watch: w.watch,
+                    tags: w.tags.clone(),
+                    unread: w.unread as i32,
+                    fresh: w.fresh.clone(),
+                    offset: w.offset,
+                    last_read: w.last_read as i64,
+                    continuous: w.reader.as_ref().map(|r| r.continuous),
+                })
+                .collect(),
             history: lib.history.iter().map(map).collect(),
             pins: lib.pins.iter().map(map).collect(),
             continuous: lib.continuous,
@@ -40,6 +95,83 @@ impl Mobile {
 }
 #[uniffi::export]
 impl Mobile {
+    pub fn edit_work(&self, title: Title, edit: WorkEdit) -> Result<Shelf, Failure> {
+        let status = Status::ALL
+            .into_iter()
+            .find(|s| s.label() == edit.status)
+            .ok_or(Failure::Storage)?;
+        self.change(|lib| {
+            let w = lib.work_mut(&title.item());
+            w.status = status;
+            w.watch = edit.watch;
+            if !w.watch {
+                w.fresh.clear();
+            }
+            w.folders.clear();
+            for name in edit.folders {
+                if !w
+                    .folders
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(name.trim()))
+                {
+                    w.toggle_folder(&name);
+                }
+            }
+            w.reader = edit
+                .continuous
+                .map(|continuous| application::library::ReaderOptions {
+                    continuous,
+                    ..Default::default()
+                });
+        })
+    }
+    pub fn inspect_book(&self, volume: Arc<Volume>, tags: Vec<String>) -> Result<Shelf, Failure> {
+        self.change(|lib| {
+            let item = volume.title.item();
+            lib.track(&item, &volume.book);
+            if !tags.is_empty() {
+                lib.work_mut(&item).tags = tags;
+            }
+        })
+    }
+    pub fn local_volume(&self, title: Title, saved: Vec<LocalChapter>) -> Arc<Volume> {
+        let chapters = saved
+            .into_iter()
+            .map(|row| {
+                let translation = domain::Translation {
+                    team: row.team,
+                    external_id: String::new(),
+                    locked: false,
+                };
+                let chapter = Arc::new(domain::Chapter {
+                    manga_id: MangaId {
+                        source: SourceId::new(row.site),
+                        external_id: String::new(),
+                    },
+                    external_id: String::new(),
+                    title: None,
+                    volume: row.volume.clone(),
+                    number: row.number.clone(),
+                    translations: vec![translation.clone()],
+                });
+                reader::Entry {
+                    number: row.number,
+                    volume: row.volume,
+                    editions: vec![reader::Edition {
+                        chapter,
+                        translation,
+                    }],
+                }
+            })
+            .collect();
+        Arc::new(Volume {
+            title,
+            book: Book {
+                chapters,
+                ..Default::default()
+            },
+        })
+    }
     pub fn mode(&self, continuous: bool) -> Result<Shelf, Failure> {
         self.change(|lib| lib.continuous = continuous)
     }
@@ -79,7 +211,7 @@ impl Mobile {
         index: i32,
         edition: i32,
         page: i32,
-        continuous: bool,
+        offset: f32,
         pin: bool,
     ) -> Result<Shelf, Failure> {
         let item = volume.title.item();
@@ -92,7 +224,7 @@ impl Mobile {
             .editions
             .get(edition as usize)
             .ok_or(Failure::Unavailable)?;
-        if page < 0 {
+        if page < 0 || !offset.is_finite() {
             return Err(Failure::Unavailable);
         }
         self.change(|lib| {
@@ -108,11 +240,24 @@ impl Mobile {
                 preferred: Some(selected.identity()),
                 favorite: previous.is_some_and(|b| b.favorite),
             };
-            if previous.is_none_or(|b| b.number != mark.number || b.volume != mark.volume) {
+            let offline = selected.chapter.external_id.is_empty()
+                && selected.chapter.manga_id.external_id.is_empty();
+            if !offline
+                && previous.is_none_or(|b| b.number != mark.number || b.volume != mark.volume)
+            {
                 lib.track(&item, &volume.book);
             }
-            lib.continuous = continuous;
-            lib.track_page(&item, &volume.book, index as usize, page as usize, 0.);
+            let remaining = lib.work(&item.id).map(|w| w.unread);
+            lib.track_page(
+                &item,
+                &volume.book,
+                index as usize,
+                page as usize,
+                offset.clamp(0., 1.),
+            );
+            if offline && let Some(count) = remaining {
+                lib.work_mut(&item).unread = count;
+            }
             if pin {
                 if let Some(i) = lib.pins.iter().position(|b| {
                     b.matches(&item.id, &mark.number, mark.volume.as_deref(), mark.page)

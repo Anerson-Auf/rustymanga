@@ -305,7 +305,6 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
 
     fun save(pin: Boolean = false) {
         val r = reading ?: return
-        val mode = continuous
-        write { core.progress(r.selection.volume, r.row.index, r.pages.edition, r.page, mode, pin) }
+        write { core.progress(r.selection.volume, r.row.index, r.pages.edition, r.page, 0f, pin) }
     }
 }
