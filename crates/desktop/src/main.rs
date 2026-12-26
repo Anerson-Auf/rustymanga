@@ -359,11 +359,6 @@ fn main() {
                     shell.restore_tabs();
                     shell.home(1, cx);
                     shell.schedule_feed(cx);
-                    #[cfg(windows)]
-                    if shell.library.collection.tray {
-                        shell.library.collection.tray =
-                            shell.tray.as_ref().is_some_and(|t| t.enable(true));
-                    }
                     window.on_next_frame({
                         let weak = cx.weak_entity();
                         move |_, cx| {

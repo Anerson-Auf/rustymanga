@@ -137,23 +137,25 @@ impl Tray {
             let restart = RegisterWindowMessageW(w!("TaskbarCreated"));
             (SetWindowSubclass(hwnd as _, Some(events), ID, restart as usize) != 0)
                 .then_some(Self(hwnd))
+                .filter(|tray| tray.enable())
         }
     }
-    pub fn enable(&self, value: bool) -> bool {
+    fn enable(&self) -> bool {
         let hwnd = self.0 as HWND;
         unsafe {
-            if value {
-                register(hwnd) && SetPropW(hwnd, ENABLED, hwnd) != 0
-            } else {
-                RemovePropW(hwnd, ENABLED);
-                Shell_NotifyIconW(NIM_DELETE, &data(hwnd));
-                true
+            if !register(hwnd) {
+                return false;
             }
+            if SetPropW(hwnd, ENABLED, hwnd) == 0 {
+                Shell_NotifyIconW(NIM_DELETE, &data(hwnd));
+                return false;
+            }
+            true
         }
     }
     #[cfg(debug_assertions)]
     pub fn probe(&self, cx: &mut crate::Cx) {
-        assert!(self.enable(true));
+        assert!(!unsafe { GetPropW(self.0 as HWND, ENABLED) }.is_null());
         let id = self.0;
         cx.spawn(async move |_, cx| {
             use std::time::Duration;

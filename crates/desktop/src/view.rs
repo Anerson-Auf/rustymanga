@@ -73,7 +73,7 @@ impl Shell {
         let mut bar = row()
             .px_4()
             .py_1()
-            .bg(rgb(RAISED))
+            .bg(rgb(PANEL))
             .flex_shrink_0()
             .justify_end();
         let close = btn("close-update", "Закрыть", false).on_click(cx.listener(|s, _, _, cx| {
@@ -81,7 +81,16 @@ impl Shell {
             cx.notify()
         }));
         match &self.update {
-            Update::Idle => {}
+            Update::Idle => {
+                bar = bar
+                    .child(label(format!("RustyManga {}", updates::CURRENT)))
+                    .child(
+                        btn("updates", "Проверить обновления", false)
+                            .h(px(24.))
+                            .text_size(px(13.))
+                            .on_click(cx.listener(|s, _, _, cx| s.check_update(true, cx))),
+                    );
+            }
             Update::Checking => bar = bar.child(label("Проверяем обновления…")),
             Update::Offer(v) => {
                 let later = v.clone();
@@ -130,7 +139,7 @@ impl Shell {
                     })),
                 )
             }
-            Update::Message(m) => bar = bar.child(label(m.clone())).child(close),
+            Update::Message(m) => bar = bar.child(label(m.clone()).min_w_0()).child(close),
         }
         bar
     }
@@ -1322,9 +1331,6 @@ impl Render for Shell {
                 cx.stop_propagation();
             }))
             .when(!self.conceal(), |b| b.child(self.tabs(cx)))
-            .when(!matches!(self.update, Update::Idle), |b| {
-                b.child(self.update_bar(cx))
-            })
             .when(
                 self.save_error.load(std::sync::atomic::Ordering::Relaxed),
                 |b| {
@@ -1335,6 +1341,10 @@ impl Render for Shell {
                 },
             )
             .child(body)
+            .when(
+                self.active.is_none() || (!self.conceal() && !matches!(self.update, Update::Idle)),
+                |b| b.child(self.update_bar(cx)),
+            )
             .when_some(self.menu.as_ref(), |b, menu| {
                 b.child(self.menu_view(menu, w.viewport_size(), cx))
             })

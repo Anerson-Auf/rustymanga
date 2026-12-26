@@ -172,26 +172,6 @@ impl Shell {
                     .child(
                         row()
                             .flex_wrap()
-                            .when(cfg!(windows), |r| {
-                                r.child(
-                                    btn("tray", "Закрывать в трей", self.library.collection.tray)
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            #[cfg(windows)]
-                                            {
-                                                let next = !s.library.collection.tray;
-                                                if s.tray.as_ref().is_some_and(|t| t.enable(next)) {
-                                                    s.library.collection.tray = next;
-                                                    s.persist(cx)
-                                                } else {
-                                                    s.account_status = Some(
-                                                        "Не удалось создать значок в трее".into(),
-                                                    );
-                                                    cx.notify()
-                                                }
-                                            }
-                                        })),
-                                )
-                            })
                             .child(
                                 btn("blur", "Фон обложки", self.library.collection.backdrop)
                                     .on_click(cx.listener(|s, _, _, cx| {
@@ -231,17 +211,6 @@ impl Shell {
                             )
                         },
                     )
-                    .when(matches!(self.update, Update::Idle), |b| {
-                        b.child(
-                            row()
-                                .child(label(format!("RustyManga {}", updates::CURRENT)))
-                                .child(
-                                    btn("updates", "Проверить обновления", false).on_click(
-                                        cx.listener(|s, _, _, cx| s.check_update(true, cx)),
-                                    ),
-                                ),
-                        )
-                    })
                     .when_some(self.account_status.clone(), |b, text| b.child(label(text))),
             );
         }
