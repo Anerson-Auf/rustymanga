@@ -42,13 +42,35 @@ private val mangaColors = darkColorScheme(
     background = Bg, surface = Bg, surfaceContainer = Panel, onBackground = TextMain,
     onSurface = TextMain, onSurfaceVariant = Muted, primary = Link,
     primaryContainer = Color(0xff1d2b48), onPrimaryContainer = Link,
+    surfaceContainerHigh = Panel,
+    secondaryContainer = Color(0xff23365a), onSecondaryContainer = Color(0xffb6d2ff),
     outlineVariant = Color(0xff30323b)
 )
 
 class MainActivity : ComponentActivity() {
+    private var target by mutableStateOf<String?>(null)
+    var onVolume: ((Int) -> Unit)? = null
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        target = intent.getStringExtra("open")
+    }
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val move = onVolume
+        val delta = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> -1
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+            else -> 0
+        }
+        if (move != null && delta != 0) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) move(delta)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) target = intent.getStringExtra("open")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(0xff111216.toInt())
@@ -56,6 +78,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = mangaColors) {
                 val model: MangaModel = viewModel()
+                LaunchedEffect(target, model.shelf != null) {
+                    if (model.shelf != null) target?.let { model.resumeLink(it); target = null }
+                }
+                androidx.lifecycle.compose.LifecycleResumeEffect(model) {
+                    if (model.shelf != null && model.reading == null) model.refresh()
+                    onPauseOrDispose { if (model.reading != null) model.save() }
+                }
                 UpdateDialog(model)
                 val snackbar = remember { SnackbarHostState() }
                 val reading = model.reading
@@ -158,6 +187,9 @@ fun Cover(item: Title, modifier: Modifier) {
 }
 
 enum class Glyph(val svg: String) {
+    Download("M12 3 V15 M7 10 L12 15 L17 10 M4 15 V19 Q4 21 6 21 H18 Q20 21 20 19 V15"),
+    Crop("M4 8 H2 M8 4 V2 M8 5 H17 Q19 5 19 7 V16 M22 16 H7 Q5 16 5 14 V2 M16 19 V22"),
+    Stats("M4 20 V13 H7 V20 Z M11 20 V4 H14 V20 Z M18 20 V9 H21 V20 Z"),
     Compass("M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M16.5 7.5 L13.5 13.5 L7.5 16.5 L10.5 10.5Z"),
     Books("M12 6 Q7 3 2 5 L2 19 Q7 17 12 20 Q17 17 22 19 L22 5 Q17 3 12 6 L12 20"),
     History("M3 11 A9 9 0 1 1 5 18 M3 5 L3 11 L9 11 M12 7 L12 12 L16 14"),

@@ -35,6 +35,11 @@ class PageImages(private val app: MangaApp) {
     private val network = Semaphore(3)
     val decode = Semaphore(1)
 
+    suspend fun copyPublic(url: String, referer: String, dest: java.io.File) {
+        open(url, referer).recycle()
+        cache.openSnapshot("$referer\n$url")?.use { it.data.toFile().copyTo(dest) } ?: throw IOException("Cache miss")
+    }
+
     @Suppress("DEPRECATION")
     suspend fun open(url: String, referer: String, privatePage: Boolean = false): BitmapRegionDecoder = withContext(Dispatchers.IO) {
         val key = "$referer\n$url"
@@ -47,6 +52,7 @@ class PageImages(private val app: MangaApp) {
                 }
                 return d
             }
+            if (url.startsWith("offline:") && !privatePage) return@withLock decoder(app.vault.file(url).path)
             if (!privatePage) {
                 val hit = cache.openSnapshot(key)?.use { runCatching { decoder(it.data.toString()) }.getOrNull() }
                 if (hit != null) return@withLock hit

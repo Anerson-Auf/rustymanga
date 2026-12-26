@@ -1,0 +1,167 @@
+package dev.rustymanga
+
+import android.Manifest
+import android.app.*
+import android.app.job.*
+import android.appwidget.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.os.Build
+import android.widget.RemoteViews
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import uniffi.rustymanga_mobile.*
+import java.util.UUID
+
+private const val JobId = 1817
+private val scanLock = Mutex()
+fun MangaApp.canPrefetch(): Boolean {
+    val net = getSystemService(ConnectivityManager::class.java) ?: return false
+    val am = getSystemService(ActivityManager::class.java) ?: return false
+    if (am.isLowRamDevice || net.isActiveNetworkMetered || net.activeNetwork == null) return false
+    val memory = ActivityManager.MemoryInfo()
+    am.getMemoryInfo(memory)
+    return !memory.lowMemory && memory.availMem > memory.threshold * 2
+}
+
+fun schedule(app: MangaApp, shelf: Shelf) {
+    val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
+    if (shelf.works.none { it.watch || app.library.options(it.title.key).auto > 0 } && app.library.following().isEmpty()) {
+        scheduler.cancel(JobId)
+        return
+    }
+    val network = if (app.library.enabled("economy")) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+    @Suppress("DEPRECATION")
+    if (scheduler.getPendingJob(JobId)?.networkType == network) return
+    scheduler.schedule(JobInfo.Builder(JobId, ComponentName(app, LibraryJob::class.java))
+        .setRequiredNetworkType(network)
+        .setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).setPersisted(true)
+        .setPeriodic(6 * 3600000L).build())
+}
+
+class LibraryJob : JobService() {
+    private var task: Job? = null
+    override fun onStartJob(params: JobParameters): Boolean {
+        task = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                withTimeoutOrNull(8 * 60000L) { scan(application as MangaApp) }
+                jobFinished(params, false)
+            } catch (_: Exception) { if (isActive) jobFinished(params, true) }
+        }
+        return true
+    }
+    override fun onStopJob(params: JobParameters): Boolean { task?.cancel(); return true }
+}
+
+private fun fingerprint(row: Row) = row.choices.filterNot { it.locked }.map { it.label }.distinct().sorted()
+private fun versions(rows: List<Row>, old: JSONObject) = old.apply {
+    for (row in rows) {
+        val labels = fingerprint(row)
+        if (labels.isNotEmpty()) put(row.id, org.json.JSONArray((optJSONArray(row.id)?.strings().orEmpty() + labels).distinct()))
+    }
+}
+fun baseline(library: Library, key: String, rows: List<Row>) {
+    if (!library.changes.contains(key)) library.changes.put(key, versions(rows, JSONObject()))
+}
+
+suspend fun scan(app: MangaApp): String = scanLock.withLock {
+    val lib = app.library
+    var count = 0
+    var failed = 0
+    val shelf = app.core.shelf()
+    val targets = shelf.works.filter { it.watch || lib.options(it.title.key).auto > 0 }
+    for (w in targets) {
+        currentCoroutineContext().ensureActive()
+        val key = w.title.key
+        try {
+            val volume = app.core.discover(w.title, object: Preview { override fun update(volume: Volume) { volume.close() } })
+            val rows = volume.rows()
+            if (rows.isEmpty()) { failed++; continue }
+            val old = lib.changes.objectAt(key)
+            val added = if (old.length() == 0) emptyList() else rows.filter { row ->
+                val labels = old.optJSONArray(row.id)?.strings().orEmpty()
+                fingerprint(row).any { it !in labels }
+            }
+            val updated = app.core.inspectBook(volume, emptyList())
+            if (w.watch && updated.work(key)?.watch == true && added.isNotEmpty()) {
+                count += added.size
+                val row = added.first()
+                val label = if (old.has(row.id)) "Новый перевод" else "Новая глава"
+                app.alert(w.title, "$label · ${row.number}" + if (added.size > 1) "  +${added.size - 1}" else "", row)
+                lib.changes.edit().putStringSet("changed:$key", lib.changes.getStringSet("changed:$key",emptySet()).orEmpty() + added.map { it.id }).apply()
+            }
+            lib.changes.put(key, versions(rows, old))
+            val options = lib.options(key)
+            if (options.auto > 0 && app.canPrefetch() && !lib.enabled("economy")) {
+                val mark = updated.history.find { w.contains(it.title.key) }
+                val start = rows.indexOfFirst { mark?.matches(it) == true } + 1
+                app.vault.download(w.title, Selection(volume, rows, emptyList()), rows.drop(start).take(options.auto), options)
+            }
+        } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
+    }
+    for (by in lib.following()) {
+        try {
+            val works = app.core.search(by.site, "", by, 3, emptyList(), 1).titles
+            val known = lib.changes.getStringSet(by.json(), null)
+            if (known != null && known.isNotEmpty()) {
+                val fresh = works.filter { it.key !in known }
+                count += fresh.size
+                fresh.firstOrNull()?.let { app.alert(it, "Новая работа · ${by.name}", null) }
+            }
+            if (works.isNotEmpty()) lib.changes.edit().putStringSet(by.json(),
+                (works.map { it.key } + known.orEmpty()).distinct().take(500).toSet()).apply()
+        } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
+    }
+    when {
+        count > 0 -> "Обновлений · $count"
+        failed > 0 -> "Не все источники ответили"
+        else -> "Новых глав и работ нет"
+    }
+}
+
+private fun Context.openLink(key: String) = PendingIntent.getActivity(this, key.hashCode(),
+    Intent(this, MainActivity::class.java).setAction("dev.rustymanga.READ").putExtra("open", key)
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+private fun MangaApp.alert(title: Title, line: String, row: Row?) {
+    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    val channel = "chapters"
+    manager.createNotificationChannel(NotificationChannel(channel, "Подписки", NotificationManager.IMPORTANCE_DEFAULT))
+    val token = UUID.randomUUID().toString()
+    val prefs = getSharedPreferences("alerts",0)
+    val existing = prefs.all
+    if (existing.size >= 100) prefs.edit().remove(existing.minByOrNull { JSONObject(it.value.toString()).optLong("time") }!!.key).apply()
+    prefs.put(token, JSONObject().put("time",System.currentTimeMillis()).put("book",title.json())
+        .put("number",row?.number).put("volume",row?.volume))
+    val notification = Notification.Builder(this,channel).setSmallIcon(R.drawable.fox)
+        .setContentTitle(title.name).setContentText(line).setAutoCancel(true).setContentIntent(openLink(token)).build()
+    manager.notify(title.key.hashCode(),notification)
+}
+
+class ContinueWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try { widget(context, (context.applicationContext as MangaApp).core.shelf()) }
+            finally { pending.finish() }
+        }
+    }
+}
+fun widget(context: Context, shelf: Shelf) {
+    val manager = AppWidgetManager.getInstance(context)
+    val ids = manager.getAppWidgetIds(ComponentName(context, ContinueWidget::class.java))
+    if (ids.isEmpty()) return
+    val mark = shelf.history.firstOrNull { it.number.isNotEmpty() }
+    val view = RemoteViews(context.packageName, R.layout.continue_widget)
+    if (mark != null) {
+        view.setTextViewText(R.id.book, mark.title.name)
+        view.setTextViewText(R.id.chapter, "Глава ${mark.number} · Стр. ${mark.page + 1}")
+    }
+    view.setOnClickPendingIntent(R.id.resume, context.openLink("recent"))
+    manager.updateAppWidget(ids, view)
+}
