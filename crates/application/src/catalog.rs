@@ -32,8 +32,51 @@ pub fn kind_label(k: &MangaKind) -> &str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+pub enum FacetKind {
+    Genre,
+    Tag,
+}
+
+impl FacetKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Genre => "Жанр",
+            Self::Tag => "Тег",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Facet {
+    pub kind: FacetKind,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FacetFilter {
+    pub facet: Facet,
+    pub excluded: bool,
+}
+
+impl Facet {
+    pub fn cycle(&self, selected: &mut Vec<FacetFilter>) {
+        match selected.iter().position(|f| f.facet == *self) {
+            None => selected.push(FacetFilter {
+                facet: self.clone(),
+                excluded: false,
+            }),
+            Some(i) if !selected[i].excluded => selected[i].excluded = true,
+            Some(i) => {
+                selected.remove(i);
+            }
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Query {
+    pub facets: Vec<FacetFilter>,
     pub credit: Option<(domain::SourceId, domain::manga::Credit)>,
     pub title: String,
     pub include: Vec<String>,
@@ -65,7 +108,10 @@ impl Query {
         query
     }
     pub fn plain_title(&self) -> bool {
-        !self.title.is_empty() && self.include.is_empty() && self.exclude.is_empty()
+        !self.title.is_empty()
+            && self.facets.is_empty()
+            && self.include.is_empty()
+            && self.exclude.is_empty()
     }
 }
 pub fn suggestions<'a>(input: &str, names: &'a [String]) -> Vec<&'a str> {
@@ -97,6 +143,30 @@ mod tests {
             suggestions("#маг #-сен", &["Сёнэн".into(), "Боевик".into()]),
             ["Сёнэн"]
         );
+    }
+    #[test]
+    fn same_name_different_categories_and_three_states() {
+        let genre = Facet {
+            kind: FacetKind::Genre,
+            name: "Магия".into(),
+        };
+        let tag = Facet {
+            kind: FacetKind::Tag,
+            name: "Магия".into(),
+        };
+        let mut query = Query {
+            title: "Тест".into(),
+            ..Default::default()
+        };
+        genre.cycle(&mut query.facets);
+        tag.cycle(&mut query.facets);
+        assert!(!query.plain_title());
+        assert_eq!(query.facets.len(), 2);
+        tag.cycle(&mut query.facets);
+        assert!(query.facets[1].excluded && !query.facets[0].excluded);
+        tag.cycle(&mut query.facets);
+        assert_eq!(query.facets.len(), 1);
+        assert_eq!(query.facets[0].facet, genre);
     }
     #[test]
     fn hidden_types() {

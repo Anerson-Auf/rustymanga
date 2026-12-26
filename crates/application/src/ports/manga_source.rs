@@ -28,6 +28,9 @@ pub trait MangaSource: Send + Sync {
     fn advanced_search(&self) -> bool {
         false
     }
+    async fn facets(&self) -> SourceResult<Vec<crate::catalog::Facet>> {
+        Ok(vec![])
+    }
     async fn tags(&self) -> SourceResult<Vec<String>> {
         Ok(vec![])
     }
@@ -40,7 +43,14 @@ pub trait MangaSource: Send + Sync {
         if q.plain_title() {
             self.search(&q.title, page).await
         } else {
-            self.catalog(&q.include, page).await
+            let mut genres = q.include.clone();
+            for f in &q.facets {
+                if f.excluded || f.facet.kind != crate::catalog::FacetKind::Genre {
+                    return Err("Источник не поддерживает этот фильтр".into());
+                }
+                genres.push(f.facet.name.clone());
+            }
+            self.catalog(&genres, page).await
         }
     }
     fn referer(&self) -> &'static str {

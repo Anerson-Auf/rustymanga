@@ -2,6 +2,7 @@ use crate::mangalib::dto::{MangaLibChapterContent, MangaLibSearchResponse};
 
 use super::dto::{ApiResponse, MangaLibChapter, MangaLibInfo};
 use super::throttle::send;
+use application::catalog::{Facet, FacetKind};
 use application::ports::{MangaSource, SourceResult};
 use domain::{Chapter, ChapterPage, MangaId, MangaInfo, SearchPage, SourceId, Translation};
 use reqwest::{
@@ -10,11 +11,30 @@ use reqwest::{
 };
 use serde::de::DeserializeOwned;
 
+pub(super) fn facet_param(
+    terms: &[(Facet, u64)],
+    facet: &Facet,
+    excluded: bool,
+) -> SourceResult<(&'static str, u64)> {
+    let name = application::reader::normalized(&facet.name);
+    let (_, id) = terms
+        .iter()
+        .find(|(t, _)| t.kind == facet.kind && application::reader::normalized(&t.name) == name)
+        .ok_or("Неизвестный жанр или тег")?;
+    let key = match (facet.kind, excluded) {
+        (FacetKind::Genre, false) => "genres[]",
+        (FacetKind::Genre, true) => "genres_exclude[]",
+        (FacetKind::Tag, false) => "tags[]",
+        (FacetKind::Tag, true) => "tags_exclude[]",
+    };
+    Ok((key, *id))
+}
+
 pub struct MangaLibSource {
     name: &'static str,
     origin: &'static str,
     client: Client,
-    filters: tokio::sync::OnceCell<Vec<(String, String, u64)>>,
+    filters: tokio::sync::OnceCell<Vec<(Facet, u64)>>,
 }
 
 impl MangaLibSource {
@@ -75,7 +95,7 @@ impl MangaLibSource {
         headers
     }
 
-    async fn terms(&self) -> SourceResult<&Vec<(String, String, u64)>> {
+    async fn terms(&self) -> SourceResult<&Vec<(Facet, u64)>> {
         self.filters
             .get_or_try_init(|| async {
                 #[derive(serde::Deserialize)]
@@ -95,13 +115,23 @@ impl MangaLibSource {
                 )
                 .await?;
                 Ok::<_, application::ports::SourceError>(
-                    [("genres[]", terms.genres), ("tags[]", terms.tags)]
-                        .into_iter()
-                        .flat_map(|(key, list)| {
-                            list.into_iter()
-                                .map(move |term| (term.name, key.to_string(), term.id))
+                    [
+                        (FacetKind::Genre, terms.genres),
+                        (FacetKind::Tag, terms.tags),
+                    ]
+                    .into_iter()
+                    .flat_map(|(key, list)| {
+                        list.into_iter().map(move |term| {
+                            (
+                                Facet {
+                                    name: term.name,
+                                    kind: key,
+                                },
+                                term.id,
+                            )
                         })
-                        .collect(),
+                    })
+                    .collect(),
                 )
             })
             .await
@@ -194,8 +224,16 @@ impl MangaSource for MangaLibSource {
     fn advanced_search(&self) -> bool {
         true
     }
-    async fn tags(&self) -> SourceResult<Vec<String>> {
+    async fn facets(&self) -> SourceResult<Vec<Facet>> {
         Ok(self.terms().await?.iter().map(|t| t.0.clone()).collect())
+    }
+    async fn tags(&self) -> SourceResult<Vec<String>> {
+        Ok(self
+            .terms()
+            .await?
+            .iter()
+            .map(|t| t.0.name.clone())
+            .collect())
     }
     async fn filtered(
         &self,
@@ -252,6 +290,11 @@ impl MangaSource for MangaLibSource {
                 }
             }
         }
+        for selection in &q.facets {
+            let (field, id) =
+                facet_param(self.terms().await?, &selection.facet, selection.excluded)?;
+            request = request.query(&[(field, id)]);
+        }
         for (excluded, tags) in [(false, &q.include), (true, &q.exclude)] {
             for tag in tags {
                 let normalized = application::reader::normalized(tag);
@@ -260,17 +303,13 @@ impl MangaSource for MangaLibSource {
                     "школьная жизнь" => "школа",
                     s => s,
                 };
-                let (_, key, id) = self
+                let (facet, _) = self
                     .terms()
                     .await?
                     .iter()
-                    .find(|(t, _, _)| application::reader::normalized(t) == name)
+                    .find(|(t, _)| application::reader::normalized(&t.name) == name)
                     .ok_or("Неизвестный тег")?;
-                let key = if excluded {
-                    key.replace("[]", "_exclude[]")
-                } else {
-                    key.clone()
-                };
+                let (key, id) = facet_param(self.terms().await?, facet, excluded)?;
                 request = request.query(&[(key, id)]);
             }
         }
