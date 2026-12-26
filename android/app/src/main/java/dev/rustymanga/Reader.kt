@@ -24,9 +24,15 @@ import kotlin.math.*
 @Composable
 fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (Boolean) -> Unit) {
     val urls = r.pages.urls
+    val options = m.options
+    var frame by remember { mutableStateOf(false) }
+    var config by remember { mutableStateOf(false) }
+    if (frame) FrameDialog(m,r) { frame = false }
+    if (config) WorkDialog(m, reader = true) { config = false }
+    ReadingTime(m, r.page, r.fraction)
     val current by rememberUpdatedState(r)
     val show by rememberUpdatedState(controls)
-    val list = key(r.pages, mode) { rememberLazyListState(if (mode) r.page else 0) }
+    val list = remember(r.pages, mode) { LazyListState(if (mode) r.page else 0) }
     val scope = rememberCoroutineScope()
     var zoom by remember(r.pages, mode) { mutableFloatStateOf(1f) }
     var pan by remember(r.pages, mode) { mutableStateOf(Offset.Zero) }
@@ -42,14 +48,15 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
         if (next in urls.indices) go(next)
         else m.step(delta)
     }
-    LaunchedEffect(list) {
-        if (mode) snapshotFlow { list.firstVisibleItemIndex }.collect { m.turn(it) }
+    val activity = LocalContext.current as? MainActivity
+    LaunchedEffect(r.page, m.selection) {
+        if (r.page >= urls.size - 3) { delay(400); m.warm(r) }
     }
 
     val images = (LocalContext.current.applicationContext as MangaApp).pages
     LaunchedEffect(r.pages, r.page, mode) {
         val next = urls.getOrNull(r.page + 1) ?: return@LaunchedEffect
-        if (!mode && !r.privatePage) {
+        if (!mode && !r.privatePage && !m.economy && m.mangaApp.canPrefetch()) {
             delay(550)
             try { images.open(next, r.pages.referer).recycle() } catch (_: Exception) { ensureActive() }
         }
@@ -58,7 +65,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val height = constraints.maxHeight
         val width = constraints.maxWidth
-        val gestures = Modifier.pointerInput(r.pages, mode) {
+        val gestures = Modifier.pointerInput(r.pages, mode, options) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 var dragged = false
@@ -91,14 +98,42 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 when {
                     multi -> Unit
                     !dragged && lastTime - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> menu(!show)
-                    !dragged -> move(1)
-                    horizontal && zoom == 1f && abs(offset.x) > size.width * .15f -> move(if (offset.x < 0) 1 else -1)
+                    !dragged && options.zones == 0 -> move(1)
+                    !dragged && options.zones == 1 -> {
+                        val x = down.position.x / size.width
+                        if (x in .33f.. .67f) menu(!show)
+                        else move(if ((x > .5f) xor options.rtl) 1 else -1)
+                    }
+                    horizontal && zoom == 1f && abs(offset.x) > size.width * .15f -> move(if ((offset.x < 0) xor options.rtl) 1 else -1)
                 }
             }
         }
-        key(r.pages, mode, if (mode) 0 else r.page) {
-            val state = if (mode) list else rememberLazyListState()
-            LazyColumn(state = state, verticalArrangement = Arrangement.Center,
+        key(r.pages, mode, options.trim, options.smart, if (mode) 0 else r.page) {
+            val state = if (mode) list else remember { LazyListState() }
+            val volumeMove by rememberUpdatedState<(Int) -> Unit> { delta ->
+                val scroll = if (delta > 0) state.canScrollForward else state.canScrollBackward
+                if (scroll) scope.launch { state.animateScrollBy(height * .85f * delta) }
+                else move(delta)
+            }
+            DisposableEffect(activity, m.volumeKeys, frame, config, m.failedRow) {
+                if (m.volumeKeys && !frame && !config && m.failedRow == null)
+                    activity?.onVolume = { volumeMove(it) }
+                onDispose { activity?.onVolume = null }
+            }
+            val restore = remember { r.page to r.fraction }
+            var restored by remember { mutableStateOf(restore.second <= 0f) }
+            LaunchedEffect(state, restored) {
+                if (!restored) return@LaunchedEffect
+                snapshotFlow { state.firstVisibleItemIndex to state.isScrollInProgress }.collect { (at, moving) ->
+                    val page = if (mode) at else r.page
+                    if (mode) m.turn(page)
+                    if (!moving && !state.isScrollInProgress) {
+                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
+                        if (item != null && item.size > 0) m.position(page, state.firstVisibleItemScrollOffset.toFloat() / item.size)
+                    }
+                }
+            }
+            LazyColumn(state = state, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize().then(gestures).semantics {
                     onClick("Следующая страница") { move(1); true }
                 }.graphicsLayer {
@@ -106,7 +141,12 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 }) {
                 items(if (mode) urls.size else 1, key = { if (mode) it else r.page }) { i ->
                     val page = if (mode) i else r.page
-                    PageImage(urls[page], r.pages.referer, page, height, width, r.privatePage)
+                    PageImage(urls[page], r.pages.referer, page, height, width, r.privatePage, options, mode) { total ->
+                        if (!restored && page == restore.first) scope.launch {
+                            state.scrollToItem(if (mode) page else 0, (total * restore.second).roundToInt().coerceIn(0,total-1))
+                            restored = true
+                        }
+                    }
                 }
             }
         }
@@ -123,6 +163,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                     Text(m.title?.name.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Caption("${r.row.caption} · ${r.edition.label}")
                 }
+                Tool("Параметры манги", { config = true }) { Icon(Icons.Default.Settings, null) }
                 val pinned = m.shelf?.pins?.any { it.title.key == m.title?.key && it.matches(r.row) && it.page == r.page } == true
                 Tool(if (pinned) "Удалить закладку" else "Добавить закладку", { m.save(pin = true) }) {
                     Symbol(Glyph.Bookmark, if (pinned) Link else TextMain, pinned)
@@ -132,6 +173,9 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(Bg)
                 .padding(horizontal = 16.dp, vertical = 4.dp)) {
                 var value by remember(r.page) { mutableFloatStateOf(r.page.toFloat()) }
+                if (value.roundToInt() != r.page) Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
+                    Thumbnail(m,r,value.roundToInt(),false) { Image(it.asImageBitmap(),"Превью страницы",Modifier.fillMaxHeight()) }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Slider(value, { value = it }, Modifier.weight(1f).semantics { contentDescription = "Страница" },
                         thumb = { Spacer(Modifier.size(14.dp).background(Accent, androidx.compose.foundation.shape.CircleShape)) },
@@ -148,7 +192,8 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Tool("Предыдущая глава", { m.step(-1, true) }) { Symbol(Glyph.Previous) }
-                    TextButton({ m.continuous = !mode; m.saveMode() }) {
+                    Tool("Сохранить кадр", { frame = true }) { Symbol(Glyph.Crop) }
+                    TextButton({ m.edit(m.work.edit().copy(continuous = !mode), m.options) }) {
                         Symbol(if (mode) Glyph.Strip else Glyph.Books)
                         Spacer(Modifier.width(8.dp))
                         Text(if (mode) "Лента" else "Страницы")
