@@ -282,6 +282,18 @@ impl Library {
     }
     pub fn work_mut(&mut self, item: &SearchResult) -> &mut Work {
         let existing = self.link_existing(item);
+        self.ensure_work(item, existing)
+    }
+    /// Synced records already carry their edition IDs. Do not infer identity from their titles.
+    pub fn synced_work_mut(&mut self, item: &SearchResult) -> &mut Work {
+        let existing = self
+            .collection
+            .works
+            .iter()
+            .position(|w| w.matches(&item.id));
+        self.ensure_work(item, existing)
+    }
+    fn ensure_work(&mut self, item: &SearchResult, existing: Option<usize>) -> &mut Work {
         let works = &mut self.collection.works;
         let i = existing.unwrap_or_else(|| {
             works.push(Arc::new(Work {

@@ -5,3 +5,6 @@
 *.jks
 *.keystore
 *.dpapi
+*.rmkey
+*.rmbase
+*.rmsync

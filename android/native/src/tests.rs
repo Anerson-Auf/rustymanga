@@ -11,6 +11,7 @@ fn title() -> Title {
         referer: String::new(),
         kind: Some("Манга".into()),
         year: Some(2024),
+        original: None,
     }
 }
 
@@ -72,15 +73,17 @@ fn shelf_survives_restart_and_pins_keep_their_edition() {
     );
     {
         let app = Mobile::new(path.clone()).unwrap();
+        app.mode(true).unwrap();
         app.favorite(title).unwrap();
-        app.progress(volume.clone(), 0, 1, 7, true, true).unwrap();
-        app.progress(volume.clone(), 0, 1, 8, true, false).unwrap();
-        assert!(app.progress(volume.clone(), 2, 1, 0, false, false).is_err());
+        app.progress(volume.clone(), 0, 1, 7, 0., true).unwrap();
+        app.progress(volume.clone(), 0, 1, 8, 0.375, false).unwrap();
+        assert!(app.progress(volume.clone(), 2, 1, 0, 0., false).is_err());
     }
     let app = Mobile::new(path).unwrap();
     let saved = app.shelf().unwrap();
     assert!(saved.continuous && saved.history[0].favorite);
     assert_eq!(saved.history[0].page, 8);
+    assert_eq!(saved.works[0].offset, 0.375);
     assert_eq!(saved.pins[0].page, 7);
     assert_eq!(
         app.library.lock().unwrap().1.pins[0]
@@ -91,7 +94,7 @@ fn shelf_survives_restart_and_pins_keep_their_edition() {
         "7"
     );
     assert!(
-        app.progress(volume, 0, 1, 7, true, true)
+        app.progress(volume, 0, 1, 7, 0., true)
             .unwrap()
             .pins
             .is_empty()

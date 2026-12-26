@@ -666,6 +666,7 @@ impl Shell {
         mark.favorite = self.library.find(&seed.id).is_some_and(|m| m.favorite) ^ toggle;
         self.library.record(mark);
         self.persist(cx);
+        self.queue_account_sync(cx);
     }
     pub fn persist(&self, cx: &mut Cx) {
         if let Some(save) = &self.save {

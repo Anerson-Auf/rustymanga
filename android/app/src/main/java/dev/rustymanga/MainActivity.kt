@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = mangaColors) {
                 val model: MangaModel = viewModel()
+                UpdateDialog(model)
                 val snackbar = remember { SnackbarHostState() }
                 val reading = model.reading
                 var controls by remember { mutableStateOf(false) }

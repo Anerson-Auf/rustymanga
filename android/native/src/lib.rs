@@ -31,6 +31,7 @@ use std::{
 };
 
 mod library;
+mod sync;
 #[cfg(test)]
 mod tests;
 
@@ -54,6 +55,7 @@ pub struct Title {
     pub referer: String,
     pub kind: Option<String>,
     pub year: Option<i32>,
+    pub original: Option<String>,
 }
 impl Title {
     fn from_item(item: SearchResult, registry: &SourceRegistry) -> Self {
@@ -67,6 +69,7 @@ impl Title {
             referer: referer.into(),
             kind: item.kind.as_ref().map(|k| kind_label(k).to_string()),
             year: item.year.map(|v| v as i32),
+            original: item.original_title,
         }
     }
     fn item(&self) -> SearchResult {
@@ -78,7 +81,7 @@ impl Title {
             title: self.name.clone(),
             english_title: self.english.clone(),
             cover_url: self.cover.clone(),
-            original_title: None,
+            original_title: self.original.clone(),
             rating: None,
             year: self.year.map(|v| v as u32),
             kind: self.kind.as_deref().map(|v| match v {
@@ -124,6 +127,8 @@ impl Byline {
 #[derive(uniffi::Record)]
 pub struct Details {
     pub description: String,
+    pub original: String,
+    pub tags: Vec<String>,
     pub completed: bool,
     pub genres: Vec<String>,
     pub credits: Vec<Byline>,
@@ -135,6 +140,8 @@ pub struct Results {
 }
 #[derive(uniffi::Object)]
 pub struct Mobile {
+    root: std::path::PathBuf,
+    sync_lock: Mutex<()>,
     registry: Arc<SourceRegistry>,
     library: Mutex<(Store, Library)>,
 }
@@ -143,6 +150,8 @@ impl Mobile {
     #[uniffi::constructor]
     pub fn new(directory: String) -> Result<Arc<Self>, Failure> {
         Ok(Arc::new(Self {
+            root: Path::new(&directory).join("links"),
+            sync_lock: Mutex::new(()),
             registry: Arc::new(sources::registry().map_err(|_| Failure::Network)?),
             library: Mutex::new(Store::open(Path::new(&directory)).map_err(|_| Failure::Storage)?),
         }))
@@ -218,6 +227,8 @@ impl Mobile {
             .map_err(|_| Failure::Network)?;
         Ok(Details {
             completed: info.completed,
+            original: info.original_title,
+            tags: info.tags.into_iter().map(|v| v.name).collect(),
             description: info.description.unwrap_or_default(),
             genres: info.genres.into_iter().map(|v| v.name).collect(),
             credits: info
@@ -235,7 +246,12 @@ impl Mobile {
 
     pub async fn discover(&self, title: Title, listener: Box<dyn Preview>) -> Arc<Volume> {
         let item = title.item();
-        let book = reader::discover(self.registry.clone(), &item, |book| {
+        let plan = self
+            .library
+            .lock()
+            .map(|state| state.1.edition_plan(&item.id, &[]))
+            .unwrap_or_default();
+        let book = reader::collect_sources(self.registry.clone(), &item, None, &plan, |book| {
             listener.update(Arc::new(Volume {
                 book,
                 title: title.clone(),
@@ -269,6 +285,7 @@ pub struct Row {
     pub number: String,
     pub volume: Option<String>,
     pub choices: Vec<Choice>,
+    pub heading: Option<String>,
 }
 #[derive(uniffi::Record)]
 pub struct Pages {
@@ -312,6 +329,7 @@ impl Volume {
             .map(|(i, e)| Row {
                 index: i as i32,
                 number: e.number.clone(),
+                heading: e.editions.iter().find_map(|v| v.chapter.title.clone()),
                 volume: e.volume.clone(),
                 choices: e
                     .choices()

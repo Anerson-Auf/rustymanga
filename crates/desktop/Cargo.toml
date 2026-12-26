@@ -1,9 +1,11 @@
 [package]
 name = "rustymanga"
-version = "0.1.10"
+version = "0.1.13"
 edition = "2024"
 
 [dependencies]
+qrcode = { version = "0.14", default-features = false }
+library-bridge = { path = "../bridge" }
 gpui-kit = "=1.0.0"
 application = { path = "../application" }
 domain = { path = "../domain" }

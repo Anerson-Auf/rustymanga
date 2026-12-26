@@ -360,6 +360,7 @@ fn main() {
                         shell.section = Section::Downloads;
                         shell.local(path, None, cx);
                     }
+                    shell.resume_links(cx);
                     shell.restore_tabs();
                     shell.home(1, cx);
                     shell.schedule_feed(cx);

@@ -1274,6 +1274,11 @@ impl Render for Shell {
         for img in self.trash.drain(..) {
             cx.drop_image(img, Some(w))
         }
+        if self.connection.pairing.code.is_some()
+            && (self.section != Section::Sources || self.active.is_some() || !w.is_window_active())
+        {
+            self.hide_pairing();
+        }
         self.dpi = w.scale_factor();
         self.animate(w, cx);
         let width = f32::from(w.viewport_size().width);
@@ -1311,6 +1316,12 @@ impl Render for Shell {
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let key = e.keystroke.key.as_str();
                 let ctrl = e.keystroke.modifiers.control;
+                if key == "escape" && s.connection.pairing.code.is_some() {
+                    s.hide_pairing();
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if key == "escape" && s.editions.tab.take().is_some() {
                     s.editions.cancel();
                     w.focus(&s.focus, cx);

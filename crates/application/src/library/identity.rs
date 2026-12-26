@@ -140,7 +140,7 @@ impl Library {
         }
     }
 
-    pub(crate) fn reconcile(&mut self) -> bool {
+    pub fn reconcile(&mut self) -> bool {
         let works = &mut self.collection.works;
         let mut groups = HashMap::<String, Vec<usize>>::new();
         let mut owners = HashMap::new();
