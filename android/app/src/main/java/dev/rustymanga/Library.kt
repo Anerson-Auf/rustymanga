@@ -74,6 +74,15 @@ class Library(context: Context) {
         put("site", o.site); put("team", o.team); put("stars", o.stars); put("note", o.note)
         put("tags", JSONArray(o.tags)); put("auto", o.auto)
     })
+    fun movePreferences(from: String, to: String) {
+        read.getStringSet(from, null)?.let { old ->
+            read.edit().putStringSet(to, old + read.getStringSet(to, emptySet()).orEmpty()).apply()
+        }
+        changes.getStringSet("changed:$from", null)?.let { old ->
+            changes.edit().putStringSet("changed:$to", old + changes.getStringSet("changed:$to", emptySet()).orEmpty()).apply()
+        }
+        if (!changes.contains(to)) changes.getString(from, null)?.let { changes.edit().putString(to, it).apply() }
+    }
     fun following() = prefs.getStringSet("people", emptySet()).orEmpty().map { it.credit() }
     fun follow(by: Byline) {
         val names = following().map { it.json() }.toMutableSet()

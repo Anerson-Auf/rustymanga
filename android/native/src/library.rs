@@ -47,10 +47,39 @@ pub struct Shelf {
     pub pins: Vec<Mark>,
     pub continuous: bool,
 }
+fn select_card(work: &mut application::library::Work, item: SearchResult) {
+    if item
+        .cover_url
+        .as_deref()
+        .is_none_or(|url| url.trim().is_empty())
+    {
+        return;
+    }
+    if work.item.id != item.id {
+        let Some(alias) = work.aliases.iter_mut().find(|id| **id == item.id) else {
+            return;
+        };
+        *alias = work.item.id.clone();
+    }
+    work.item = item;
+}
+
 impl Mobile {
     fn snapshot(&self, lib: &Library) -> Shelf {
+        let cards: std::collections::HashMap<_, _> = lib
+            .collection
+            .works
+            .iter()
+            .flat_map(|work| work.ids().map(move |id| (id, &work.item)))
+            .collect();
         let map = |b: &Bookmark| Mark {
-            title: Title::from_item(b.item(), &self.registry),
+            title: Title::from_item(
+                cards
+                    .get(&b.id)
+                    .filter(|item| item.cover_url.as_deref().is_some_and(|url| !url.is_empty()))
+                    .map_or_else(|| b.item(), |item| (*item).clone()),
+                &self.registry,
+            ),
             number: b.number.clone(),
             volume: b.volume.clone(),
             page: b.page as i32,
@@ -80,7 +109,14 @@ impl Mobile {
                 })
                 .collect(),
             history: lib.history.iter().map(map).collect(),
-            pins: lib.pins.iter().map(map).collect(),
+            pins: lib
+                .pins
+                .iter()
+                .map(|b| Mark {
+                    title: Title::from_item(b.item(), &self.registry),
+                    ..map(b)
+                })
+                .collect(),
             continuous: lib.continuous,
         }
     }
@@ -95,13 +131,33 @@ impl Mobile {
 }
 #[uniffi::export]
 impl Mobile {
+    pub fn restore_cards(&self, titles: Vec<Title>) -> Result<Shelf, Failure> {
+        self.change(|lib| {
+            for title in titles {
+                let item = title.item();
+                if let Some(work) = lib.work(&item.id)
+                    && work.item.id == item.id
+                    && work
+                        .item
+                        .cover_url
+                        .as_deref()
+                        .is_none_or(|url| url.trim().is_empty())
+                {
+                    select_card(lib.work_mut(&item), item);
+                }
+            }
+        })
+    }
+
     pub fn edit_work(&self, title: Title, edit: WorkEdit) -> Result<Shelf, Failure> {
         let status = Status::ALL
             .into_iter()
             .find(|s| s.label() == edit.status)
             .ok_or(Failure::Storage)?;
         self.change(|lib| {
-            let w = lib.work_mut(&title.item());
+            let item = title.item();
+            let w = lib.work_mut(&item);
+            select_card(w, item);
             w.status = status;
             w.watch = edit.watch;
             if !w.watch {
@@ -266,6 +322,15 @@ impl Mobile {
                 } else {
                     lib.pins.insert(0, mark.clone());
                 }
+            }
+            let work = lib.work_mut(&item);
+            if work
+                .item
+                .cover_url
+                .as_deref()
+                .is_none_or(|url| url.is_empty())
+            {
+                select_card(work, item);
             }
             lib.record(mark);
         })

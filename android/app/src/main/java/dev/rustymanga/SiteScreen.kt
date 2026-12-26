@@ -6,6 +6,8 @@ import android.net.Uri
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -39,6 +41,40 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
     var google by remember { mutableStateOf(false) }
     var checkLogin by remember { mutableStateOf<Job?>(null) }
     var seenGuest by remember { mutableStateOf(false) }
+    var navigation by remember { mutableIntStateOf(0) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    fun fail(message: String) {
+        loading = false
+        failure = message
+    }
+    fun retry() {
+        failure = null
+        problem = null
+        loading = true
+        web?.loadUrl(page.url)
+    }
+    fun browser() {
+        if (allowed == null) return
+        try {
+            CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(page.url))
+        } catch (_: ActivityNotFoundException) {
+            problem = "На устройстве нет доступного браузера."
+        }
+    }
+    LaunchedEffect(navigation, web) {
+        val view = web ?: return@LaunchedEffect
+        if (allowed != "remanga.org") return@LaunchedEffect
+        repeat(8) {
+            delay(2000)
+            if (web !== view || failure != null) return@LaunchedEffect
+            if (Uri.parse(view.url.orEmpty()).secureHost() == allowed &&
+                withTimeoutOrNull(1200) { view.evaluate(SiteReady) } == "true") {
+                loading = false
+                return@LaunchedEffect
+            }
+        }
+        fail("ReManga не показала содержимое страницы. Проверьте соединение или откройте сайт в браузере.")
+    }
     val login = page.url == BuffLogin
     fun close() { m.sitePage = null }
     fun openGoogle() {
@@ -70,14 +106,15 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
     }
     BackHandler {
         val view = web
-        if (google) google = false
+        if (failure != null) close()
+        else if (google) google = false
         else if (view?.canGoBack() == true) view.goBack() else close()
     }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Tool("Закрыть сайт", { close() }) { Icon(Icons.Default.Close, null) }
             SelectionContainer(Modifier.weight(1f)) { Text(host.orEmpty(), maxLines = 1) }
-            Tool("Обновить", { web?.reload() }) { Icon(Icons.Default.Refresh, null) }
+            Tool("Обновить", { if (failure != null) retry() else web?.reload() }) { Icon(Icons.Default.Refresh, null) }
             if (!login && host == allowed && page.row != null && page.selection != null && page.edition != null) {
                 TextButton(enabled = !busy && !loading, onClick = {
                     val view = web ?: return@TextButton
@@ -133,6 +170,8 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                                 }
                             }
                             override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
+                                navigation++
+                                failure = null
                                 checkLogin?.cancel()
                                 host = Uri.parse(url).secureHost()
                                 problem = null
@@ -144,9 +183,16 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                             override fun onPageFinished(v: WebView, url: String) = finished(v, url)
                             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
                                 if (request.isForMainFrame) {
-                                    loading = false
-                                    problem = "Сайт недоступен. Попробуйте обновить страницу."
+                                    fail(when (error.errorCode) {
+                                        ERROR_HOST_LOOKUP, ERROR_CONNECT -> "Нет соединения с сайтом. Проверьте сеть."
+                                        ERROR_TIMEOUT -> "Сайт не ответил вовремя."
+                                        ERROR_FAILED_SSL_HANDSHAKE -> "Не удалось проверить защищённое соединение с сайтом."
+                                        else -> "Не удалось загрузить сайт."
+                                    })
                                 }
+                            }
+                            override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                if (request.isForMainFrame) fail("Сайт вернул ошибку ${response.statusCode}. Попробуйте позже.")
                             }
                         }
                         if (allowed != null) loadUrl(page.url)
@@ -158,9 +204,29 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                     it.stopLoading()
                     it.destroy()
                 })
-            if (loading || busy) Surface(Modifier.align(Alignment.Center), color = Panel, shape = Shape) {
+            failure?.let { message ->
+                Surface(Modifier.fillMaxSize(), color = Bg) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(message)
+                        Spacer(Modifier.height(16.dp))
+                        Button(::retry) { Text("Повторить") }
+                        TextButton(::browser) { Text("Открыть в браузере") }
+                        if (page.row != null) TextButton(::close) { Text("Назад к главе") }
+                    }
+                }
+            }
+            if (failure == null && (loading || busy)) Surface(Modifier.align(Alignment.Center), color = Panel, shape = Shape) {
                 RunningFox()
             }
         }
     }
 }
+
+internal const val SiteReady = """(() => {
+    const body = document.body;
+    if (!body) return false;
+    const text = body.innerText.trim();
+    return text.length > 12 && !/Application error|client-side exception|ERR_[A-Z_]+/i.test(text)
+        && !!body.querySelector('a[href],button,input,[role=button]');
+})()"""
