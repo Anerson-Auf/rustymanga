@@ -89,6 +89,9 @@ fn tiles(pixels: image::RgbaImage) -> Vec<Texture> {
 impl Shell {
     pub fn clear_page(&mut self) {
         self.cancel_sample();
+        self.controls.previous = None;
+        self.controls.seeking = false;
+        self.controls.scrolled = None;
         self.controls.prefetch = None;
         self.controls.next = None;
         self.controls.menu = false;
@@ -351,6 +354,9 @@ impl Shell {
         {
             self.turn(if dy < 0. { -1 } else { 1 }, cx);
             return;
+        }
+        if dy != 0. {
+            self.controls.scrolled = Some(Instant::now())
         }
         let t = self.tab_mut(id).unwrap();
         let changed = t.page != page;

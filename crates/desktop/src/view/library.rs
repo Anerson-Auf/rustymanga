@@ -442,7 +442,7 @@ impl Shell {
         panel
     }
 
-    fn change_work(
+    pub(super) fn change_work(
         &mut self,
         id: usize,
         cx: &mut Cx,

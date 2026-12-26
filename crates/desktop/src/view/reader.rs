@@ -10,6 +10,9 @@ pub(crate) struct Controls {
     pub hiding: bool,
     pub at_edge: bool,
     pub last: Instant,
+    pub seeking: bool,
+    pub previous: Option<(usize, f32, f32)>,
+    pub scrolled: Option<Instant>,
     pub hovering: Option<usize>,
     pub sample: Option<(usize, Texture)>,
     pub preview: Option<Job>,
@@ -28,6 +31,9 @@ impl Default for Controls {
             hiding: false,
             at_edge: false,
             last: Instant::now(),
+            seeking: false,
+            previous: None,
+            scrolled: None,
             hovering: None,
             sample: None,
             preview: None,
@@ -91,13 +97,17 @@ impl Shell {
         self.prefetch_chapter(cx)
     }
     pub fn immersive(&self) -> bool {
-        self.controls.options.auto_hide
+        (self.controls.options.auto_hide || self.controls.hiding)
             && self
                 .tab()
                 .is_some_and(|t| t.reading.is_some() && t.error.is_none() && !t.busy)
     }
     pub fn conceal(&self) -> bool {
-        self.immersive() && self.controls.hiding && !self.controls.menu && self.menu.is_none()
+        self.immersive()
+            && self.controls.hiding
+            && !self.controls.seeking
+            && !self.controls.menu
+            && self.menu.is_none()
     }
     pub fn pointer(&mut self, pos: Point<Pixels>, size: Size<Pixels>, cx: &mut Cx) {
         if !self.immersive() {
@@ -139,7 +149,15 @@ impl Shell {
                     .await;
                 if weak
                     .update(cx, |s, cx| {
+                        if s.controls
+                            .scrolled
+                            .is_some_and(|at| at.elapsed() > Duration::from_millis(650))
+                        {
+                            s.controls.scrolled = None;
+                            cx.notify()
+                        }
                         if !s.controls.hiding
+                            && !s.controls.seeking
                             && s.immersive()
                             && !s.controls.at_edge
                             && s.menu.is_none()
@@ -200,11 +218,18 @@ impl Shell {
             return true;
         }
         match key {
+            "escape" if self.controls.seeking => {
+                self.controls.seeking = false;
+                self.cancel_sample();
+                self.wake(cx);
+                cx.notify()
+            }
             "escape" if self.controls.menu => {
                 self.controls.menu = false;
                 self.wake(cx);
                 cx.notify()
             }
+            "escape" if self.conceal() => self.wake(cx),
             "escape" if w.is_fullscreen() => {
                 w.toggle_fullscreen();
                 self.wake(cx)
@@ -592,6 +617,145 @@ impl Shell {
             self.trash.push(image.image)
         }
     }
+    pub(super) fn toggle_tools(&mut self, cx: &mut Cx) {
+        if self.conceal() {
+            self.wake(cx)
+        } else {
+            self.controls.menu = false;
+            self.controls.hiding = true;
+            self.cancel_sample();
+        }
+        cx.notify();
+    }
+    pub(super) fn move_seek(&mut self, x: Pixels, cx: &mut Cx) {
+        if self.controls.seeking
+            && let Some(n) = self
+                .tab()
+                .and_then(|t| t.reading.as_ref())
+                .map(|r| r.pages.len())
+        {
+            self.preview_at(self.progress_index(x, n), cx)
+        }
+    }
+    fn finish_seek(&mut self, x: Pixels, cx: &mut Cx) {
+        if !std::mem::take(&mut self.controls.seeking) {
+            return;
+        }
+        self.cancel_sample();
+        self.wake(cx);
+        cx.notify();
+        let Some(t) = self.tab() else { return };
+        let Some(r) = &t.reading else { return };
+        let i = self.progress_index(x, r.pages.len());
+        if i == t.page || t.busy {
+            return;
+        }
+        if i.abs_diff(t.page) >= 3 {
+            self.controls.previous = Some((t.page, t.x, t.y));
+        }
+        self.jump_page(i, 0., 0., cx)
+    }
+    fn jump_page(&mut self, i: usize, x: f32, y: f32, cx: &mut Cx) {
+        self.controls.scroll = 0.;
+        self.auto = None;
+        if let Some(t) = self.active.and_then(|id| self.tab_mut(id))
+            && t.reading.as_ref().is_some_and(|r| i < r.pages.len())
+        {
+            t.page = i;
+            t.x = x;
+            t.y = y;
+            self.show_page(cx)
+        }
+    }
+    pub(super) fn jump_back(&self, previous: usize, compact: bool, cx: &mut Cx) -> Stateful<Div> {
+        btn(
+            "undo-seek",
+            if compact {
+                format!("↶  {}", previous + 1)
+            } else {
+                format!("↶  Вернуться · стр. {}", previous + 1)
+            },
+            false,
+        )
+        .when(compact, |b| b.px_1())
+        .aria_label(format!("Вернуться на страницу {}", previous + 1))
+        .tooltip(move |w, cx| {
+            Tooltip::new(format!("Вернуться на страницу {}", previous + 1)).build(w, cx)
+        })
+        .bg(rgb(RAISED))
+        .on_click(cx.listener(|s, _, _, cx| {
+            cx.stop_propagation();
+            if let Some((i, x, y)) = s.controls.previous.take() {
+                s.jump_page(i, x, y, cx)
+            }
+        }))
+    }
+    pub(super) fn chapter_end(&self, t: &Tab, book: &Book, cx: &mut Cx) -> Div {
+        let index = t.chapter;
+        let id = t.id;
+        let mut line = row()
+            .w_full()
+            .flex_shrink_0()
+            .flex_wrap()
+            .justify_center()
+            .bg(rgb(PANEL))
+            .py_1()
+            .gap_1();
+        if let Some(next) = book.chapters.get(index + 1) {
+            line = line.child(
+                btn(
+                    "next-chapter",
+                    format!("Дальше · Глава {}  →", next.number),
+                    true,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if let Some(idx) = s.tab().filter(|t| t.id == id).map(|t| t.chapter) {
+                        s.read(idx + 1, None, false, cx)
+                    }
+                })),
+            );
+        } else {
+            let watch = self.library.work(&t.seed.id).is_some_and(|w| w.watch);
+            line = line
+                .child(
+                    btn(
+                        "notify-next",
+                        if watch {
+                            "✓  Слежу"
+                        } else {
+                            "Уведомить о продолжении"
+                        },
+                        !watch,
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.change_work(id, cx, |w| {
+                            w.watch = !watch;
+                            w.fresh.clear()
+                        })
+                    })),
+                )
+                .child(
+                    btn("read-others", "К начатым", false)
+                        .on_click(cx.listener(|s, _, _, cx| s.switch(Section::History, cx))),
+                );
+        }
+        if let Some(entry) = book.chapters.get(index)
+            && entry.editions.len() > 1
+        {
+            let anchor = entry.editions[0].clone();
+            line = line.child(btn("swap-version", "Перевод", false).on_click(cx.listener(
+                move |s, e: &ClickEvent, _, cx| {
+                    s.menu = Some(tabs::Menu::Versions(
+                        id,
+                        Box::new(anchor.clone()),
+                        e.position(),
+                    ));
+                    cx.notify()
+                },
+            )))
+        }
+        line
+    }
     fn preview_at(&mut self, i: usize, cx: &mut Cx) {
         if self.controls.hovering == Some(i) {
             return;
@@ -609,11 +773,12 @@ impl Shell {
             Priority::Cover
         };
         self.controls.hovering = Some(i);
+        let delay = if self.controls.seeking { 80 } else { 190 };
         let engine = self.images.clone();
         self.controls.preview = Some(self.run(
             cx,
             async move {
-                tokio::time::sleep(Duration::from_millis(230)).await;
+                tokio::time::sleep(Duration::from_millis(delay)).await;
                 if let Some(archive) = archive {
                     let file = tokio::task::spawn_blocking(move || {
                         PageSource::local(archive.read(i).ok()?).ok()
@@ -646,7 +811,7 @@ impl Shell {
         row()
             .id("position")
             .track_scroll(&self.controls.position)
-            .h(px(12.))
+            .h(px(18.))
             .w_full()
             .flex_shrink_0()
             .cursor_pointer()
@@ -658,30 +823,43 @@ impl Shell {
                     .bg(rgb(RAISED))
                     .w_full()
                     .child(
-                        div()
-                            .rounded_full()
-                            .bg(rgb(ACCENT))
-                            .h_full()
-                            .w(relative((t.page + 1) as f32 / n.max(1) as f32)),
+                        div().rounded_full().bg(rgb(ACCENT)).h_full().w(relative(
+                            (self
+                                .controls
+                                .hovering
+                                .filter(|_| self.controls.seeking)
+                                .unwrap_or(t.page)
+                                + 1) as f32
+                                / n.max(1) as f32,
+                        )),
                     ),
             )
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 s.preview_at(s.progress_index(e.position.x, n), cx)
             }))
             .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                if !over {
+                if !over && !s.controls.seeking {
                     s.cancel_sample();
                     cx.notify()
                 }
             }))
-            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                let i = s.progress_index(e.position().x, n);
-                if let Some(t) = s.active.and_then(|id| s.tab_mut(id)) {
-                    t.page = i;
-                    t.x = 0.;
-                    t.y = 0.;
-                    s.show_page(cx)
-                }
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    s.controls.seeking = true;
+                    s.controls.scroll = 0.;
+                    s.auto = None;
+                    s.preview_at(s.progress_index(e.position.x, n), cx);
+                    cx.notify()
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, _, cx| s.finish_seek(e.position.x, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, _, cx| s.finish_seek(e.position.x, cx)),
+            )
     }
 }

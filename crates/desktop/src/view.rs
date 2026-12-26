@@ -603,16 +603,24 @@ impl Shell {
         let mut header = row()
             .child(btn("back", "← Назад", false).on_click(cx.listener(|s, _, _, cx| s.back(cx))))
             .child(
-                div()
+                row()
                     .flex_1()
-                    .truncate()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if t.reading.is_some() {
-                        t.seed.title.clone()
-                    } else {
-                        String::new()
-                    }),
+                    .when_some(self.controls.previous, |b, (page, _, _)| {
+                        b.child(self.jump_back(page, width < 780., cx))
+                    })
+                    .when(
+                        t.reading.is_some() && (self.controls.previous.is_none() || width >= 920.),
+                        |b| {
+                            b.child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t.seed.title.clone()),
+                            )
+                        },
+                    ),
             );
         if let (Some(r), Some(book)) = (&t.reading, &t.book) {
             let pinned = self.pinned(t).is_some();
@@ -822,6 +830,8 @@ impl Shell {
                             / f32::from(bounds.size.width).max(1.);
                         if let Some(delta) = click_direction(relative_x) {
                             s.turn(delta, cx)
+                        } else {
+                            s.toggle_tools(cx)
                         }
                     }
                 }));
@@ -936,28 +946,28 @@ impl Shell {
                         .rounded_lg(),
                 )
             }
-            if continuous
-                && !self.conceal()
-                && t.page + 1 == r.pages.len()
-                && let Some(next) = book.chapters.get(t.chapter + 1)
-                && viewport > 0.
-                && y <= viewport + 1.
-            {
+            let at_end = t.archive.is_none()
+                && !t.busy
+                && t.error.is_none()
+                && t.page + 1 + usize::from(spread) == r.pages.len()
+                && self.pages.contains_key(&(r.pages.len() - 1));
+            if continuous && self.controls.scrolled.is_some() && self.controls.hovering.is_none() {
                 page = page.child(
-                    label(format!("Дальше   ·   Глава {}", next.number))
+                    label(format!("{} / {}", t.page + 1, r.pages.len()))
                         .absolute()
+                        .bottom(px(26.))
                         .right_2()
-                        .bottom_2()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(rgb(PANEL)),
+                        .rounded_md()
+                        .bg(rgba(0x11151cdd))
+                        .text_color(rgb(TXT))
+                        .px_2()
+                        .py_1(),
                 );
             }
             if let Some(i) = self.controls.hovering.filter(|_| !self.conceal()) {
                 let mut tip = col()
                     .absolute()
-                    .bottom_2()
+                    .bottom(px(if overlay { 24. } else { 8. }))
                     .left(px(((i as f32 + 0.5) / r.pages.len() as f32
                         * (available - 150.))
                         .max(0.)))
@@ -983,7 +993,18 @@ impl Shell {
                 .when(show && !overlay, |b| {
                     b.child(col().w(px(270.)).child(self.chapters(t, cx)))
                 })
-                .child(page)
+                .child(
+                    col()
+                        .flex_1()
+                        .when(show && !overlay, |b| b.min_w_0())
+                        .child(page)
+                        .when(at_end && !self.conceal(), |b| {
+                            b.child(
+                                self.chapter_end(t, book, cx)
+                                    .when(overlay, |b| b.mb(px(18.))),
+                            )
+                        }),
+                )
                 .when(show && overlay, |b| {
                     b.child(
                         col()
@@ -1480,6 +1501,7 @@ impl Render for Shell {
             .text_size(px(15.))
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                s.move_seek(e.position.x, cx);
                 s.pointer(e.position, w.viewport_size(), cx)
             }))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.picker_keys(e, w, cx)))
