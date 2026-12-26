@@ -36,7 +36,7 @@ fun mergeTitles(items: List<Title>): List<List<Title>> {
 
 data class Options(
     val rtl: Boolean = false, val trim: Boolean = false, val smart: Boolean = true,
-    val zones: Int = 0, val site: String = "", val team: String = "",
+    val zones: Int = 1, val site: String = "", val team: String = "",
     val stars: Int = 0, val note: String = "", val tags: List<String> = emptyList(),
     val auto: Int = 0
 ) {
@@ -65,7 +65,7 @@ class Library(context: Context) {
     fun enabled(key: String, default: Boolean = false) = prefs.getBoolean(key, default)
     fun toggle(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
     fun options(key: String) = if (!prefs.contains("work:$key")) Options() else prefs.objectAt("work:$key").run {
-        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), optInt("zones"),
+        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), optInt("zones", 1),
             optString("site"), optString("team"), optInt("stars"), optString("note"),
             optJSONArray("tags")?.strings().orEmpty(), optInt("auto"))
     }
@@ -110,7 +110,8 @@ class Library(context: Context) {
         val data = JSONObject(value.toString())
         data.getJSONArray("title").title() to data.getJSONArray("tags").strings()
     }
-    fun related(shelf: Shelf, item: Title? = null): List<Title> {
+    fun related(shelf: Shelf, item: Title) = picks(shelf, item).map { it.first }
+    fun picks(shelf: Shelf, item: Title? = null): List<Pair<Title, List<String>>> {
         val cached = known()
         val library = shelf.works.flatMap { listOf(it.title.key) + it.aliases }.toSet()
         val weights = mutableMapOf<String, Int>()
@@ -122,8 +123,8 @@ class Library(context: Context) {
             }
         } else cached.find { it.first.key == item.key }?.second?.forEach { weights[it] = 1 }
         return cached.filter { (t, _) -> t.key != item?.key && (item != null || t.key !in library) }
-            .map { (title, tags) -> title to tags.sumOf { weights[it] ?: 0 } }
-            .filter { it.second > 0 }.sortedByDescending { it.second }.take(12).map { it.first }
+            .map { (title, tags) -> title to tags.filter { it in weights }.sortedByDescending { weights[it] } }
+            .filter { it.second.isNotEmpty() }.sortedByDescending { (_, tags) -> tags.sumOf { weights.getValue(it) } }.take(12)
     }
     fun record(key: String, millis: Long, date: LocalDate = LocalDate.now()) {
         val id = "$date/$key"

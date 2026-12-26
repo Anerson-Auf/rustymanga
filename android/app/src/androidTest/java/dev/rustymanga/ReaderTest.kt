@@ -121,11 +121,11 @@ class ReaderTest {
 
     @Test fun navigation() {
         model()
-        ui.onNodeWithText("Библиотека").performClick()
+        ui.onAllNodesWithText("Моё").onLast().performClick()
         ui.onNodeWithText("Закладки").performClick()
         capture("library")
         ui.onNodeWithText("История").performClick()
-        ui.onNodeWithText("Обзор").performClick()
+        ui.onNodeWithText("Каталог").performClick()
         ui.onNodeWithContentDescription("Фильтры").performClick()
         ui.onNodeWithText("Применить").assertExists()
         ui.onNodeWithText("Сбросить").performClick()

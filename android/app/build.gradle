@@ -48,6 +48,31 @@ def chapterScript = tasks.register('chapterScript', Sync) {
 android.sourceSets.main.assets.srcDir('build/generated/chapterScript')
 tasks.named('preBuild').configure { dependsOn chapterScript }
 
+def verifier = 'org.rustls:rustls-platform-verifier:0.2.0'
+def verifierResources = configurations.create('verifierResources') {
+    canBeConsumed = false
+    transitive = false
+}
+def trustConfig = tasks.register('trustConfig') {
+    def rules = file('src/main/remanga.xml')
+    def target = layout.buildDirectory.file('generated/trustConfig/res/xml/network_security_config.xml')
+    inputs.file(rules)
+    inputs.files(verifierResources)
+    outputs.file(target)
+    doLast {
+        def config = zipTree(verifierResources.singleFile).matching {
+            include 'res/xml/network_security_config.xml'
+        }.singleFile.getText('UTF-8')
+        def end = '</network-security-config>'
+        if (!config.contains(end)) throw new GradleException('Missing verifier network security rules')
+        def out = target.get().asFile
+        out.parentFile.mkdirs()
+        out.setText(config.replace(end, rules.getText('UTF-8') + end), 'UTF-8')
+    }
+}
+android.sourceSets.main.res.srcDir('build/generated/trustConfig/res')
+tasks.named('preBuild').configure { dependsOn trustConfig }
+
 dependencies {
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation platform('androidx.compose:compose-bom:2024.12.01')
@@ -58,7 +83,8 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     implementation 'io.coil-kt:coil-compose:2.7.0'
-    implementation 'org.rustls:rustls-platform-verifier:0.2.0'
+    implementation verifier
+    add('verifierResources', "${verifier}@aar")
     implementation 'net.java.dev.jna:jna:5.17.0@aar'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
     testImplementation 'junit:junit:4.13.2'

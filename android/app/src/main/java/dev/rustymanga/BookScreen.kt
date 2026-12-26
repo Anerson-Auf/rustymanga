@@ -14,6 +14,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.launch
 
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,7 +34,7 @@ fun BookScreen(m: MangaModel, item: Title) {
     val snapshot = m.selection
     val rows = snapshot?.rows.orEmpty()
     val resume = rows.firstOrNull { mark?.matches(it) == true }
-    val start = resume ?: rows.firstOrNull { row -> row.choices.any { !it.locked } }
+    val start = resume ?: rows.firstOrNull { row -> row.choices.any { !it.locked } } ?: rows.firstOrNull()
     var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
     var ascending by rememberSaveable(item.key) { mutableStateOf(false) }
     var site by rememberSaveable(item.key) { mutableStateOf<String?>(null) }
@@ -42,13 +44,26 @@ fun BookScreen(m: MangaModel, item: Title) {
     val choices = remember(rows) { rows.flatMap { it.choices } }
     val read = remember(mark, rows, m.shelf) { m.library.read.getStringSet(m.workKey, emptySet()).orEmpty() }
     val changed = remember(m.shelf) { m.library.changes.getStringSet("changed:${m.workKey}", emptySet()).orEmpty() }
-    val skipped = remember(rows, mark, read) { rows.takeWhile { mark?.matches(it) == false }.map { it.id }.filterNot { it in read }.toSet() }
+    val skipped = remember(rows, mark, read) { if (read.isEmpty()) emptySet() else rows.takeWhile { mark?.matches(it) == false }.map { it.id }.filterNot { it in read }.toSet() }
     val visible = remember(rows, site, team, ascending, gapsOnly, skipped, changed) {
         rows.mapNotNull { row ->
             if (gapsOnly && row.id !in skipped && row.id !in changed) return@mapNotNull null
             val selected = row.choices.filter { (site == null || site == it.site) && (team == null || team == it.label) }
             if (selected.isEmpty()) null else row.copy(choices = selected)
         }.let { if (ascending) it else it.asReversed() }
+    }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var located by rememberSaveable(item.key) { mutableStateOf<String?>(null) }
+    val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(visible, resume?.id, m.discovering) {
+        if (resume != null && !m.discovering && located != resume.id) {
+            val index = visible.indexOfFirst { it.id == resume.id }
+            if (index >= 0 && !list.isScrollInProgress) {
+                if (located != null || !list.canScrollBackward) list.scrollToItem(index.coerceAtLeast(1))
+                located = resume.id
+            }
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -64,7 +79,15 @@ fun BookScreen(m: MangaModel, item: Title) {
                     tint = if (favorite) Link else TextMain)
             }
         }
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
+        if (collapsed) Row(Modifier.fillMaxWidth().clickable(onClickLabel = "О произведении") {
+            scope.launch { list.scrollToItem(0) }
+        }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(item, Modifier.size(32.dp, 44.dp))
+            Text(item.name, Modifier.weight(1f).padding(horizontal = 10.dp), fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.KeyboardArrowUp, "О произведении")
+        }
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
             item {
                 Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Cover(item, Modifier.fillMaxWidth(.35f).aspectRatio(.70f))
@@ -76,19 +99,8 @@ fun BookScreen(m: MangaModel, item: Title) {
                         details?.let {
                             Text(if (it.completed) "Завершено" else "Выходит", color = Link, fontSize = 14.sp)
                         }
-                        if (start != null) {
-                            Button(onClick = { m.open(start, start = if (resume != null) mark?.page ?: 0 else 0) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xff326adb), contentColor = Color.White),
-                                shape = Shape, contentPadding = PaddingValues(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp))
-                                Text(if (resume == null) "Читать" else "Продолжить · ${resume.number}", maxLines = 2)
-                            }
-                        }
+                        if (resume != null) Caption("Глава ${resume.number} · Стр. ${(mark?.page ?: 0) + 1}", lines = 2)
                     }
-                }
-                details?.let { info ->
-                    BookTerms("Жанры", info.genres, m.choices, false)
-                    BookTerms("Теги", info.tags, m.choices, true)
                 }
                 m.loading?.let { Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(it, Modifier.weight(1f))
@@ -96,12 +108,16 @@ fun BookScreen(m: MangaModel, item: Title) {
                 } }
                 if (expanded) Caption(listOfNotNull(item.english, item.original, details?.original)
                     .distinct().filter { it.isNotBlank() && it != item.name }.joinToString(" · "), lines = 4)
-                if (m.spoilers && !reveal && !details?.description.isNullOrBlank()) {
+                if ((m.spoilers || resume != null) && !reveal && !details?.description.isNullOrBlank()) {
                     TextButton({ reveal = true }) { Text("Показать описание") }
                 } else if (!details?.description.isNullOrBlank()) {
                     Text(details!!.description, Modifier.padding(top = 6.dp).clickable { expanded = !expanded },
                         fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (expanded) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis)
+                }
+                details?.let { info ->
+                    BookTerms("Жанры", info.genres, m.choices, false) { m.alike(item, listOf(it)) }
+                    BookTerms("Теги", info.tags, m.choices, true) { m.alike(item, listOf(it)) }
                 }
                 if (!details?.credits.isNullOrEmpty()) {
                     TextButton(onClick = { participants = true }, contentPadding = PaddingValues(0.dp)) {
@@ -113,11 +129,12 @@ fun BookScreen(m: MangaModel, item: Title) {
                         { Text("Источники · " + choices.distinctBy { it.site }.size) })
                     if (skipped.isNotEmpty() || changed.isNotEmpty()) FilterChip(gapsOnly, { gapsOnly = !gapsOnly },
                         { Text("Пропущено · ${skipped.size}   Новое · ${changed.size}") })
-                    if (!details?.genres.isNullOrEmpty()) AssistChip({
-                        val tag = details!!.genres.first()
-                        m.closeBook(); m.section = Section.Browse; m.byline = null
-                        m.choices = emptyList(); m.query = "#$tag"; m.search()
-                    }, { Text("Похожие · ${details!!.genres.first()}") })
+                    details?.let { info ->
+                        val terms = info.tags.take(2).map { CatalogTerm(it, true) }.ifEmpty {
+                            info.genres.take(2).map { CatalogTerm(it, false) }
+                        }
+                        if (terms.isNotEmpty()) AssistChip({ m.alike(item, terms) }, { Text("Похожие работы") })
+                    }
                 }
                 if (m.related.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -166,17 +183,33 @@ fun BookScreen(m: MangaModel, item: Title) {
                     if (current) Icon(Icons.Default.PlayArrow, "Текущая глава", tint = Link)
                     Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(row.caption, color = if (current) Link else TextMain, fontWeight = FontWeight.SemiBold)
-                        if (!m.spoilers && !row.heading.isNullOrBlank()) Caption(row.heading!!, lines = 2)
+                        if (!m.spoilers && (resume == null || row.id in read) && !row.heading.isNullOrBlank()) Caption(row.heading!!, lines = 2)
                         if (row.id in changed) Text("Обновлено", color = Link, fontSize = 12.sp)
                         if (row.id in skipped) Caption("Пропущено")
-                        Caption(choice.label + if (row.choices.size > 1) "  +${row.choices.size - 1}" else "")
+                        when {
+                            current -> Caption("Стр. ${(mark?.page ?: 0) + 1}")
+                            row.id in read -> Caption("Прочитано")
+                        }
                     }
-                    if (current) Caption("Стр. ${(mark?.page ?: 0) + 1}")
                     if (choice.locked) Icon(Icons.Default.Lock, "Доступ на сайте", tint = Muted)
-                    Tool("Варианты главы ${row.number}", { options = snapshot?.let { row to it } }) { Icon(Icons.Default.MoreVert, null) }
+                    val original = rows[row.index]
+                    TextButton({
+                        options = snapshot?.let { original to it }
+                    }, Modifier.semantics { contentDescription = "Варианты главы ${row.number}" }) {
+                        Text(translations(original.choices.size))
+                    }
                 }
                 HorizontalDivider()
             }
+        }
+        if (start != null) Button({
+            if (start.choices.all { it.locked }) options = snapshot?.let { start to it }
+            else m.open(start, start = if (resume != null) mark?.page ?: 0 else 0)
+        }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+            enabled = m.opening == null, shape = Shape,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xff326adb), contentColor = Color.White)) {
+            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+            Text(if (resume == null) "Начать" else "Продолжить · Глава ${resume.number}", maxLines = 2)
         }
     }
     if (manage) WorkDialog(m) { manage = false }
@@ -213,50 +246,72 @@ fun Picker(label: String, value: String?, list: List<String>, modifier: Modifier
     }
 }
 
+private fun translations(count: Int) = "$count " + when {
+    count % 100 in 11..14 -> "переводов"
+    count % 10 == 1 -> "перевод"
+    count % 10 in 2..4 -> "перевода"
+    else -> "переводов"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection? = m.failedSelection, close: () -> Unit) {
-
-    AlertDialog(onDismissRequest = close, title = { Text(row.caption) },
-        text = {
-            LazyColumn {
-                if (failed) item {
-                    val message = when {
-                        row.choices.none { it.site == "mangabuff" } -> "Глава не открылась. Попробуйте другой перевод или войдите на сайте."
-                        m.buffSignedIn == true -> "Вход выполнен, но MangaBuff не отдал страницы. Проверьте доступ к главе."
-                        else -> "Для главы может потребоваться вход. После входа откроем её в читалке."
+    val page = if (failed) m.failedStart else m.mark?.takeIf { it.matches(row) }?.page ?: 0
+    val preferred = m.options.preferred(row)
+    ModalBottomSheet(onDismissRequest = close, containerColor = Bg, contentColor = TextMain,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            item {
+                Heading(row.caption)
+                if (failed) Caption(when {
+                    row.choices.none { it.site == "mangabuff" } -> "Глава не открылась. Попробуйте ещё раз или выберите другой перевод."
+                    m.buffSignedIn == true -> "MangaBuff не отдал страницы. Проверьте доступ к главе."
+                    else -> "Возможно, нужен вход. После входа попробуем открыть главу в читалке."
+                }, lines = 4)
+            }
+            items(row.choices) { choice ->
+                val selected = preferred == choice.index
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Text(choice.label, fontWeight = FontWeight.Bold)
+                    if (choice.locked) Caption("Доступ ограничен на сайте")
+                    if ((failed || choice.locked) && choice.site == "mangabuff" && choice.link != null && snapshot != null) {
+                        TextButton({
+                            close()
+                            if (m.buffSignedIn == true) m.open(row, choice.index, page, snapshot, profile = true)
+                            else m.sitePage = SitePage(BuffLogin, snapshot, row, choice.index, page)
+                        }) { Text(if (m.buffSignedIn == true) "Читать с аккаунтом" else "Войти в MangaBuff") }
                     }
-                    Caption(message, lines = 4)
-                }
-                if (snapshot?.offline == false && !failed) item {
-                    TextButton({ m.download(row, 1); close() }) { Text("Скачать главу") }
-                }
-                items(row.choices) { choice ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Text(choice.label, fontWeight = FontWeight.Bold)
-                        if ((failed || choice.locked) && choice.site == "mangabuff" && choice.link != null && snapshot != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!choice.locked) TextButton({
+                            close()
+                            m.open(row, choice.index, page, from = snapshot)
+                        }) { Text("Читать") }
+                        choice.link?.let { url ->
                             TextButton({
                                 close()
-                                if (m.buffSignedIn == true) {
-                                    m.open(row, choice.index, if (failed) m.failedStart else 0, snapshot, profile = true)
-                                } else {
-                                    m.sitePage = SitePage(BuffLogin, snapshot, row, choice.index, if (failed) m.failedStart else 0)
-                                }
-                            }) { Text(if (m.buffSignedIn == true) "Читать с аккаунтом" else "Войти в MangaBuff") }
+                                m.sitePage = SitePage(url, snapshot, row, choice.index, page)
+                            }) { Text("На сайте") }
                         }
-                        Row {
-                            if (!choice.locked) TextButton({
-                                close()
-                                m.open(row, choice.index, if (failed) m.failedStart else 0, from = snapshot)
-                            }) { Text("Читать") }
-                            choice.link?.let { url ->
-                                TextButton({
-                                    close()
-                                    m.sitePage = SitePage(url, snapshot, row, choice.index)
-                                }) { Text("На сайте") }
-                            }
+                        if (snapshot?.offline == false && !choice.locked) {
+                            Spacer(Modifier.weight(1f))
+                            TextButton({
+                                val opt = if (selected) m.options.copy(site = "", team = "")
+                                    else m.options.copy(site = choice.site, team = choice.label)
+                                m.edit(m.work.edit(), opt)
+                            }) { Text(if (selected) "✓ Основной" else "Сделать основным") }
                         }
                     }
                 }
+                HorizontalDivider()
             }
-        }, confirmButton = { TextButton(close) { Text("Закрыть") } })
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (snapshot?.offline == false && !failed) {
+                        TextButton({ m.download(row, 1); close() }) { Text("Скачать главу") }
+                    }
+                    TextButton(close) { Text("Закрыть") }
+                }
+            }
+        }
+    }
 }

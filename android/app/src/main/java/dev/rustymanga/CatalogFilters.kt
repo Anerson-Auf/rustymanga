@@ -59,21 +59,27 @@ fun SelectedTerms(choices: List<CatalogChoice>, remove: (CatalogChoice) -> Unit)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BookTerms(label: String, names: List<String>, choices: List<CatalogChoice>, tag: Boolean) {
+fun BookTerms(label: String, names: List<String>, choices: List<CatalogChoice>, tag: Boolean, pick: (CatalogTerm) -> Unit) {
     if (names.isEmpty()) return
-    var expanded by remember(names) { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val sorted = remember(names, choices, tag) {
         val selected = choices.filter { it.term.tag == tag && !it.excluded }.map { it.term.name }
-        names.sortedByDescending { name -> selected.any { name.equals(it, true) } }
+        names.distinct().sortedByDescending { name -> selected.any { name.equals(it, true) } }
     }
-    val visible = if (expanded) sorted else sorted.take(4)
-    val more = if (visible.size == sorted.size) "" else "  +${sorted.size - visible.size}"
-    Row(Modifier.fillMaxWidth().clip(Shape).clickable { expanded = !expanded }.padding(vertical = 5.dp)) {
-        Text(label, Modifier.widthIn(min = 63.dp), color = Link, fontSize = 14.sp)
-        Text(visible.joinToString(", "), Modifier.weight(1f), color = TextMain, fontSize = 14.sp,
-            lineHeight = 19.sp, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-        if (more.isNotEmpty()) Text(more, color = Link, fontSize = 14.sp)
+    val visible = if (expanded) sorted else sorted.take(3)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, Modifier.align(Alignment.CenterVertically), color = Muted, fontSize = 13.sp)
+        visible.forEach { name ->
+            val term = CatalogTerm(name, tag)
+            val match = choices.any { it.term == term && !it.excluded }
+            Text(name, Modifier.align(Alignment.CenterVertically).clip(Shape).background(if (match) Color(0xff23365a) else Panel)
+                .clickable(onClickLabel = "Найти похожие") { pick(term) }.padding(horizontal = 8.dp, vertical = 9.dp),
+                color = if (match) Link else TextMain, lineHeight = 17.sp, fontSize = 13.sp)
+        }
+        if (sorted.size > 3) Text(if (expanded) "Свернуть" else "+${sorted.size - 3}",
+            Modifier.align(Alignment.CenterVertically).clip(Shape).clickable { expanded = !expanded }.padding(9.dp), color = Link, fontSize = 13.sp)
     }
 }
 

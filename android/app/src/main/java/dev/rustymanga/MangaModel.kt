@@ -15,7 +15,7 @@ fun Mark.matches(row: Row) = number == row.number && (row.volume == null || volu
 val Row.caption get() = listOfNotNull(volume?.let { "Том $it" }, "Глава $number").joinToString(" · ")
 
 enum class Section(val label: String) {
-    Browse("Обзор"), Library("Библиотека"), History("История")
+    Home("Главная"), Browse("Каталог"), Library("Моё"), New("Новое")
 }
 
 data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false)
@@ -77,7 +77,9 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshExtras(state: Shelf) {
         people = library.following()
         stored = withContext(Dispatchers.IO) { mangaApp.vault.list() }
-        suggestions = withContext(Dispatchers.Default) { library.related(state) }
+        val picks = withContext(Dispatchers.Default) { library.picks(state) }
+        suggestions = picks.map { it.first }
+        reasons = picks.associate { it.first.key to it.second }
     }
     fun follow(by: Byline) {
         library.follow(by)
@@ -168,7 +170,103 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     private var bookJob: Job? = null
     private var pageJob: Job? = null
     private val writes = Mutex()
-    var section by mutableStateOf(Section.Browse)
+    var section by mutableStateOf(Section.Home)
+    internal var shelfOrder by mutableStateOf<List<ShelfRow>>(ShelfRow.entries)
+    internal data class Category(val completed: Boolean, val genres: Set<String>)
+    private fun Details.category() = Category(completed, (genres + tags).map { it.trim().lowercase() }.toSet())
+    internal var categories by mutableStateOf(emptyMap<String, Category>())
+        private set
+    internal var density by mutableStateOf(Density.Normal)
+    internal var hiddenShelves by mutableStateOf(emptySet<String>())
+    var featured by mutableStateOf(emptyList<Title>())
+        private set
+    var lengths by mutableStateOf(emptyMap<String, Int>())
+        private set
+    var measured by mutableStateOf(emptySet<String>())
+        private set
+    var measuring by mutableStateOf(false)
+        private set
+    private fun checked(key: String, byInfo: Boolean) = if (byInfo) key in categories else key in measured
+    fun canMeasure(byInfo: Boolean) = featured.any { !checked(it.key, byInfo) }
+    var similar by mutableStateOf<Title?>(null)
+        private set
+    private var previous: (() -> Unit)? = null
+    var reasons by mutableStateOf(emptyMap<String, List<String>>())
+        private set
+
+    fun measureBooks(byInfo: Boolean) {
+        if (measuring) return
+        val batch = featured.filterNot { checked(it.key, byInfo) }.take(8)
+        measuring = true
+        viewModelScope.launch {
+            try {
+                for (pair in batch.chunked(2)) coroutineScope {
+                    pair.forEach { book -> launch {
+                        try {
+                            if (byInfo) {
+                                val info = withTimeout(10000) { withContext(Dispatchers.IO) { core.details(book) } }
+                                categories = categories + (book.key to info.category())
+                            } else {
+                                val count = withTimeout(10000) { withContext(Dispatchers.IO) { core.availableChapters(book) } }
+                                lengths = lengths + (book.key to count)
+                                measured = measured + book.key
+                            }
+                        } catch (_: Exception) { ensureActive() }
+                    } }
+                }
+            } finally { measuring = false }
+        }
+    }
+
+    fun alike(book: Title, selected: List<CatalogTerm>) {
+        if (previous == null) {
+            val text = query
+            val old = choices
+            val order = sort
+            val source = byline
+            val list = results
+            val remaining = pending
+            val nextPage = batch
+            val wasLoading = searching
+            val prior = section
+            val oldHidden = hidden
+            val error = catalogError
+            previous = {
+                searchJob?.cancel()
+                section = prior
+                query = text
+                choices = old
+                sort = order
+                hidden = oldHidden
+                byline = source
+                results = list
+                pending = remaining
+                batch = nextPage
+                more = remaining.isNotEmpty()
+                catalogError = error
+                searching = false
+                if (wasLoading) search()
+            }
+        }
+        closeBook()
+        similar = book
+        section = Section.Browse
+        byline = null
+        query = ""
+        choices = selected.distinct().map { CatalogChoice(it, false) }
+        search()
+    }
+
+    fun leaveSimilar() {
+        similar = null
+        previous?.invoke()
+        previous = null
+    }
+
+    fun navigate(page: Section) {
+        if (similar != null) leaveSimilar()
+        section = page
+    }
     var shelf by mutableStateOf<Shelf?>(null)
     var issue by mutableStateOf<String?>(null)
     var initError by mutableStateOf(false)
@@ -225,6 +323,10 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 }
                 continuous = shelf!!.continuous
                 withContext(Dispatchers.IO) { library.prefs.all }
+                val rows = library.prefs.getString("shelfOrder", null).orEmpty().split(", ")
+                shelfOrder = (rows.mapNotNull { name -> ShelfRow.entries.find { it.name == name } } + ShelfRow.entries).distinct()
+                density = Density.entries.find { it.name == library.prefs.getString("density", null) } ?: Density.Normal
+                hiddenShelves = library.prefs.getStringSet("hiddenShelves", emptySet()).orEmpty()
                 economy = library.enabled("economy")
                 hideRead = library.enabled("hideRead")
                 spoilers = library.enabled("spoilers")
@@ -269,6 +371,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val filter = hidden
         val options = CatalogFilters(sort, filter, choices)
         val page = batch
+        val feed = !append && options.choices.isEmpty() && credit == null && term.isBlank() && similar == null
         searching = true
         more = false
         catalogError = false
@@ -291,6 +394,9 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                             }
                             if (r.more) next.add(site)
                             results = results + r.titles.filter { seen.add(it.key) }
+                            if (feed) featured = mergeTitles(results).map { group ->
+                                group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
+                            }
                         } catch (e: Exception) {
                             ensureActive()
                             failed++
@@ -308,7 +414,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
 
     fun browse(by: Byline) {
         closeBook()
-        section = Section.Browse
+        navigate(Section.Browse)
         byline = by
         choices = emptyList()
         query = ""
@@ -330,6 +436,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val info = withContext(Dispatchers.IO) { core.details(item) }
                     details = info
+                    categories = categories + (item.key to info.category())
                     related = withContext(Dispatchers.IO) {
                         library.remember(item, info)
                         library.related(shelf!!, item)
@@ -361,6 +468,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val final = withContext(Dispatchers.Default) { volume.snapshot() }
                 complete = true
                 show(final)
+                lengths = lengths + (item.key to final.rows.count { row -> row.choices.any { !it.locked } })
+                measured = measured + item.key
                 if (work != null) write { core.inspectBook(volume, emptyList()) }
                 if (target != null) issue = "Сохранённая глава недоступна. Выберите другую."
             } catch (e: Exception) {
