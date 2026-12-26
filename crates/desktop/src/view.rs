@@ -310,6 +310,16 @@ impl Shell {
             status = status.child(label(format!("Недоступны · {}", self.failed.join(", "))))
         }
         if self.section == Section::Shelf {
+            if let Some(i) = self.landing.range {
+                if self.shelf_job.is_some() {
+                    status = status.child(label("Проверяем…"))
+                } else if self.more_lengths(i) {
+                    status = status.child(
+                        btn("more-length", "Проверить ещё", false)
+                            .on_click(cx.listener(move |s, _, _, cx| s.by_length(i, true, cx))),
+                    )
+                }
+            }
             status = status.child(
                 btn("return", "К подборкам", false)
                     .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Home, cx))),
@@ -352,6 +362,7 @@ impl Shell {
                     Section::Library => "Добавьте мангу в библиотеку из карточки.",
                     Section::Picks => "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации.",
                     Section::Pins => "Нажмите «Закладка» во время чтения.",
+                    Section::Shelf if self.landing.range.is_some() => "В этой группе нет совпадений. Попробуйте ещё или обновите подборки на главной.",
                     Section::Collections | Section::Shelf => {
                         "Нет доступных тайтлов. Проверьте фильтры или обновите обзор."
                     }

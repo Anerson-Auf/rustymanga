@@ -9,8 +9,32 @@ pub(crate) struct Landing {
     pub catalog_scroll: ScrollHandle,
     pub home_scroll: ScrollHandle,
     selected: Option<domain::MangaId>,
+    lengths: HashMap<domain::MangaId, Option<usize>>,
+    finished: HashMap<domain::MangaId, Option<bool>>,
+    pub range: Option<usize>,
 }
 
+const LENGTHS: [(&str, &str); 3] = [
+    ("На вечер", "На вечер · 1–30 доступных глав"),
+    ("Надолго", "Надолго · от 100 доступных глав"),
+    ("Завершённые", "Завершённые истории"),
+];
+impl Landing {
+    fn measured(&self, i: usize, id: &domain::MangaId) -> bool {
+        if i == 2 {
+            self.finished.contains_key(id)
+        } else {
+            self.lengths.contains_key(id)
+        }
+    }
+    fn matches(&self, i: usize, id: &domain::MangaId) -> bool {
+        match i {
+            0 => matches!(self.lengths.get(id), Some(Some(1..=30))),
+            1 => matches!(self.lengths.get(id), Some(Some(100..))),
+            _ => self.finished.get(id) == Some(&Some(true)),
+        }
+    }
+}
 const MINE: [(Section, &str); 5] = [
     (Section::Library, "Библиотека"),
     (Section::History, "История"),
@@ -537,6 +561,106 @@ impl Shell {
 
         groups.flex_shrink_0()
     }
+    fn candidates(&self) -> Vec<SearchResult> {
+        let mut seen = std::collections::HashSet::new();
+        self.shelves
+            .iter()
+            .flat_map(|s| &s.titles)
+            .chain(self.library.collection.works.iter().map(|w| &w.item))
+            .filter(|t| self.allowed(t) && seen.insert(t.id.clone()))
+            .cloned()
+            .collect()
+    }
+    pub(super) fn more_lengths(&self, i: usize) -> bool {
+        self.candidates()
+            .iter()
+            .any(|t| !self.landing.measured(i, &t.id))
+    }
+    fn matches_length(&self, i: usize) -> Shelf {
+        let titles = self
+            .candidates()
+            .into_iter()
+            .filter(|t| {
+                if i == 2 && self.library.work(&t.id).is_some_and(|w| w.completed) {
+                    return true;
+                }
+                self.landing.matches(i, &t.id)
+            })
+            .collect();
+        Shelf {
+            id: 0,
+            name: LENGTHS[i].1.to_string(),
+            titles,
+        }
+    }
+    pub(super) fn by_length(&mut self, i: usize, more: bool, cx: &mut Cx) {
+        self.landing.range = Some(i);
+        self.shelf_job = None;
+        self.shelf = Some(self.matches_length(i));
+        self.switch(Section::Shelf, cx);
+        if !more && self.count() > 0 {
+            return;
+        }
+        let batch = self
+            .candidates()
+            .into_iter()
+            .filter(|t| !self.landing.measured(i, &t.id))
+            .take(8)
+            .collect::<Vec<_>>();
+        if batch.is_empty() {
+            return;
+        }
+        let registry = self.registry.clone();
+        self.shelf_job = Some(self.run(
+            cx,
+            async move {
+                let check = |item: &SearchResult| {
+                    let id = item.id.clone();
+                    let source = registry.get(&id.source);
+                    async move {
+                        let res = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                            let source = source?;
+                            if i == 2 {
+                                return Some(usize::from(
+                                    source.get_info(&id.external_id).await.ok()?.completed,
+                                ));
+                            }
+                            let ch = source.get_chapters(&id.external_id).await.ok()?;
+                            Some(merge(ch).iter().filter(|row| row.accessible()).count())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        (id, res)
+                    }
+                };
+                let mut found = Vec::new();
+                for pair in batch.chunks(2) {
+                    if let [a, b] = pair {
+                        let (a, b) = tokio::join!(check(a), check(b));
+                        found.extend([a, b]);
+                    } else {
+                        found.push(check(&pair[0]).await)
+                    }
+                }
+                found
+            },
+            move |s, found, cx| {
+                s.shelf_job = None;
+                if i == 2 {
+                    s.landing
+                        .finished
+                        .extend(found.into_iter().map(|(id, n)| (id, n.map(|v| v > 0))))
+                } else {
+                    s.landing.lengths.extend(found)
+                }
+                s.shelf = Some(s.matches_length(i));
+                if s.section == Section::Shelf && s.active.is_none() {
+                    s.refresh_covers(cx)
+                }
+            },
+        ))
+    }
     fn explore(&self, cx: &mut Cx) -> Div {
         let mut line = row().flex_wrap().gap_2();
         for (i, (name, genre)) in [
@@ -571,55 +695,12 @@ impl Shell {
                     })),
             );
         }
-        for (i, (name, min, max)) in [
-            ("На вечер", 1, 10),
-            ("Надолго", 20, usize::MAX),
-            ("Завершённые", 0, usize::MAX),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let titles: Vec<_> = self
-                .library
-                .collection
-                .works
-                .iter()
-                .filter(|w| {
-                    self.allowed(&w.item)
-                        && !matches!(
-                            w.status,
-                            application::library::Status::Finished
-                                | application::library::Status::Dropped
-                        )
-                        && if i == 2 {
-                            w.completed
-                        } else {
-                            w.checked && (min..=max).contains(&w.unread)
-                        }
-                })
-                .map(|w| w.item.clone())
-                .collect();
-            if titles.is_empty() {
-                continue;
-            }
-            let title = match i {
-                0 => "На вечер · 1–10 глав в запасе",
-                1 => "Надолго · от 20 глав в запасе",
-                _ => "Завершённые из библиотеки",
-            };
+        for (i, (name, title)) in LENGTHS.iter().enumerate() {
             line = line.child(
-                btn(("length", i), name, false)
+                btn(("length", i), *name, false)
                     .bg(rgb(RAISED))
-                    .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.shelf_job = None;
-                        s.shelf = Some(Shelf {
-                            id: 0,
-                            name: title.into(),
-                            titles: titles.clone(),
-                        });
-                        s.switch(Section::Shelf, cx)
-                    })),
+                    .tooltip(move |w, cx| Tooltip::new(*title).build(w, cx))
+                    .on_click(cx.listener(move |s, _, _, cx| s.by_length(i, false, cx))),
             );
         }
         col()
@@ -784,10 +865,39 @@ impl Shell {
         }
         home.child(row().flex_shrink_0().justify_center().child(
             btn("refresh", "Обновить подборки", false).on_click(cx.listener(|s, _, _, cx| {
+                s.landing.lengths.clear();
+                s.landing.finished.clear();
                 s.shelves.clear();
                 s.home(1, cx);
                 cx.notify()
             })),
         ))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Landing, SourceId};
+    #[test]
+    fn lengths_exclude_missing_or_locked_only_titles() {
+        let mut l = Landing::default();
+        let id = domain::MangaId {
+            source: SourceId::new("remanga"),
+            external_id: "test".into(),
+        };
+        for (n, short, long) in [
+            (None, false, false),
+            (Some(0), false, false),
+            (Some(1), true, false),
+            (Some(30), true, false),
+            (Some(31), false, false),
+            (Some(99), false, false),
+            (Some(100), false, true),
+        ] {
+            l.lengths.insert(id.clone(), n);
+            assert_eq!((l.matches(0, &id), l.matches(1, &id)), (short, long));
+            assert!(!l.matches(2, &id))
+        }
+        l.finished.insert(id.clone(), Some(true));
+        assert!(l.matches(2, &id))
     }
 }

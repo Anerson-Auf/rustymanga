@@ -44,6 +44,7 @@ impl Shell {
         ));
     }
     pub fn open_shelf(&mut self, index: usize, collection: bool, cx: &mut Cx) {
+        self.landing.range = None;
         self.shelf_job = None;
         let Some(mut data) = (if collection {
             self.collections.get(index)
