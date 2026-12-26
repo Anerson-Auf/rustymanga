@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.imageLoader
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -41,9 +42,13 @@ class ExperienceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("remote") == "yes")
         val m = model()
         val app = m.mangaApp
-        val title = Title("remanga", "shepherd-wizard", "Пастух-архимаг", null,
-            "https://api.remanga.org/media/titles/shepherd-wizard/cover_feb1f9f038c1430f.webp",
-            "https://remanga.org/", "Манхва", null, null)
+        val title = runBlocking {
+            val item = app.core.search("remanga", "Пастух", null, newestWorks, 1)
+                .titles.first { it.slug == "shepherd-wizard" }
+            val details = app.core.details(item)
+            check(details.description.isNotBlank() || details.genres.isNotEmpty())
+            item
+        }
         assertEquals("https://remanga.org/", title.referer)
         val cover = requireNotNull(title.cover)
         ui.runOnIdle {
@@ -73,6 +78,19 @@ class ExperienceTest {
         ui.onNodeWithContentDescription("Выше · " + first.label).performClick()
         ui.onNodeWithText("Готово").performClick()
         ui.runOnIdle { assertEquals(first, m.shelfOrder.first()) }
+    }
+
+    @Test fun moodFilters() {
+        val counts = listOf(null, 0, 1, 30, 31, 99, 100, 101)
+        assertEquals(listOf(1, 30), counts.filter { Mood.Evening.matches(it, null) })
+        assertEquals(listOf(100, 101), counts.filter { Mood.LongRead.matches(it, null) })
+        val fantasy = MangaModel.Category(false, setOf("фэнтези"))
+        val dark = MangaModel.Category(true, setOf("фэнтези", "ужасы"))
+        val comedy = MangaModel.Category(false, setOf("комедия"))
+        val books = listOf(null, comedy, fantasy, dark)
+        assertEquals(listOf(dark), books.filter { Mood.Dark.matches(null, it) })
+        assertEquals(listOf(comedy), books.filter { Mood.Light.matches(null, it) })
+        assertEquals(listOf(dark), books.filter { Mood.Finished.matches(null, it) })
     }
 
     @Test fun recentBooks() {
