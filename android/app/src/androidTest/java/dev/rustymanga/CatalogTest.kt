@@ -18,6 +18,7 @@ class CatalogTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
         val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
         ui.waitUntil(20000) { m.shelf != null }
+        ui.onNodeWithText("Каталог").performClick()
         ui.onNodeWithContentDescription("Фильтры").performClick()
         ui.waitUntil(25000) { m.catalogTerms != null }
         val genre = CatalogTerm("Боевик", false)
@@ -46,7 +47,16 @@ class CatalogTest {
         assertTrue(tag.name in m.details!!.tags)
         ui.onNodeWithText("Жанры").assertExists()
         ui.onNodeWithText("Теги").assertExists()
-        ui.runOnIdle { m.closeBook() }
+        val original = m.results
+        val order = m.sort
+        ui.onNodeWithText(tag.name).performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf(CatalogChoice(tag, false)), m.choices) }
+        ui.onNodeWithContentDescription("Вернуться к подборке").performClick()
+        ui.runOnIdle {
+            assertEquals(original, m.results)
+            assertEquals(order, m.sort)
+            assertEquals(2, m.choices.size)
+        }
         ui.onNodeWithContentDescription("Фильтры").performClick()
         ui.onNodeWithText("Сбросить").performClick()
         ui.onNodeWithContentDescription("Закрыть фильтры").performClick()
