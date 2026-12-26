@@ -43,6 +43,10 @@ impl Drop for Job {
         self.0.abort()
     }
 }
+struct Cover {
+    url: String,
+    poster: Texture,
+}
 struct Texture {
     image: Arc<RenderImage>,
     ratio: f32,
@@ -150,7 +154,7 @@ struct Shell {
     tab_scroll: ScrollHandle,
     active: Option<usize>,
     serial: usize,
-    covers: HashMap<domain::MangaId, Texture>,
+    covers: HashMap<domain::MangaId, Cover>,
     cover_jobs: Vec<Job>,
     cover_rev: usize,
     pages: HashMap<usize, Vec<Texture>>,

@@ -27,6 +27,11 @@ impl Landing {
             self.lengths.contains_key(id)
         }
     }
+    pub(super) fn available(&self, id: &domain::MangaId) -> Option<usize> {
+        self.range
+            .filter(|&i| i < 2)
+            .and_then(|_| self.lengths.get(id).copied().flatten())
+    }
     fn matches(&self, i: usize, id: &domain::MangaId) -> bool {
         match i {
             0 => matches!(self.lengths.get(id), Some(Some(1..=30))),
@@ -34,6 +39,15 @@ impl Landing {
             _ => self.finished.get(id) == Some(&Some(true)),
         }
     }
+}
+fn progress_bar(page: usize, total: usize) -> Div {
+    div().h(px(4.)).rounded_full().bg(rgba(0xffffff30)).child(
+        div()
+            .h_full()
+            .rounded_full()
+            .bg(rgb(0x90b9ff))
+            .w(relative((page + 1) as f32 / total as f32)),
+    )
 }
 const MINE: [(Section, &str); 5] = [
     (Section::Library, "Библиотека"),
@@ -330,6 +344,12 @@ impl Shell {
         items
     }
 
+    fn page_total(&self, m: &Bookmark) -> Option<usize> {
+        self.library
+            .work(&m.id)
+            .map(|w| w.last_page_count)
+            .filter(|n| *n > m.page)
+    }
     fn recent_panel(&self, width: f32, cx: &mut Cx) -> Option<Div> {
         let recent = self.recent();
         let mark = *recent.first()?;
@@ -345,8 +365,10 @@ impl Shell {
             .hover(|b| b.opacity(0.85))
             .tooltip(|w, cx| Tooltip::new("О произведении").build(w, cx))
             .on_click(cx.listener(move |s, _, _, cx| s.show_details(seed.clone(), cx)));
+        let total = self.page_total(mark);
         let mut body = col()
             .flex_1()
+            .max_w(px(560.))
             .gap_2()
             .child(
                 div()
@@ -359,27 +381,15 @@ impl Shell {
             )
             .child(
                 label(format!(
-                    "Глава {}   ·   Стр. {}",
+                    "Глава {}   ·   Стр. {}{}",
                     mark.number,
-                    mark.page + 1
+                    mark.page + 1,
+                    total.map(|n| format!(" из {n}")).unwrap_or_default()
                 ))
                 .text_color(rgb(0xd6e0f3)),
             );
-        if let Some(total) = self
-            .library
-            .work(&mark.id)
-            .map(|w| w.last_page_count)
-            .filter(|n| *n > mark.page)
-        {
-            body = body.child(
-                div().h(px(4.)).rounded_full().bg(rgba(0xffffff30)).child(
-                    div()
-                        .h_full()
-                        .rounded_full()
-                        .bg(rgb(0x90b9ff))
-                        .w(relative((mark.page + 1) as f32 / total as f32)),
-                ),
-            );
+        if let Some(n) = total {
+            body = body.child(progress_bar(mark.page, n));
         }
         body = body.child(
             row().mt_1().child(
@@ -406,8 +416,14 @@ impl Shell {
                         .size_full()
                         .inset_0()
                         .object_fit(ObjectFit::Cover)
-                        .opacity(0.32),
+                        .rounded_2xl()
+                        .opacity(0.42),
                 )
+                .child(div().absolute().inset_0().rounded_2xl().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgba(0x191d2700), 0.),
+                    linear_color_stop(rgb(0x191d27), 0.72),
+                )))
             })
             .child(art)
             .child(body);
@@ -450,11 +466,10 @@ impl Shell {
                                         .text_color(rgb(TXT))
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .child(label(format!(
-                                    "Гл. {}   ·   Стр. {}",
-                                    m.number,
-                                    m.page + 1
-                                ))),
+                                .child(label(format!("Гл. {}   ·   Стр. {}", m.number, m.page + 1)))
+                                .when_some(self.page_total(m), |b, n| {
+                                    b.child(progress_bar(m.page, n))
+                                }),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.landing.selected = Some(id.clone());

@@ -226,7 +226,7 @@ impl Shell {
             .overflow_hidden();
         if let Some(t) = self.covers.get(&item.id) {
             card = card.child(
-                img(t.image.clone())
+                img(t.poster.image.clone())
                     .rounded(px(13.))
                     .size_full()
                     .object_fit(ObjectFit::Cover),
@@ -285,7 +285,15 @@ impl Shell {
             None
         };
         let mark = pin.as_ref().or_else(|| self.library.find(&item.id));
-        let note = if self.section == Section::News {
+        let note = if self.section == Section::Shelf
+            && let Some(n) = self.landing.available(&item.id)
+        {
+            format!(
+                "{} · {}",
+                quantity(n, ["глава", "главы", "глав"]),
+                source(&item.id.source)
+            )
+        } else if self.section == Section::News {
             self.library
                 .work(&item.id)
                 .map(|w| {

@@ -114,9 +114,11 @@ impl Shell {
             self.trash.push(image.image)
         }
         self.cover_rev += 1;
-        self.trash.extend(self.covers.drain().map(|(_, t)| t.image));
+        self.trash
+            .extend(self.covers.drain().map(|(_, t)| t.poster.image));
     }
     pub fn refresh_covers(&mut self, cx: &mut Cx) {
+        let mut previous = std::mem::take(&mut self.covers);
         self.clear_covers();
         let rev = self.cover_rev;
         let mut seen = std::collections::HashSet::new();
@@ -124,12 +126,23 @@ impl Shell {
             .then(|| self.hero_id())
             .flatten();
         for item in self.list() {
+            let Some(url) = item.cover_url.filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
             if !seen.insert(item.id.clone()) {
                 continue;
             }
             let background = hero.as_ref() == Some(&item.id)
                 || (self.active.is_some() && self.library.collection.backdrop);
-            let Some(url) = item.cover_url else { continue };
+            if previous.get(&item.id).is_some_and(|c| c.url == url)
+                && let Some(c) = previous.remove(&item.id)
+            {
+                self.covers.insert(item.id.clone(), c);
+                if !background {
+                    continue;
+                }
+            }
+            let key = url.clone();
             let Some(source) = self.registry.get(&item.id.source) else {
                 continue;
             };
@@ -153,12 +166,22 @@ impl Shell {
                         if t.1.is_some() {
                             s.backdrop = t.1
                         }
-                        s.covers.insert(item.id, t.0);
+                        if let Some(old) = s.covers.insert(
+                            item.id,
+                            Cover {
+                                url: key,
+                                poster: t.0,
+                            },
+                        ) {
+                            s.trash.push(old.poster.image)
+                        }
                     }
                 },
             );
             self.cover_jobs.push(job);
         }
+        self.trash
+            .extend(previous.into_values().map(|c| c.poster.image));
     }
     pub fn open(&mut self, seed: SearchResult, cx: &mut Cx) {
         if let Some(tab) = self.tabs.iter().find(|t| t.seed.id == seed.id) {
@@ -344,7 +367,6 @@ impl Shell {
         if self.resume_tab(id, cx) {
             return;
         }
-        self.clear_covers();
         self.clear_page();
         self.books.editor = None;
         self.active = Some(id);
@@ -354,6 +376,7 @@ impl Shell {
             self.tab_scroll.scroll_to_item(pos);
         }
         if self.tab().is_some_and(|t| t.reading.is_some()) {
+            self.clear_covers();
             self.show_page(cx)
         } else {
             self.refresh_covers(cx)

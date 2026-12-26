@@ -1612,7 +1612,14 @@ impl Render for Shell {
                     )
                 },
             )
-            .child(body)
+            .child(body.with_animation(
+                (
+                    "screen",
+                    self.active.map_or(self.section as usize, |id| id + 32),
+                ),
+                Animation::new(std::time::Duration::from_millis(125)),
+                |b, delta| b.opacity(0.82 + 0.18 * delta),
+            ))
             .when(self.immersive() && !self.conceal(), |b| {
                 b.child(
                     col()
