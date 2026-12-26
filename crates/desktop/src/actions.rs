@@ -25,11 +25,15 @@ impl Shell {
     }
     pub fn search(&mut self, q: String, batch: u32, cx: &mut Cx) {
         self.credit = None;
+        self.landing.similar = None;
         self.search_current(q, batch, cx)
     }
     pub fn search_current(&mut self, q: String, batch: u32, cx: &mut Cx) {
         self.active = None;
         self.menu = None;
+        if self.credit.is_some() || !q.trim().is_empty() || self.picker.applied.is_empty() {
+            self.landing.similar = None;
+        }
         if batch == 1 {
             self.landing.catalog_scroll = ScrollHandle::new();
         }
@@ -622,6 +626,7 @@ impl Shell {
                 t.load = None;
                 t.error = None;
                 t.reading = None;
+                t.scroll.scroll_to_item(t.chapter, ScrollStrategy::Center);
                 t.denied = None;
                 self.clear_page();
                 self.refresh_covers(cx)

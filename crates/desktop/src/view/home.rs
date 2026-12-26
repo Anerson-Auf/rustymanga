@@ -4,6 +4,8 @@ use discovery::heading;
 
 #[derive(Default)]
 pub(crate) struct Landing {
+    pub description: Option<usize>,
+    pub similar: Option<SearchResult>,
     pub catalog_scroll: ScrollHandle,
     pub home_scroll: ScrollHandle,
     selected: Option<domain::MangaId>,

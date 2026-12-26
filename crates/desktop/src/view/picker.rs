@@ -26,6 +26,61 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
+    pub(super) fn similar_facets(&self, details: &MangaInfo) -> Vec<Facet> {
+        let mut result = Vec::new();
+        let wanted = |kind, name: &str| {
+            let key = normalized(name).replace(' ', "");
+            if matches!(
+                key.as_str(),
+                "18" | "18+"
+                    | "веб"
+                    | "вцвете"
+                    | "ггмужчина"
+                    | "ггженщина"
+                    | "16"
+                    | "16+"
+                    | ""
+            ) {
+                return None;
+            }
+            self.terms
+                .iter()
+                .find(|(f, k)| f.kind == kind && key == *k)
+                .map(|(f, _)| f.clone())
+                .or_else(|| {
+                    self.terms.is_empty().then(|| Facet {
+                        kind,
+                        name: name.into(),
+                    })
+                })
+        };
+        result.extend(
+            details
+                .tags
+                .iter()
+                .find_map(|tag| wanted(FacetKind::Tag, &tag.name)),
+        );
+        result.extend(
+            details
+                .genres
+                .iter()
+                .find_map(|genre| wanted(FacetKind::Genre, &genre.name)),
+        );
+        if result.is_empty() {
+            result.extend(
+                details
+                    .tags
+                    .iter()
+                    .filter(|t| !t.name.chars().any(|c| c.is_ascii_digit()))
+                    .take(1)
+                    .map(|t| Facet {
+                        kind: FacetKind::Tag,
+                        name: t.name.clone(),
+                    }),
+            );
+        }
+        result
+    }
     pub fn ready(&self) -> bool {
         !self.terms.is_empty()
     }

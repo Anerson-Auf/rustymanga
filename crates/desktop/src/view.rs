@@ -284,6 +284,15 @@ impl Shell {
             }
             _ => "Результаты поиска",
         };
+        let heading = self
+            .landing
+            .similar
+            .as_ref()
+            .filter(|_| self.section == Section::Catalog)
+            .map_or_else(
+                || heading.to_string(),
+                |seed| format!("Ещё как «{}»", seed.title),
+            );
         let mut status = row().justify_between().child(
             row()
                 .child(
@@ -291,7 +300,7 @@ impl Shell {
                         .text_size(px(21.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
-                        .child(heading.to_string()),
+                        .child(heading),
                 )
                 .when(self.section == Section::Catalog && self.pending > 0, |b| {
                     b.child(label("Ищем…"))
@@ -422,8 +431,14 @@ impl Shell {
         };
         let tab_id = t.id;
         let current = t.chapter;
+        let progress = self
+            .library
+            .find(&t.seed.id)
+            .filter(|m| !m.number.is_empty())
+            .map(|_| t.page + 1);
         let len = book.chapters.len();
         let preferred = t.preferred.clone();
+        let failed = t.denied.is_some();
         let list = uniform_list(
             ("chapters", t.id),
             len,
@@ -436,13 +451,18 @@ impl Shell {
                         } else {
                             ch.number.clone()
                         };
-                        let count = ch.choices().count();
-                        let note = if !ch.accessible() {
-                            "Закрыта".into()
-                        } else if count > 1 {
-                            quantity(count, ["версия", "версии", "версий"])
+                        let count = ch.editions.len();
+                        let anchor = ch
+                            .editions
+                            .first()
+                            .filter(|e| count > 1 || failed || e.translation.locked)
+                            .cloned();
+                        let note = if count > 1 {
+                            quantity(count, ["перевод", "перевода", "переводов"])
+                        } else if !ch.accessible() {
+                            "Платно".into()
                         } else {
-                            ch.choices().next().unwrap().1.label()
+                            ch.editions[0].label()
                         };
                         let jump = ch
                             .choices()
@@ -461,8 +481,44 @@ impl Shell {
                             .rounded_md()
                             .when(i == current, |b| b.bg(rgb(RAISED)).text_color(rgb(ACCENT)))
                             .hover(|b| b.bg(rgb(0x313344)))
-                            .child(div().flex_shrink_0().child(format!("Глава {number}")))
-                            .child(label(note).min_w_0().flex_1().text_right())
+                            .child(
+                                div()
+                                    .truncate()
+                                    .max_w(relative(0.46))
+                                    .child(format!("Глава {number}")),
+                            )
+                            .when(i == current, |b| {
+                                b.when_some(progress, |b, n| b.child(label(format!("с. {n}"))))
+                            })
+                            .when(anchor.is_none(), |b| {
+                                b.child(label(note.clone()).min_w_0().flex_1().text_right())
+                            })
+                            .when_some(anchor, |b, edition| {
+                                b.child(
+                                    label(note)
+                                        .min_w_0()
+                                        .flex_1()
+                                        .text_right()
+                                        .id(("versions", i))
+                                        .aria_label("Выбрать перевод")
+                                        .cursor_pointer()
+                                        .py_2()
+                                        .text_color(rgb(0xaccaff))
+                                        .hover(|b| b.underline())
+                                        .tooltip(|w, cx| {
+                                            Tooltip::new("Выбрать перевод").build(w, cx)
+                                        })
+                                        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            s.menu = Some(tabs::Menu::Versions(
+                                                tab_id,
+                                                Box::new(edition.clone()),
+                                                e.position(),
+                                            ));
+                                            cx.notify()
+                                        })),
+                                )
+                            })
                             .when_some(jump, |b, target| {
                                 let tip = format!(
                                     "Открыть главу в браузере · {}",
@@ -492,7 +548,7 @@ impl Shell {
                                         s.enqueue(start, i, cx)
                                     }
                                 } else {
-                                    s.read(i, None, false, cx)
+                                    s.read(i, None, i == current, cx)
                                 }
                             }))
                     })
@@ -949,6 +1005,10 @@ impl Shell {
                     }))
                 });
         }
+        let started = self
+            .library
+            .find(&t.seed.id)
+            .is_some_and(|m| !m.number.is_empty());
         let small = width < 890.;
         let poster_width = if small { 146. } else { (width * 0.2).min(242.) };
         let mut info = col()
@@ -960,9 +1020,21 @@ impl Shell {
             if let Some(ch) = book.chapters.get(t.chapter) {
                 let index = t.chapter;
                 info = info.child(
-                    btn("start", format!("Читать · Гл. {}", ch.number), true)
-                        .h(px(40.))
-                        .on_click(cx.listener(move |s, _, _, cx| s.read(index, None, true, cx))),
+                    btn(
+                        "start",
+                        if started {
+                            if small {
+                                "Продолжить".to_string()
+                            } else {
+                                format!("Продолжить · {}", ch.number)
+                            }
+                        } else {
+                            "Начать".into()
+                        },
+                        true,
+                    )
+                    .h(px(40.))
+                    .on_click(cx.listener(move |s, _, _, cx| s.read(index, None, true, cx))),
                 )
             } else {
                 let seed = t.seed.clone();
@@ -1040,8 +1112,104 @@ impl Shell {
                     .and_then(|d| d.english_title.clone())
                     .or_else(|| t.seed.english_title.clone()),
                 |b, v| b.child(label(v)),
-            )
-            .when(t.discovering, |b| b.child(label("Сверяем переводы…")));
+            );
+        if started
+            && let Some(book) = &t.book
+            && let Some(ch) = book.chapters.get(t.chapter)
+        {
+            let next = book.chapters.len().saturating_sub(t.chapter + 1);
+            let mut spot = col().rounded_xl().bg(rgb(0x1e2b43)).p_3().gap_1().child(
+                div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                    "Глава {}  ·  Стр. {}",
+                    ch.number,
+                    t.page + 1
+                )),
+            );
+            if next > 0 {
+                spot = spot.child(label(format!(
+                    "В запасе {}",
+                    quantity(next, ["глава", "главы", "глав"])
+                )))
+            }
+            info = info.child(spot)
+        }
+        if let Some(details) = &t.info {
+            if let Some(d) = details
+                .description
+                .as_ref()
+                .filter(|d| !d.trim().is_empty())
+            {
+                let id = t.id;
+                let expanded = self.landing.description == Some(id);
+                let full = d.replace("**", "");
+                let mut intro = col()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .rounded_xl()
+                    .bg(rgb(PANEL))
+                    .p_2();
+                let short = full.chars().count() > 210;
+                if expanded || !started {
+                    let text = if !expanded && short {
+                        format!("{}…", full.chars().take(210).collect::<String>().trim_end())
+                    } else {
+                        full
+                    };
+                    intro = intro.child(div().px_1().line_height(px(22.)).child(text))
+                }
+                if started || short {
+                    intro = intro.child(
+                        row().child(
+                            btn(
+                                "description",
+                                if expanded {
+                                    "Свернуть"
+                                } else if started {
+                                    "Показать описание"
+                                } else {
+                                    "Читать полностью"
+                                },
+                                false,
+                            )
+                            .text_color(rgb(0x9ec5ff))
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    s.landing.description = (!expanded).then_some(id);
+                                    cx.notify()
+                                },
+                            )),
+                        ),
+                    )
+                }
+                info = info.child(intro);
+            }
+            let facets = self.picker.similar_facets(details);
+            if !facets.is_empty() {
+                let reason = facets
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let seed = t.seed.clone();
+                info = info.child(
+                    row()
+                        .flex_wrap()
+                        .child(
+                            btn("similar", "Похожее →", false)
+                                .bg(rgb(0x233555))
+                                .text_color(rgb(0xbbd8ff))
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.find_facets(facets.clone(), w, cx);
+                                    s.landing.similar = Some(seed.clone());
+                                })),
+                        )
+                        .child(label(reason).min_w_0().max_w_full()),
+                );
+            }
+        }
+        if t.discovering {
+            info = info.child(label("Сверяем переводы…"))
+        }
         if let Some(book) = &t.book
             && !book.source_counts.is_empty()
         {
@@ -1227,17 +1395,6 @@ impl Shell {
                     );
                 }
                 info = info.child(line);
-            }
-            if let Some(d) = &details.description {
-                info = info.child(
-                    div()
-                        .w_full()
-                        .bg(rgb(PANEL))
-                        .p_4()
-                        .rounded_xl()
-                        .line_height(px(23.))
-                        .child(d.replace("**", "")),
-                )
             }
         }
         let mut summary = if small {

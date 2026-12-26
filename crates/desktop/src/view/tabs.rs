@@ -27,6 +27,7 @@ pub(crate) struct Closed {
 pub(crate) enum Menu {
     Commands,
     Home(Point<Pixels>),
+    Versions(usize, Box<Edition>, Point<Pixels>),
     Tab(usize, Point<Pixels>),
     Work(SearchResult, Point<Pixels>),
 }
@@ -174,7 +175,10 @@ impl Shell {
         let width = 294.;
         let pos = match menu {
             Menu::Commands => point(px((f32::from(size.width) - width) * 0.5), px(80.)),
-            Menu::Home(pos) | Menu::Work(_, pos) | Menu::Tab(_, pos) => *pos,
+            Menu::Versions(_, _, pos)
+            | Menu::Home(pos)
+            | Menu::Work(_, pos)
+            | Menu::Tab(_, pos) => *pos,
         };
         let height: f32 = if matches!(menu, Menu::Commands | Menu::Home(_)) {
             430.
@@ -212,6 +216,86 @@ impl Shell {
             );
         }
         match menu {
+            Menu::Versions(id, anchor, _) => {
+                let Some(t) = self.tab().filter(|t| t.id == *id) else {
+                    return panel;
+                };
+                let Some(book) = &t.book else { return panel };
+                let Some((index, _)) = book.locate(anchor) else {
+                    return panel;
+                };
+                let entry = &book.chapters[index];
+                panel = panel.child(
+                    label(format!("Глава {} · Переводы", entry.number))
+                        .px_2()
+                        .py_1(),
+                );
+                let mut sites = std::collections::HashSet::new();
+                for (j, version) in entry.editions.iter().enumerate() {
+                    let site = version.chapter.manga_id.source.clone();
+                    let locked = version.translation.locked;
+                    let chosen = t.preferred.as_ref() == Some(&version.identity());
+                    let name = version
+                        .translation
+                        .team
+                        .clone()
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| {
+                            if version.translation.external_id.is_empty() {
+                                "Читать".into()
+                            } else {
+                                format!("Версия {}", version.translation.external_id)
+                            }
+                        });
+                    let edition = version.clone();
+                    let caption =
+                        format!("{}{}", source(&site), if locked { " · платно" } else { "" });
+                    let tip = format!("{name} · {caption}");
+                    panel = panel.child(
+                        col()
+                            .id(("choose-edition", j))
+                            .flex_shrink_0()
+                            .rounded_lg()
+                            .p_2()
+                            .cursor_pointer()
+                            .when(chosen, |b| b.bg(rgb(0x243450)))
+                            .hover(|b| b.bg(rgb(RAISED)))
+                            .aria_label(tip.clone())
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .child(div().truncate().child(if chosen {
+                                format!("✓  {name}")
+                            } else {
+                                name
+                            }))
+                            .child(label(caption))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.menu = None;
+                                if let Some(t) = s.tab()
+                                    && let Some((row, col)) =
+                                        t.book.as_ref().and_then(|b| b.locate(&edition))
+                                {
+                                    s.load_chapter(row, Some(col), row == t.chapter, locked, cx);
+                                }
+                                cx.notify()
+                            })),
+                    );
+                    if (locked || t.denied.is_some()) && sites.insert(site.clone()) {
+                        panel = panel.child(
+                            btn(
+                                ("sign-in-here", j),
+                                format!("Войти · {}", source(&site)),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    s.menu = None;
+                                    s.login(site.clone(), cx)
+                                },
+                            )),
+                        );
+                    }
+                }
+            }
             Menu::Home(_) => panel = self.home_settings(panel, cx),
             Menu::Commands => {
                 panel = panel.child(label("Быстрый переход   ·   Ctrl K").mx_2().my_1());

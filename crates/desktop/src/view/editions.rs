@@ -100,6 +100,18 @@ impl Shell {
         self.results.clear();
         self.editions.grouped.clear();
         for group in self.library.group_results(&self.editions.raw) {
+            if let Some(seed) = &self.landing.similar
+                && group.iter().any(|entry| {
+                    entry.id == seed.id
+                        || normalized(&entry.title) == normalized(&seed.title)
+                        || self
+                            .library
+                            .work(&seed.id)
+                            .is_some_and(|w| w.matches(&entry.id))
+                })
+            {
+                continue;
+            }
             let item = group[0];
             if group.len() > 1 {
                 self.editions.grouped.insert(
