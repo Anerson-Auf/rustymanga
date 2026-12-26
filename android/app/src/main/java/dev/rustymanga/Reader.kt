@@ -138,7 +138,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
             }
             LazyColumn(state = state, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize().then(gestures).semantics {
-                    onClick("Следующая страница") { move(1); true }
+                    onClick(tr(R.string.next_page)) { move(1); true }
                 }.graphicsLayer {
                     scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
                 }) {
@@ -164,22 +164,22 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
         if (!controls) {
             Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp)
                 .background(Color.Black.copy(alpha = .54f), Shape)) {
-                Tool("Показать управление", { menu(true) }) { Icon(Icons.Default.MoreVert, null) }
+                Tool(tr(R.string.show_controls), { menu(true) }) { Icon(Icons.Default.MoreVert, null) }
             }
         } else {
             Row(Modifier.fillMaxWidth().background(Bg).align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically) {
-                Tool("К списку глав", m::closeReader) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+                Tool(tr(R.string.back_to_chapters), m::closeReader) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                     Text(m.title?.name.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Caption("${r.row.caption} · ${r.edition.label}")
                 }
-                Tool("Параметры манги", { config = true }) { Icon(Icons.Default.Settings, null) }
+                Tool(tr(R.string.title_settings), { config = true }) { Icon(Icons.Default.Settings, null) }
                 val pinned = m.shelf?.pins?.any { it.title.key == m.title?.key && it.matches(r.row) && it.page == r.page } == true
-                Tool(if (pinned) "Удалить закладку" else "Добавить закладку", { m.save(pin = true) }) {
+                Tool(if (pinned) tr(R.string.remove_bookmark) else tr(R.string.add_bookmark), { m.save(pin = true) }) {
                     Symbol(Glyph.Bookmark, if (pinned) Link else TextMain, pinned)
                 }
-                Tool("Скрыть управление", { menu(false) }) { Icon(Icons.Default.Close, null) }
+                Tool(tr(R.string.hide_controls), { menu(false) }) { Icon(Icons.Default.Close, null) }
             }
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(Bg)
                 .padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -190,14 +190,14 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                         m.position(page, fraction)
                         restoreId++
                         returnTo = null
-                    }, Modifier.align(Alignment.CenterHorizontally)) { Text("Вернуться · стр. ${page + 1}") }
+                    }, Modifier.align(Alignment.CenterHorizontally)) { Text(tr(R.string.return_page, page + 1)) }
                 }
                 var value by remember(r.page) { mutableFloatStateOf(r.page.toFloat()) }
                 if (value.roundToInt() != r.page) Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
-                    Thumbnail(m,r,value.roundToInt(),false) { Image(it.asImageBitmap(),"Превью страницы",Modifier.fillMaxHeight()) }
+                    Thumbnail(m,r,value.roundToInt(),false) { Image(it.asImageBitmap(),tr(R.string.page_preview),Modifier.fillMaxHeight()) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Slider(value, { value = it }, Modifier.weight(1f).semantics { contentDescription = "Страница" },
+                    Slider(value, { value = it }, Modifier.weight(1f).semantics { contentDescription = tr(R.string.page) },
                         thumb = { Spacer(Modifier.size(14.dp).background(Accent, androidx.compose.foundation.shape.CircleShape)) },
                         track = {
                             Box(Modifier.fillMaxWidth().height(4.dp).background(Color(0xff505460), Shape)) {
@@ -215,14 +215,14 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                     Text("${value.roundToInt() + 1} / ${urls.size}")
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Tool("Предыдущая глава", { m.step(-1, true) }) { Symbol(Glyph.Previous) }
-                    Tool("Сохранить кадр", { frame = true }) { Symbol(Glyph.Crop) }
+                    Tool(tr(R.string.previous_chapter), { m.step(-1, true) }) { Symbol(Glyph.Previous) }
+                    Tool(tr(R.string.save_panel), { frame = true }) { Symbol(Glyph.Crop) }
                     TextButton({ m.edit(m.work.edit().copy(continuous = !mode), m.options) }) {
                         Symbol(if (mode) Glyph.Strip else Glyph.Books)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (mode) "Лента" else "Страницы")
+                        Text(if (mode) tr(R.string.scroll) else tr(R.string.pages))
                     }
-                    Tool("Следующая глава", { m.step(1, true) }) { Symbol(Glyph.Next) }
+                    Tool(tr(R.string.next_chapter), { m.step(1, true) }) { Symbol(Glyph.Next) }
                 }
             }
         }
@@ -241,20 +241,20 @@ private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (next != null) {
             Button({ hide(); m.step(1, true) }, shape = Shape, enabled = m.opening == null) {
-                Text("Следующая глава · ${next.number}")
+                Text(tr(R.string.next_number, next.number))
             }
         } else {
             when {
-                selection.offline -> TextButton(m::closeReader) { Text("К загруженным главам") }
-                m.discovering -> Caption("Проверяем следующие главы…")
-                m.details?.completed == true -> Heading("Конец произведения")
-                m.work?.watch == true -> Caption("Вы подписаны на новые главы")
+                selection.offline -> TextButton(m::closeReader) { Text(tr(R.string.downloaded_chapters)) }
+                m.discovering -> Caption(tr(R.string.checking_for_more_chapters))
+                m.details?.completed == true -> Heading(tr(R.string.end_of_this_title))
+                m.work?.watch == true -> Caption(tr(R.string.following_new_chapters))
                 else -> Button({
                     request()
                     m.edit(m.work.edit().copy(watch = true), m.options)
-                }, shape = Shape) { Text("Уведомить о продолжении") }
+                }, shape = Shape) { Text(tr(R.string.notify_me_of_new_chapters)) }
             }
-            TextButton({ m.closeBook(); m.navigate(Section.Home) }) { Text("К другим книгам") }
+            TextButton({ m.closeBook(); m.navigate(Section.Home) }) { Text(tr(R.string.back_to_other_titles)) }
         }
     }
 }

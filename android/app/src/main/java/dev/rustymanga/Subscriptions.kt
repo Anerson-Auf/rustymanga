@@ -91,7 +91,7 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
             if (w.watch && updated.work(key)?.watch == true && added.isNotEmpty()) {
                 count += added.size
                 val row = added.first()
-                val label = if (old.has(row.id)) "Новый перевод" else "Новая глава"
+                val label = if (old.has(row.id)) tr(R.string.new_translation) else tr(R.string.new_chapter)
                 app.alert(w.title, "$label · ${row.number}" + if (added.size > 1) "  +${added.size - 1}" else "", row)
                 lib.changes.edit().putStringSet("changed:$key", lib.changes.getStringSet("changed:$key",emptySet()).orEmpty() + added.map { it.id }).apply()
             }
@@ -111,16 +111,16 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
             if (known != null && known.isNotEmpty()) {
                 val fresh = works.filter { it.key !in known }
                 count += fresh.size
-                fresh.firstOrNull()?.let { app.alert(it, "Новая работа · ${by.name}", null) }
+                fresh.firstOrNull()?.let { app.alert(it, tr(R.string.new_item_by, by.name), null) }
             }
             if (works.isNotEmpty()) lib.changes.edit().putStringSet(by.json(),
                 (works.map { it.key } + known.orEmpty()).distinct().take(500).toSet()).apply()
         } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
     }
     when {
-        count > 0 -> "Обновлений · $count"
-        failed > 0 -> "Не все источники ответили"
-        else -> "Новых глав и работ нет"
+        count > 0 -> tr(R.string.updates_count, count)
+        failed > 0 -> tr(R.string.some_sources_did_not_respond)
+        else -> tr(R.string.no_new_chapters_or_titles)
     }
 }
 
@@ -133,7 +133,7 @@ private fun MangaApp.alert(title: Title, line: String, row: Row?) {
     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     val manager = getSystemService(NotificationManager::class.java) ?: return
     val channel = "chapters"
-    manager.createNotificationChannel(NotificationChannel(channel, "Подписки", NotificationManager.IMPORTANCE_DEFAULT))
+    manager.createNotificationChannel(NotificationChannel(channel, tr(R.string.following), NotificationManager.IMPORTANCE_DEFAULT))
     val token = UUID.randomUUID().toString()
     val prefs = getSharedPreferences("alerts",0)
     val existing = prefs.all
@@ -160,9 +160,10 @@ fun widget(context: Context, shelf: Shelf) {
     if (ids.isEmpty()) return
     val mark = shelf.history.firstOrNull { it.number.isNotEmpty() }
     val view = RemoteViews(context.packageName, R.layout.continue_widget)
+    view.setTextViewText(R.id.chapter, tr(R.string.continue_reading))
     if (mark != null) {
         view.setTextViewText(R.id.book, mark.title.name)
-        view.setTextViewText(R.id.chapter, "Глава ${mark.number} · Стр. ${mark.page + 1}")
+        view.setTextViewText(R.id.chapter, tr(R.string.reading_position, mark.number, mark.page + 1))
     }
     view.setOnClickPendingIntent(R.id.resume, context.openLink("recent"))
     manager.updateAppWidget(ids, view)

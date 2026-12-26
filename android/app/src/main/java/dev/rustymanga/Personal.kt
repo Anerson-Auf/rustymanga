@@ -29,8 +29,8 @@ fun CollectionFilters(m: MangaModel, folder: String?, tag: String?, setFolder: (
     val tags = remember(m.shelf, m.title) { works.flatMap { m.library.options(it.title.key).tags }.distinct().sorted() }
     if (folders.isEmpty() && tags.isEmpty()) return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (folders.isNotEmpty()) Picker("Коллекции", folder, folders, Modifier.weight(1f), setFolder)
-        if (tags.isNotEmpty()) Picker("Метки", tag, tags, Modifier.weight(1f), setTag)
+        if (folders.isNotEmpty()) Picker(tr(R.string.collections), folder, folders, Modifier.weight(1f), setFolder)
+        if (tags.isNotEmpty()) Picker(tr(R.string.labels), tag, tags, Modifier.weight(1f), setTag)
     }
     if (folder == null) return
     val app = m.mangaApp
@@ -57,12 +57,12 @@ fun CollectionFilters(m: MangaModel, folder: String?, tag: String?, setFolder: (
                     name
                 }
                 cover = name
-            } catch (_: Exception) { ensureActive(); m.issue = "Не удалось открыть обложку" }
+            } catch (_: Exception) { ensureActive(); m.issue = tr(R.string.could_not_open_cover) }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         cover?.let { AsyncImage(app.filesDir.resolve(it), folder, Modifier.size(60.dp).clip(Shape), contentScale = ContentScale.Crop) }
-        TextButton({ select.launch("image/*") }) { Text("Выбрать обложку") }
+        TextButton({ select.launch("image/*") }) { Text(tr(R.string.choose_cover)) }
     }
 }
 
@@ -89,9 +89,9 @@ fun ReadingTime(m: MangaModel, page: Int, scroll: Float) {
 private fun duration(millis: Long): String {
     val minutes = millis / 60000
     return when {
-        minutes >= 60 -> "${minutes/60} ч ${minutes%60} мин"
-        minutes > 0 -> "$minutes мин"
-        else -> "${millis/1000} сек"
+        minutes >= 60 -> tr(R.string.hours_minutes, minutes/60, minutes%60)
+        minutes > 0 -> tr(R.string.minutes, minutes)
+        else -> tr(R.string.seconds, millis/1000)
     }
 }
 
@@ -101,10 +101,10 @@ fun StatsDialog(m: MangaModel, close: () -> Unit) {
     var day by remember { mutableStateOf(today) }
     val history = remember { m.library.activity.all.entries.map { Triple(LocalDate.parse(it.key.substringBefore('/')),it.key.substringAfter('/'),it.value as Long) } }
     val month = YearMonth.from(day)
-    val locale = java.util.Locale.forLanguageTag("ru")
+    val locale = Languages.resources.configuration.locales[0]
     val days = remember(month) { history.filter { YearMonth.from(it.first) == month }.groupBy { it.first }.mapValues { it.value.sumOf { entry -> entry.third } } }
     val totals = remember(month) { history.filter { YearMonth.from(it.first) == month }.groupBy { it.second }.mapValues { it.value.sumOf { entry -> entry.third } }.entries.sortedByDescending { it.value } }
-    AlertDialog(onDismissRequest = close, title = { Text("Время чтения") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(tr(R.string.reading_time)) }, text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +115,7 @@ fun StatsDialog(m: MangaModel, close: () -> Unit) {
                 }
                 val pad = month.atDay(1).dayOfWeek.value - 1
                 val peak = days.values.maxOrNull()?.coerceAtLeast(1) ?: 1L
-                Row { listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEach { Caption(it,Modifier.weight(1f)) } }
+                Row { listOf(tr(R.string.mon),tr(R.string.tue),tr(R.string.wed),tr(R.string.thu),tr(R.string.fri),tr(R.string.sat),tr(R.string.sun)).forEach { Caption(it,Modifier.weight(1f)) } }
                 for (week in 0 until (pad + month.lengthOfMonth() + 6) / 7) Row {
                     for (n in 1..7) {
                         val index = week * 7 + n - pad
@@ -134,7 +134,7 @@ fun StatsDialog(m: MangaModel, close: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 val date = day.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", locale))
                 Text("$date · ${duration(days[day] ?: 0L)}")
-                Caption("Месяц · ${duration(days.values.sum())}   Год · ${duration(history.filter { it.first.year == day.year }.sumOf { it.third })}", lines = 2)
+                Caption(tr(R.string.month_and_year, duration(days.values.sum()), duration(history.filter { it.first.year == day.year }.sumOf { it.third })), lines = 2)
             }
             items(totals) { entry ->
                 Column {
@@ -143,5 +143,5 @@ fun StatsDialog(m: MangaModel, close: () -> Unit) {
                 }
             }
         }
-    },confirmButton = { TextButton(close) { Text("Закрыть") } })
+    },confirmButton = { TextButton(close) { Text(tr(R.string.close)) } })
 }

@@ -19,12 +19,16 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 import uniffi.rustymanga_mobile.*
 
-internal enum class ShelfRow(val label: String) {
-    Fresh("Свежие главы"), Picks("Для вас"), Mood("По настроению"), Popular("Популярное")
+internal enum class ShelfRow(private val titleRes: Int) {
+    Fresh(R.string.latest_chapters), Picks(R.string.for_you), Mood(R.string.by_mood), Popular(R.string.popular);
+
+    val label get() = tr(titleRes)
 }
 
-internal enum class Density(val label: String, val size: Int) {
-    Compact("Компактно", 86), Normal("Обычно", 102), Large("Крупно", 134)
+internal enum class Density(private val titleRes: Int, val size: Int) {
+    Compact(R.string.compact, 86), Normal(R.string.normal_size, 102), Large(R.string.large, 134);
+
+    val label get() = tr(titleRes)
 }
 
 @Composable
@@ -32,13 +36,13 @@ internal fun ShelfSettings(m: MangaModel, close: () -> Unit) {
     var density by remember { mutableStateOf(m.density) }
     var order by remember { mutableStateOf(m.shelfOrder) }
     var off by remember { mutableStateOf(m.hiddenShelves) }
-    AlertDialog(onDismissRequest = close, title = { Text("Вид главной") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(tr(R.string.customize_home)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Caption("Размер обложек")
-            Picker("Обычно", density.label, Density.entries.filter { it != Density.Normal }.map { it.label }, Modifier.fillMaxWidth()) { label ->
+            Caption(tr(R.string.cover_size))
+            Picker(tr(R.string.normal_size), density.label, Density.entries.filter { it != Density.Normal }.map { it.label }, Modifier.fillMaxWidth()) { label ->
                 density = Density.entries.find { it.label == label } ?: Density.Normal
             }
-            Caption("Полки")
+            Caption(tr(R.string.shelves))
             order.forEachIndexed { index, row ->
                 fun move(to: Int) {
                     order = order.toMutableList().apply { add(to, removeAt(index)) }
@@ -47,9 +51,9 @@ internal fun ShelfSettings(m: MangaModel, close: () -> Unit) {
                     Box(Modifier.weight(1f)) {
                         Toggle(row.label, row.name !in off) { show -> off = if (show) off - row.name else off + row.name }
                     }
-                    if (index > 0) Tool("Выше · ${row.label}", { move(index - 1) }) { Icon(Icons.Default.KeyboardArrowUp, null) }
+                    if (index > 0) Tool(tr(R.string.move_up, row.label), { move(index - 1) }) { Icon(Icons.Default.KeyboardArrowUp, null) }
                     else Spacer(Modifier.width(48.dp))
-                    if (index < order.lastIndex) Tool("Ниже · ${row.label}", { move(index + 1) }) { Icon(Icons.Default.KeyboardArrowDown, null) }
+                    if (index < order.lastIndex) Tool(tr(R.string.move_down, row.label), { move(index + 1) }) { Icon(Icons.Default.KeyboardArrowDown, null) }
                     else Spacer(Modifier.width(48.dp))
                 }
             }
@@ -61,7 +65,7 @@ internal fun ShelfSettings(m: MangaModel, close: () -> Unit) {
         m.library.prefs.edit().putString("density", density.name).putStringSet("hiddenShelves", off)
             .putString("shelfOrder", order.joinToString { it.name }).apply()
         close()
-    }) { Text("Готово") } }, dismissButton = { TextButton({ density = Density.Normal; off = emptySet(); order = ShelfRow.entries }) { Text("Сбросить") } })
+    }) { Text(tr(R.string.done)) } }, dismissButton = { TextButton({ density = Density.Normal; off = emptySet(); order = ShelfRow.entries }) { Text(tr(R.string.reset)) } })
 }
 
 @Composable
@@ -72,24 +76,24 @@ internal fun ContinueShelf(m: MangaModel, recent: List<Mark>) {
     val active = pager.currentPage.coerceIn(recent.indices)
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading("Продолжить", Modifier.weight(1f))
-            if (recent.size > 1) Caption("${active + 1} из ${recent.size}")
+            Heading(tr(R.string.resume_reading), Modifier.weight(1f))
+            if (recent.size > 1) Caption(tr(R.string.number_of_total, active + 1, recent.size))
         }
         HorizontalPager(pager, pageSpacing = 10.dp, key = { recent[it].title.key }) { index ->
             val mark = recent[index]
             Row(Modifier.fillMaxWidth().clip(Shape).background(Brush.linearGradient(listOf(Color(0xff1d2b48), Panel)))
                 .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(mark.title, Modifier.fillMaxWidth(.32f).aspectRatio(.70f).clip(Shape)
-                    .clickable(onClickLabel = "О произведении") { m.book(mark.title) }
+                    .clickable(onClickLabel = tr(R.string.title_details)) { m.book(mark.title) }
                     .semantics { contentDescription = mark.title.name })
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(mark.title.name, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 22.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Caption("Глава ${mark.number} · Стр. ${mark.page + 1}", lines = 2)
+                    Caption(tr(R.string.reading_position, mark.number, mark.page + 1), lines = 2)
                     Button({ m.book(mark.title, mark) }, shape = Shape, contentPadding = PaddingValues(horizontal = 10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xff326adb), contentColor = Color.White)) {
                         Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp))
-                        Text("Продолжить", fontSize = 14.sp)
+                        Text(tr(R.string.resume_reading), fontSize = 14.sp)
                     }
                 }
             }
@@ -102,7 +106,7 @@ internal fun ContinueShelf(m: MangaModel, recent: List<Mark>) {
                     Cover(mark.title, Modifier.size(48.dp, 66.dp).clip(Shape)
                         .border(if (active == i) 2.dp else 0.dp, if (active == i) Link else Color.Transparent, Shape)
                         .clickable { scope.launch { pager.animateScrollToPage(i) } }
-                        .semantics { selected = active == i; contentDescription = "Выбрать · ${mark.title.name}" })
+                        .semantics { selected = active == i; contentDescription = tr(R.string.select_title, mark.title.name) })
                 }
             }
         }
@@ -115,26 +119,28 @@ internal fun updates(m: MangaModel, w: WorkInfo) =
 @Composable
 internal fun FreshShelf(m: MangaModel, fresh: List<WorkInfo>) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Heading("Свежие главы", Modifier.weight(1f))
-        TextButton({ m.section = Section.New }) { Text("Все") }
+        Heading(tr(R.string.latest_chapters), Modifier.weight(1f))
+        TextButton({ m.section = Section.New }) { Text(tr(R.string.all)) }
     }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(fresh, key = { it.title.key }) { work ->
             Column(Modifier.width(m.density.size.dp)) {
                 Tile(work.title) { m.book(work.title) }
-                Caption("Гл. " + updates(m, work).firstOrNull().orEmpty().substringAfter(':'))
+                Caption(tr(R.string.short_chapter) + updates(m, work).firstOrNull().orEmpty().substringAfter(':'))
             }
         }
     }
 }
 
-internal enum class Mood(val label: String, val hint: String) {
-    Evening("На вечер", "От 1 до 30 доступных глав"),
-    LongRead("Надолго", "От 100 доступных глав"),
-    Finished("Завершённые", "Завершены на сайте"),
-    Light("Лёгкое чтение", "Жанр · Комедия"),
-    Dark("Мрачное фэнтези", "Жанры · Фэнтези и Ужасы");
+internal enum class Mood(private val titleRes: Int, private val hintRes: Int) {
+    Evening(R.string.one_evening, R.string.short_length),
+    LongRead(R.string.long_reads, R.string.long_length),
+    Finished(R.string.completed_titles, R.string.finished_on_the_source_site),
+    Light(R.string.light_reads, R.string.comedy_hint),
+    Dark(R.string.dark_fantasy, R.string.dark_hint);
 
+    val label get() = tr(titleRes)
+    val hint get() = tr(hintRes)
     val byInfo get() = this != Evening && this != LongRead
 
     fun matches(count: Int?, info: MangaModel.Category?): Boolean = when (this) {
@@ -153,7 +159,7 @@ internal fun MoodShelf(m: MangaModel) {
         m.featured.filter { mood.matches(m.lengths[it.key], m.categories[it.key]) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Heading("По настроению")
+        Heading(tr(R.string.by_mood))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mood.entries.forEach { option ->
                 FilterChip(mood == option, { mood = option }, { Text(option.label) })
@@ -164,14 +170,14 @@ internal fun MoodShelf(m: MangaModel) {
             items(books, key = { it.key }) { title ->
                 Column(Modifier.width(m.density.size.dp)) {
                     Tile(title) { m.book(title) }
-                    if (!mood.byInfo) Caption("Глав · ${m.lengths[title.key]}")
+                    if (!mood.byInfo) Caption(tr(R.string.chapter_count, m.lengths[title.key]))
                 }
             }
         }
         when {
             m.measuring -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            m.canMeasure(mood.byInfo) -> TextButton({ m.measureBooks(mood.byInfo) }) { Text(if (books.isEmpty()) "Подобрать" else "Подобрать ещё") }
-            books.isEmpty() && !m.searching -> Caption("В этой подборке нет подходящих работ.", lines = 2)
+            m.canMeasure(mood.byInfo) -> TextButton({ m.measureBooks(mood.byInfo) }) { Text(if (books.isEmpty()) tr(R.string.find_titles) else tr(R.string.find_more)) }
+            books.isEmpty() && !m.searching -> Caption(tr(R.string.no_matches), lines = 2)
         }
     }
 }

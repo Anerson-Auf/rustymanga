@@ -26,8 +26,8 @@ class SiteTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("remote") == "yes")
         val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
         ui.waitUntil(20000) { m.shelf != null }
-        ui.onNodeWithContentDescription("Настройки").performClick()
-        ui.onNodeWithText("Вход на сайтах").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.settings)).performClick()
+        ui.onNodeWithText(tr(R.string.sign_in_to_sites)).performClick()
         ui.onNodeWithText("ReManga").performClick()
         val ready = AtomicBoolean()
         ui.waitUntil(30000) {
@@ -40,8 +40,8 @@ class SiteTest {
             if (!ready.get()) Thread.sleep(250)
             ready.get()
         }
-        ui.onNodeWithText("Открыть в браузере").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Закрыть сайт").performClick()
+        ui.onNodeWithText(tr(R.string.open_in_browser)).assertDoesNotExist()
+        ui.onNodeWithContentDescription(tr(R.string.close_site)).performClick()
         assertNull(m.sitePage)
     }
 }

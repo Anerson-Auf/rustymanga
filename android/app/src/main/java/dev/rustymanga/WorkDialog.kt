@@ -41,18 +41,20 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
     var folders by remember { mutableStateOf(edit.folders.joinToString()) }
     var tags by remember { mutableStateOf(opt.tags.joinToString()) }
     val request = notifications()
-    val modes = listOf("Страницы", "Лента")
+    val modes = listOf(tr(R.string.pages), tr(R.string.scroll))
     val names = remember { m.shelf!!.works.flatMap { it.folders }.distinct() }
     AlertDialog(onDismissRequest = close, containerColor = Panel, title = {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!reading, { reading = false }, { Text("Библиотека") })
-            FilterChip(reading, { reading = true }, { Text("Читалка") })
+            FilterChip(!reading, { reading = false }, { Text(tr(R.string.library)) })
+            FilterChip(reading, { reading = true }, { Text(tr(R.string.reader)) })
         }
     }, text = {
         if (!reading) Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Picker(statuses.first(), edit.status, statuses.drop(1), Modifier.fillMaxWidth()) { edit = edit.copy(status = it ?: statuses.first()) }
-            Toggle("Следить за главами", edit.watch) { edit = edit.copy(watch = it) }
-            OutlinedTextField(folders, { folders = it.take(500) }, label = { Text("Коллекции через запятую") }, maxLines = 3)
+            Picker(libraryLabel(statuses.first()), libraryLabel(edit.status), statuses.drop(1).map(::libraryLabel), Modifier.fillMaxWidth()) { label ->
+                edit = edit.copy(status = statuses.firstOrNull { libraryLabel(it) == label } ?: statuses.first())
+            }
+            Toggle(tr(R.string.follow_new_chapters), edit.watch) { edit = edit.copy(watch = it) }
+            OutlinedTextField(folders, { folders = it.take(500) }, label = { Text(tr(R.string.collections_comma_separated)) }, maxLines = 3)
             if (names.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 names.forEach { name ->
                     val selected = name in folders.tags()
@@ -61,25 +63,25 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
                     }, { Text(name) })
                 }
             }
-            OutlinedTextField(tags, { tags = it.take(500) }, label = { Text("Метки через запятую") }, maxLines = 3)
+            OutlinedTextField(tags, { tags = it.take(500) }, label = { Text(tr(R.string.labels_comma_separated)) }, maxLines = 3)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 for (i in 1..5) IconButton({ opt = opt.copy(stars = if (opt.stars == i) 0 else i) }, Modifier.size(42.dp)) {
-                    Icon(Icons.Default.Star, "Оценка $i из 5", tint = if (i <= opt.stars) Link else Muted.copy(alpha = .46f))
+                    Icon(Icons.Default.Star, tr(R.string.star_rating, i), tint = if (i <= opt.stars) Link else Muted.copy(alpha = .46f))
                 }
             }
-            OutlinedTextField(opt.note, { opt = opt.copy(note = it.take(4000)) }, label = { Text("Личная заметка") }, maxLines = 6)
+            OutlinedTextField(opt.note, { opt = opt.copy(note = it.take(4000)) }, label = { Text(tr(R.string.private_note)) }, maxLines = 6)
         } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Caption("Для этой манги")
-            Picker("Общий режим", edit.continuous?.let { modes[if (it) 1 else 0] }, modes, Modifier.fillMaxWidth()) {
+            Caption(tr(R.string.for_this_title))
+            Picker(tr(R.string.use_default_mode), edit.continuous?.let { modes[if (it) 1 else 0] }, modes, Modifier.fillMaxWidth()) {
                 edit = edit.copy(continuous = it?.let { name -> name == modes[1] })
             }
-            Toggle("Справа налево", opt.rtl) { opt = opt.copy(rtl = it) }
-            Toggle("Обрезать белые поля", opt.trim) { opt = opt.copy(trim = it) }
-            Toggle("Подгонять развороты", opt.smart) { opt = opt.copy(smart = it) }
-            val zones = listOf("Касание вперёд", "Края и меню в центре", "Только жесты")
+            Toggle(tr(R.string.right_to_left), opt.rtl) { opt = opt.copy(rtl = it) }
+            Toggle(tr(R.string.crop_white_margins), opt.trim) { opt = opt.copy(trim = it) }
+            Toggle(tr(R.string.fit_spreads), opt.smart) { opt = opt.copy(smart = it) }
+            val zones = listOf(tr(R.string.tap_to_advance), tr(R.string.edges_turn_center_opens_menu), tr(R.string.gestures_only))
             Picker(zones.first(), zones[opt.zones], zones.drop(1), Modifier.fillMaxWidth()) { opt = opt.copy(zones = zones.indexOf(it).coerceAtLeast(0)) }
-            Caption("Загружать следующие главы по Wi-Fi", lines = 2)
-            Picker("Вручную", opt.auto.takeIf { it > 0 }?.toString(), listOf("5","10"), Modifier.fillMaxWidth()) {
+            Caption(tr(R.string.download_upcoming_chapters_on_wi_fi), lines = 2)
+            Picker(tr(R.string.manually), opt.auto.takeIf { it > 0 }?.toString(), listOf("5","10"), Modifier.fillMaxWidth()) {
                 opt = opt.copy(auto = it?.toInt() ?: 0)
             }
         }
@@ -87,7 +89,7 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
         if (edit.watch && w?.watch != true) request()
         m.edit(edit.copy(folders = folders.tags()), opt.copy(tags = tags.tags()))
         close()
-    }) { Text("Сохранить") } }, dismissButton = { TextButton(close) { Text("Отмена") } })
+    }) { Text(tr(R.string.save)) } }, dismissButton = { TextButton(close) { Text(tr(R.string.cancel)) } })
 }
 
 @Composable
@@ -96,9 +98,9 @@ fun SourceDialog(m: MangaModel, rows: List<Row>, close: () -> Unit) {
     fun pick(site: String, team: String) {
         m.edit(m.work.edit(), m.options.copy(site = site, team = team)); close()
     }
-    AlertDialog(onDismissRequest = close, title = { Text("Приоритет перевода") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(tr(R.string.preferred_translation)) }, text = {
         LazyColumn {
-            item { TextButton({ pick("", "") }) { Text("Автоматически") } }
+            item { TextButton({ pick("", "") }) { Text(tr(R.string.automatic)) } }
             sources.forEach { (site, pairs) ->
                 item {
                     HorizontalDivider()
@@ -120,25 +122,25 @@ fun SourceDialog(m: MangaModel, rows: List<Row>, close: () -> Unit) {
                     }
                     Column(Modifier.fillMaxWidth().clickable { pick(site,name) }.padding(start = 12.dp, bottom = 10.dp)) {
                         Text((if (m.options.team == name) "✓ " else "") + name.substringBefore(" · "))
-                        Caption("Главы $ranges", lines = 3)
+                        Caption(tr(R.string.chapter_ranges, ranges), lines = 3)
                     }
                 }
             }
         }
-    }, confirmButton = { TextButton(close) { Text("Закрыть") } })
+    }, confirmButton = { TextButton(close) { Text(tr(R.string.close)) } })
 }
 
 @Composable
 fun DownloadDialog(m: MangaModel, start: Row, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text("Без интернета") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(tr(R.string.offline_reading)) }, text = {
         Column {
-            Text("Начиная с главы ${start.number}")
-            Caption("Доступные без входа главы. Лимит загрузок 1 ГБ.", lines = 3)
+            Text(tr(R.string.starting_chapter, start.number))
+            Caption(tr(R.string.offline_rules), lines = 3)
             for (count in listOf(1,5,10)) TextButton({ m.download(start, count); close() }) {
-                Text(if (count == 1) "Только эту главу" else "До $count глав")
+                Text(if (count == 1) tr(R.string.this_chapter_only) else tr(R.string.download_max, count))
             }
         }
-    }, confirmButton = { TextButton(close) { Text("Отмена") } })
+    }, confirmButton = { TextButton(close) { Text(tr(R.string.cancel)) } })
 }
 
 @Composable

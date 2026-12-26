@@ -68,7 +68,7 @@ class ReaderTest {
         ui.waitUntil(45000) { m.opening == null }
         if (account == "guest") {
             assertNull(m.reading)
-            ui.onNodeWithText("Войти в MangaBuff").performClick()
+            ui.onNodeWithText(tr(R.string.sign_in_to_mangabuff)).performClick()
             ui.waitUntil(20000) { m.buffSignedIn == false && m.sitePage?.url == BuffLogin }
             assertEquals(choice.index, m.sitePage?.edition)
             assertEquals(row, m.sitePage?.row)
@@ -77,23 +77,23 @@ class ReaderTest {
             assertEquals(choice.index, m.reading?.edition?.index)
             fun firstPage() {
                 ui.waitUntil(30000) {
-                    ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty()
+                    ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty()
                 }
             }
             firstPage()
             if (account == "next") {
                 val previous = requireNotNull(m.reading)
-                ui.onNodeWithContentDescription("Показать управление").performClick()
-                ui.onNodeWithText("Глава 17 ·", substring = true).assertExists()
-                ui.onNodeWithContentDescription("Следующая глава").performClick()
+                ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
+                ui.onNodeWithText(tr(R.string.chapter_number, 17) + " ·", substring = true).assertExists()
+                ui.onNodeWithContentDescription(tr(R.string.next_chapter)).performClick()
                 ui.waitUntil(45000) { m.opening == null }
                 val next = requireNotNull(m.reading)
                 assertEquals("18", next.row.number)
                 assertEquals("https://mangabuff.ru/manga/laki-miya/1/18", next.edition.link)
                 assertEquals(0, next.page)
                 ui.waitUntil(5000) { m.mark?.number == "18" }
-                ui.onNodeWithText("Глава 18 ·", substring = true).assertIsDisplayed()
-                ui.onNodeWithText("Глава 17 ·", substring = true).assertDoesNotExist()
+                ui.onNodeWithText(tr(R.string.chapter_number, 18) + " ·", substring = true).assertIsDisplayed()
+                ui.onNodeWithText(tr(R.string.chapter_number, 17) + " ·", substring = true).assertDoesNotExist()
                 firstPage()
                 assertFalse("Identical chapter manifests", previous.pages.urls == next.pages.urls)
                 assertFalse("Same first image URL", previous.pages.urls.first() == next.pages.urls.first())
@@ -105,11 +105,11 @@ class ReaderTest {
         ui.runOnUiThread {
             ui.activity.setContent {
                 Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
-                    RunningFox("Ищем главы…")
+                    RunningFox(tr(R.string.finding_chapters))
                 }
             }
         }
-        ui.onNodeWithText("Ищем главы…").assertExists()
+        ui.onNodeWithText(tr(R.string.finding_chapters)).assertExists()
         capture("loading")
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
             val first = ui.onRoot().captureToImage().asAndroidBitmap()
@@ -121,19 +121,19 @@ class ReaderTest {
 
     @Test fun navigation() {
         model()
-        ui.onAllNodesWithText("Моё").onLast().performClick()
-        ui.onNodeWithText("Закладки").performClick()
+        ui.onAllNodesWithText(tr(R.string.my_library)).onLast().performClick()
+        ui.onNodeWithText(tr(R.string.bookmarks)).performClick()
         capture("library")
-        ui.onNodeWithText("История").performClick()
-        ui.onNodeWithText("Каталог").performClick()
-        ui.onNodeWithContentDescription("Фильтры").performClick()
-        ui.onNodeWithText("Применить").assertExists()
-        ui.onNodeWithText("Сбросить").performClick()
-        ui.onNodeWithText("Применить").performClick()
-        ui.onNodeWithContentDescription("Настройки").performClick()
-        ui.onNodeWithText("Вход на сайтах").performClick()
+        ui.onNodeWithText(tr(R.string.history)).performClick()
+        ui.onNodeWithText(tr(R.string.catalog)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.filters)).performClick()
+        ui.onNodeWithText(tr(R.string.apply)).assertExists()
+        ui.onNodeWithText(tr(R.string.reset)).performClick()
+        ui.onNodeWithText(tr(R.string.apply)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.settings)).performClick()
+        ui.onNodeWithText(tr(R.string.sign_in_to_sites)).performClick()
         ui.onNodeWithText("MangaBuff").assertExists()
-        ui.onNodeWithText("Закрыть").performClick()
+        ui.onNodeWithText(tr(R.string.close)).performClick()
         ui.activity.assets.open("reader.js").bufferedReader().use {
             assertTrue(it.readText().contains("function collectChapter()"))
         }
@@ -153,7 +153,7 @@ class ReaderTest {
             val index = list.indexOfFirst { it.id == id && it.role == role }
             assertTrue("No $role $id in the source metadata", index >= 0)
             val chosen = list[index]
-            ui.onNodeWithText("Авторы, издатели и переводчики  ›").performClick()
+            ui.onNodeWithText(tr(R.string.authors_publishers_and_translators)).performClick()
             ui.onNodeWithTag("participants").performScrollToIndex(index)
             ui.onNodeWithText(chosen.name).performClick()
             ui.waitUntil(30000) { !m.searching && m.byline == chosen }
@@ -186,23 +186,23 @@ class ReaderTest {
             assertEquals(0, m.reading?.page)
             ui.waitUntil(30000) {
                 m.mark?.number == row.number &&
-                    ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty()
+                    ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty()
             }
         }
         ui.runOnIdle { m.continuous = false; m.open(pair.first, from = s) }
         checkChapter(pair.first)
         val first = m.reading!!.pages.urls.first()
-        ui.onNodeWithContentDescription("Показать управление").performClick()
-        ui.onNodeWithContentDescription("Следующая глава").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.next_chapter)).performClick()
         checkChapter(pair.second)
         assertFalse("Identical first page", first == m.reading!!.pages.urls.first())
-        ui.onNodeWithText("Глава 18 ·", substring = true).assertIsDisplayed()
-        ui.onNodeWithText("Страницы").performClick()
+        ui.onNodeWithText(tr(R.string.chapter_number, 18) + " ·", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.pages)).performClick()
         ui.waitUntil(5000) { m.continuous }
-        ui.onNodeWithContentDescription("Предыдущая глава").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.previous_chapter)).performClick()
         checkChapter(pair.first)
-        ui.onNodeWithText("Глава 17 ·", substring = true).assertIsDisplayed()
-        ui.onNodeWithText("Лента").performClick()
+        ui.onNodeWithText(tr(R.string.chapter_number, 17) + " ·", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.scroll)).performClick()
     }
 
     @Test fun liveReader() {
@@ -224,47 +224,47 @@ class ReaderTest {
         assertNotNull("Chapter did not open", m.reading)
         assertTrue(m.reading!!.pages.urls.size > 1)
         ui.waitUntil(30000) {
-            ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty()
         }
         capture("page")
-        ui.onRoot().performTouchInput { click(center) }
+        ui.onRoot().performTouchInput { click(percentOffset(.83f, .5f)) }
         ui.waitUntil(5000) { m.reading?.page == 1 }
-        ui.onNodeWithContentDescription("Показать управление").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
         ui.onNodeWithText("2 / ${m.reading!!.pages.urls.size}").assertExists()
         Thread.sleep(1200)
         capture("reader")
-        ui.onNodeWithContentDescription("Скрыть управление").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.hide_controls)).performClick()
         ui.onRoot().performTouchInput { swipeRight() }
         ui.waitUntil(5000) { m.reading?.page == 0 }
         ui.onRoot().performTouchInput { longClick(center) }
         capture("beforeMode")
-        ui.onNodeWithText("Страницы").performClick()
+        ui.onNodeWithText(tr(R.string.pages)).performClick()
         ui.waitUntil(5000) {
-            m.continuous && ui.onAllNodesWithText("Лента").fetchSemanticsNodes().isNotEmpty()
+            m.continuous && ui.onAllNodesWithText(tr(R.string.scroll)).fetchSemanticsNodes().isNotEmpty()
         }
         capture("afterMode")
-        ui.onNodeWithText("Лента").assertExists()
-        ui.onRoot().performTouchInput { click(center) }
+        ui.onNodeWithText(tr(R.string.scroll)).assertExists()
+        ui.onRoot().performTouchInput { click(percentOffset(.83f, .5f)) }
         ui.waitUntil(5000) { m.reading?.page == 1 }
-        ui.onNodeWithText("Лента").performClick()
+        ui.onNodeWithText(tr(R.string.scroll)).performClick()
         ui.waitUntil(5000) { !m.continuous }
         if (m.shelf?.pins?.none { it.title.key == item.key && it.page == 1 } == true) {
-            ui.onNodeWithContentDescription("Добавить закладку").performClick()
+            ui.onNodeWithContentDescription(tr(R.string.add_bookmark)).performClick()
             ui.waitUntil(5000) { m.shelf?.pins?.any { it.title.key == item.key && it.page == 1 } == true }
-            ui.onNodeWithContentDescription("Удалить закладку").performClick()
+            ui.onNodeWithContentDescription(tr(R.string.remove_bookmark)).performClick()
             ui.waitUntil(5000) { m.shelf?.pins?.none { it.title.key == item.key && it.page == 1 } == true }
         }
-        ui.onNodeWithContentDescription("К списку глав").performClick()
-        ui.onNodeWithContentDescription("Назад").performClick()
-        ui.onNodeWithText("Продолжить чтение").assertExists()
+        ui.onNodeWithContentDescription(tr(R.string.back_to_chapters)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.back)).performClick()
+        ui.onAllNodesWithText(tr(R.string.resume_reading)).onFirst().assertExists()
         capture("resume")
-        ui.onNodeWithContentDescription("Продолжить").performClick()
+        ui.onNode(hasText(tr(R.string.resume_reading)) and hasClickAction()).performClick()
         ui.waitUntil(30000) { m.reading?.page == 1 }
-        ui.onNodeWithContentDescription("К списку глав").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.back_to_chapters)).performClick()
         ui.waitUntil(30000) { !m.discovering }
         if (!m.details?.credits.isNullOrEmpty()) {
             val credit = m.details!!.credits.first()
-            ui.onNodeWithText("Авторы, издатели и переводчики  ›").performClick()
+            ui.onNodeWithText(tr(R.string.authors_publishers_and_translators)).performClick()
             ui.onAllNodesWithText(credit.name)[0].performClick()
             ui.waitUntil(30000) { !m.searching }
             assertEquals(credit, m.byline)

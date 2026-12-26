@@ -18,8 +18,8 @@ class CatalogTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
         val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
         ui.waitUntil(20000) { m.shelf != null }
-        ui.onNodeWithText("Каталог").performClick()
-        ui.onNodeWithContentDescription("Фильтры").performClick()
+        ui.onNodeWithText(tr(R.string.catalog)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.filters)).performClick()
         ui.waitUntil(25000) { m.catalogTerms != null }
         val genre = CatalogTerm("Боевик", false)
         val tag = CatalogTerm("ГГ имба", true)
@@ -29,15 +29,15 @@ class CatalogTest {
         field.performTextInput("боев")
         ui.onNodeWithText(genre.name).performClick().assertIsOn()
         ui.activityRule.scenario.recreate()
-        ui.waitUntil(10000) { ui.onAllNodesWithText("Жанры · 1").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Теги").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText(tr(R.string.genres) + " · 1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(tr(R.string.tags)).performClick()
         field.performTextInput("ггимба")
         val row = ui.onNodeWithText(tag.name)
         row.performClick().assertIsOn()
-        row.performClick().assert(hasStateDescription("Исключено"))
+        row.performClick().assert(hasStateDescription(tr(R.string.excluded)))
         row.performClick().assertIsOff()
         row.performClick()
-        ui.onNodeWithText("Применить · 2").performClick()
+        ui.onNodeWithText(tr(R.string.apply_count, 2)).performClick()
         ui.waitUntil(30000) { !m.searching }
         assertEquals(listOf(CatalogChoice(genre, false), CatalogChoice(tag, false)), m.choices)
         val first = m.results.first { it.site == "mangalib" }
@@ -45,25 +45,25 @@ class CatalogTest {
         ui.waitUntil(20000) { m.details != null }
         assertTrue(genre.name in m.details!!.genres)
         assertTrue(tag.name in m.details!!.tags)
-        ui.onNodeWithText("Жанры").assertExists()
-        ui.onNodeWithText("Теги").assertExists()
+        ui.onNodeWithText(tr(R.string.genres)).assertExists()
+        ui.onNodeWithText(tr(R.string.tags)).assertExists()
         val original = m.results
         val order = m.sort
         ui.onNodeWithText(tag.name).performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf(CatalogChoice(tag, false)), m.choices) }
-        ui.onNodeWithContentDescription("Вернуться к подборке").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.back_to_results)).performClick()
         ui.runOnIdle {
             assertEquals(original, m.results)
             assertEquals(order, m.sort)
             assertEquals(2, m.choices.size)
         }
-        ui.onNodeWithContentDescription("Фильтры").performClick()
-        ui.onNodeWithText("Сбросить").performClick()
-        ui.onNodeWithContentDescription("Закрыть фильтры").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.filters)).performClick()
+        ui.onNodeWithText(tr(R.string.reset)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.close_filters)).performClick()
         assertEquals(2, m.choices.size)
-        ui.onNodeWithContentDescription("Фильтры").performClick()
-        ui.onNodeWithText("Сбросить").performClick()
-        ui.onNodeWithText("Применить").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.filters)).performClick()
+        ui.onNodeWithText(tr(R.string.reset)).performClick()
+        ui.onNodeWithText(tr(R.string.apply)).performClick()
         assertTrue(m.choices.isEmpty())
     }
 }

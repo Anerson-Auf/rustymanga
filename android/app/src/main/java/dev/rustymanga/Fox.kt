@@ -35,7 +35,7 @@ private val snow = Color(0xfff5f7ff)
 private val cobalt = Color(0xff446aff)
 
 @Composable
-fun RunningFox(label: String = "Загружаем…", modifier: Modifier = Modifier) {
+fun RunningFox(label: String = tr(R.string.loading), modifier: Modifier = Modifier) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val pose = remember { mutableIntStateOf(0) }
     LaunchedEffect(lifecycle) {

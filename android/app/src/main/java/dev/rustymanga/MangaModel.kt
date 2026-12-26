@@ -12,10 +12,12 @@ import uniffi.rustymanga_mobile.*
 val Title.key get() = "$site:$slug"
 val Mark.key get() = "${title.key}:$volume:$number:$page"
 fun Mark.matches(row: Row) = number == row.number && (row.volume == null || volume == row.volume)
-val Row.caption get() = listOfNotNull(volume?.let { "Том $it" }, "Глава $number").joinToString(" · ")
+val Row.caption get() = listOfNotNull(volume?.let { tr(R.string.volume_number, it) }, tr(R.string.chapter_number, number)).joinToString(" · ")
 
-enum class Section(val label: String) {
-    Home("Главная"), Browse("Каталог"), Library("Моё"), New("Новое")
+enum class Section(private val titleRes: Int) {
+    Home(R.string.home), Browse(R.string.catalog), Library(R.string.my_library), New(R.string.new_tab);
+
+    val label get() = tr(titleRes)
 }
 
 data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false)
@@ -71,7 +73,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { core.shelf() }.also { shelf = it }
                 }
                 refreshExtras(state)
-            } catch (_: Exception) { ensureActive(); issue = "Не удалось обновить библиотеку" }
+            } catch (_: Exception) { ensureActive(); issue = tr(R.string.could_not_refresh_the_library) }
         }
     }
     private suspend fun refreshExtras(state: Shelf) {
@@ -120,7 +122,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.IO) { scan(mangaApp) }
                 refresh()
                 issue = result
-            } catch (_: Exception) { ensureActive(); issue = "Не удалось обновить подписки" }
+            } catch (_: Exception) { ensureActive(); issue = tr(R.string.could_not_update_subscriptions) }
             finally { checking = false }
         }
     }
@@ -145,15 +147,15 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val item = title ?: return
         val s = selection ?: return
         val settings = options
-        loading = "Загружаем…"
+        loading = tr(R.string.loading)
         downloadJob = viewModelScope.launch {
             try {
                 val total = mangaApp.vault.download(item, s, s.rows.drop(start.index).take(count), settings) {
                     launch(Dispatchers.Main) { loading = it }
                 }
-                issue = if (total == 0) "Нет новых открытых глав для загрузки" else "Сохранено глав · $total"
-            } catch (_: StorageFull) { issue = "Освободите место в загрузках. Лимит 1 ГБ." }
-            catch (_: Exception) { ensureActive(); issue = "Ошибка загрузки. Попробуйте позже." }
+                issue = if (total == 0) tr(R.string.no_new_free_chapters_to_download) else tr(R.string.chapters_saved, total)
+            } catch (_: StorageFull) { issue = tr(R.string.storage_full) }
+            catch (_: Exception) { ensureActive(); issue = tr(R.string.download_error) }
             finally { loading = null; refresh() }
         }
     }
@@ -161,7 +163,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     fun remove(records: List<Saved>) {
         viewModelScope.launch {
             try { mangaApp.vault.remove(records) }
-            catch (_: Exception) { ensureActive(); issue = "Не удалось удалить загрузку" }
+            catch (_: Exception) { ensureActive(); issue = tr(R.string.could_not_delete_the_download) }
             refresh()
         }
     }
@@ -471,10 +473,10 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 lengths = lengths + (item.key to final.rows.count { row -> row.choices.any { !it.locked } })
                 measured = measured + item.key
                 if (work != null) write { core.inspectBook(volume, emptyList()) }
-                if (target != null) issue = "Сохранённая глава недоступна. Выберите другую."
+                if (target != null) issue = tr(R.string.missing_chapter)
             } catch (e: Exception) {
                 ensureActive()
-                issue = "Не удалось получить главы"
+                issue = tr(R.string.could_not_load_chapters)
             } finally {
                 if (isActive) discovering = false
             }
@@ -517,7 +519,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             it.site == file.chapter.site && (selected == null || selected == it.index) &&
                 (file.chapter.team == null || it.label.startsWith(file.chapter.team + " · "))
         } }
-        if (s.offline && (local == null || savedChoice == null)) { issue = "Загрузка отсутствует"; return }
+        if (s.offline && (local == null || savedChoice == null)) { issue = tr(R.string.download_not_found); return }
         pageJob?.cancel()
         opening = row
         failedRow = null
@@ -600,7 +602,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val at = s.rows.indexOfFirst { it.number == r.row.number && it.volume == r.row.volume }
         val row = if (at >= 0) s.rows.getOrNull(at + delta) else null
         if (row == null) {
-            issue = if (delta > 0) "Последняя глава" else "Первая глава"
+            issue = if (delta > 0) tr(R.string.last_chapter) else tr(R.string.first_chapter)
         } else open(row, start = if (delta < 0 && !chapter) -1 else 0, from = s)
     }
 
@@ -645,14 +647,14 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 writes.withLock { shelf = withContext(Dispatchers.IO) { op() } }
             } catch (e: Exception) {
                 ensureActive()
-                issue = "Не удалось сохранить изменения"
+                issue = tr(R.string.could_not_save_changes)
             }
         }
     }
 
     fun favorite(item: Title) = write { core.favorite(item) }
 
-    fun status(site: String) = core.sourceStatus(site)
+    fun status(site: String) = networkLabel(core.sourceStatus(site))
     fun saveMode() {
         val mode = continuous
         write { core.mode(mode) }
