@@ -9,6 +9,8 @@ import coil.memory.MemoryCache
 
 class MangaApp : Application(), ImageLoaderFactory {
     val core by lazy { uniffi.rustymanga_mobile.Mobile(filesDir.absolutePath) }
+    val library by lazy { Library(this) }
+    val vault by lazy { Vault(this) }
     val pages by lazy { PageImages(this) }
 
     companion object {

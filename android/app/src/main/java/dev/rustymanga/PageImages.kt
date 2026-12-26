@@ -35,6 +35,11 @@ class PageImages(private val app: MangaApp) {
     private val network = Semaphore(3)
     val decode = Semaphore(1)
 
+    suspend fun copyPublic(url: String, referer: String, dest: java.io.File) {
+        open(url, referer).recycle()
+        cache.openSnapshot("$referer\n$url")?.use { it.data.toFile().copyTo(dest) } ?: throw IOException("Cache miss")
+    }
+
     @Suppress("DEPRECATION")
     suspend fun open(url: String, referer: String, privatePage: Boolean = false): BitmapRegionDecoder = withContext(Dispatchers.IO) {
         val key = "$referer\n$url"
@@ -47,6 +52,7 @@ class PageImages(private val app: MangaApp) {
                 }
                 return d
             }
+            if (url.startsWith("offline:") && !privatePage) return@withLock decoder(app.vault.file(url).path)
             if (!privatePage) {
                 val hit = cache.openSnapshot(key)?.use { runCatching { decoder(it.data.toString()) }.getOrNull() }
                 if (hit != null) return@withLock hit
@@ -101,16 +107,22 @@ class PageImages(private val app: MangaApp) {
 }
 
 @Composable
-fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: Int, privatePage: Boolean) {
+fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: Int, privatePage: Boolean, options: Options, strip: Boolean, ready: (Int) -> Unit) {
     val images = (LocalContext.current.applicationContext as MangaApp).pages
     var retry by remember(url) { mutableIntStateOf(0) }
     var error by remember(url, retry) { mutableStateOf(false) }
+    var region by remember(url, retry) { mutableStateOf<Rect?>(null) }
     var source by remember(url, retry) { mutableStateOf<BitmapRegionDecoder?>(null) }
     LaunchedEffect(url, retry) {
         try {
             val file = images.open(url, referer, privatePage)
-            source = file
-            try { awaitCancellation() } finally {
+            try {
+                region = withContext(Dispatchers.Default) {
+                    images.decode.withPermit { if (options.trim) file.margins() else Rect(0,0,file.width,file.height) }
+                }
+                source = file
+                awaitCancellation()
+            } finally {
                 withContext(NonCancellable + Dispatchers.IO) { images.decode.withPermit { file.recycle() } }
             }
         } catch (_: Exception) { ensureActive(); error = true }
@@ -125,23 +137,26 @@ fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: In
         }
         return
     }
-    val total = (width.toDouble() * decoder.height / decoder.width).roundToInt().coerceIn(1, 250000)
+    val area = region ?: return
+    val w = area.width()
+    val h = area.height()
+    val fit = if (options.smart && !strip && h < w * 2) min(width, (viewport.toLong() * w / h).toInt().coerceAtLeast(1)) else width
+    val total = (fit.toDouble() * h / w).roundToInt().coerceIn(1, 250000)
+    LaunchedEffect(total) { ready(total) }
     var first by remember(url) { mutableIntStateOf(0) }
     val tiles = (total + TileHeight - 1) / TileHeight
-    val w = decoder.width
-    val h = decoder.height
     val sample = remember(width, w) {
         var n = 1
         while (w / n > min(2048, width + width / 2)) n *= 2
         n
     }
     val height = total
-    Box(Modifier.fillMaxWidth().height(with(androidx.compose.ui.platform.LocalDensity.current) { height.toDp() })
+    Box(Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { fit.toDp() }).height(with(androidx.compose.ui.platform.LocalDensity.current) { height.toDp() })
         .onGloballyPositioned {
             val top = it.positionInParent().y
             first = floor(-top / TileHeight).toInt().coerceIn(0, tiles - 1)
         }) {
-        for (i in max(0, first - 1)..min(tiles - 1, first + viewport / TileHeight + 2)) key(i, width, url, retry) {
+        for (i in max(0, first - 1)..min(tiles - 1, first + viewport / TileHeight + 2)) key(i, fit, total, url, retry) {
             val y = i * TileHeight
             val end = min(total, y + TileHeight)
             val bitmap by produceState<android.graphics.Bitmap?>(null, decoder) {
@@ -151,7 +166,7 @@ fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: In
                             if (decoder.isRecycled) return@withPermit null
                             val top = (h.toLong() * y / total).toInt()
                             val bottom = (h.toLong() * end / total).toInt().coerceAtLeast(top + 1)
-                            decoder.decodeRegion(Rect(0, top, w, bottom), BitmapFactory.Options().apply {
+                            decoder.decodeRegion(Rect(area.left, area.top + top, area.right, area.top + bottom), BitmapFactory.Options().apply {
                                 inSampleSize = sample
                             }) ?: throw IOException("Decode")
                         }

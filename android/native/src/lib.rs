@@ -17,7 +17,7 @@ mod tls {
 }
 use application::{
     SourceRegistry,
-    catalog::{Filters, Query, Sort, kind_label},
+    catalog::{Facet, FacetFilter, FacetKind, Filters, Query, Sort, kind_label},
     reader::{self, Book, Bookmark, Library},
     storage::Store,
 };
@@ -134,6 +134,41 @@ pub struct Details {
     pub credits: Vec<Byline>,
 }
 #[derive(uniffi::Record)]
+pub struct CatalogTerm {
+    pub name: String,
+    pub tag: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CatalogChoice {
+    pub term: CatalogTerm,
+    pub excluded: bool,
+}
+
+impl From<CatalogChoice> for FacetFilter {
+    fn from(choice: CatalogChoice) -> Self {
+        Self {
+            facet: Facet {
+                name: choice.term.name,
+                kind: if choice.term.tag {
+                    FacetKind::Tag
+                } else {
+                    FacetKind::Genre
+                },
+            },
+            excluded: choice.excluded,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CatalogFilters {
+    pub sort: i32,
+    pub hidden: Vec<String>,
+    pub choices: Vec<CatalogChoice>,
+}
+
+#[derive(uniffi::Record)]
 pub struct Results {
     pub titles: Vec<Title>,
     pub more: bool,
@@ -172,13 +207,27 @@ impl Mobile {
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
+    pub async fn catalog_terms(&self) -> Result<Vec<CatalogTerm>, Failure> {
+        let source = self
+            .registry
+            .get(&SourceId::new("mangalib"))
+            .ok_or(Failure::Unavailable)?;
+        let terms = source.facets().await.map_err(|_| Failure::Network)?;
+        Ok(terms
+            .into_iter()
+            .map(|facet| CatalogTerm {
+                name: facet.name,
+                tag: facet.kind == FacetKind::Tag,
+            })
+            .collect())
+    }
+
     pub async fn search(
         &self,
         site: String,
         text: String,
         by: Option<Byline>,
-        sort: i32,
-        hidden: Vec<String>,
+        options: CatalogFilters,
         page: i32,
     ) -> Result<Results, Failure> {
         let source = self
@@ -187,14 +236,15 @@ impl Mobile {
             .ok_or(Failure::Unavailable)?;
         let mut query = Query::parse(&text);
         query.credit = by.map(Byline::credit).transpose()?;
+        query.facets = options.choices.into_iter().map(Into::into).collect();
         let filters = Filters {
-            sort: match sort {
+            sort: match options.sort {
                 1 => Sort::Updated,
                 2 => Sort::Rating,
                 3 => Sort::Newest,
                 _ => Sort::Popular,
             },
-            hidden,
+            hidden: options.hidden,
         };
         if !query.supported(source.as_ref(), &filters) {
             return Ok(Results {

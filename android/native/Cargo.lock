@@ -1467,6 +1467,7 @@ dependencies = [
  "serde_json",
  "snow",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

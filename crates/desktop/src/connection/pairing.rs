@@ -29,8 +29,8 @@ impl Pairing {
             status: String::new(),
         }
     }
-    pub fn listening(&self) -> bool {
-        self.listener.is_some()
+    pub fn address(&self) -> Option<std::net::SocketAddr> {
+        self.listener.as_ref()?.local_addr().ok()
     }
     pub fn busy(&self) -> bool {
         self.sync.is_some()
@@ -95,14 +95,33 @@ impl Shell {
             cx.notify();
             return;
         }
+        let current = self.connection.pairing.address();
+        let ip = host_ip();
+        if let (Ok(ip), Some(addr)) = (&ip, current)
+            && addr.ip() == *ip
+        {
+            if show {
+                self.show_pairing(false, cx);
+            }
+            return;
+        }
+        self.hide_pairing();
+        self.connection.pairing.accept = None;
+        self.connection.pairing.listener = None;
         let dir = self.connection.pairing.dir.clone();
         let open = || -> std::io::Result<_> {
-            let ip = host_ip()?;
+            let ip = ip?;
             let old = Link::load(&dir, Mode::Direct).ok();
             let addr = SocketAddrV4::new(ip, old.as_ref().map_or(0, |l| l.endpoint.address.port()));
-            let server = std::net::TcpListener::bind(addr)?;
+            let server = match std::net::TcpListener::bind(addr) {
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && old.is_some() => {
+                    std::net::TcpListener::bind((ip, 0))?
+                }
+                result => result?,
+            };
             server.set_nonblocking(true)?;
             let address = SocketAddrV4::new(ip, server.local_addr()?.port());
+            let old_address = old.as_ref().map(|link| link.endpoint.address);
             let mut endpoint = if let Some(saved) = old {
                 saved.endpoint
             } else {
@@ -111,13 +130,18 @@ impl Shell {
             endpoint.address = address;
             let _context = self.runtime.enter();
             let socket = TcpListener::from_std(server)?;
+            let changed = old_address.is_some_and(|previous| previous != address);
             Link::save(&dir, endpoint)?;
-            Ok(Arc::new(socket))
+            Ok((Arc::new(socket), changed))
         };
         match open() {
-            Ok(listener) => {
+            Ok((listener, changed)) => {
                 self.connection.pairing.listener = Some(listener);
-                self.connection.pairing.status = "Подключите телефон к той же сети Wi-Fi".into();
+                self.connection.pairing.status = if changed {
+                    "Адрес ПК изменился. Отсканируйте QR заново.".into()
+                } else {
+                    "Подключите телефон к тому же роутеру, что и ПК.".into()
+                };
                 self.listen_phone(cx);
                 if show {
                     self.show_pairing(false, cx);
@@ -125,7 +149,7 @@ impl Shell {
             }
             Err(_) => {
                 self.connection.pairing.status =
-                    "Нет доступа к локальной сети. Проверьте подключение.".into()
+                    "Нет локального адреса. Проверьте Ethernet или Wi-Fi и повторите.".into()
             }
         }
         cx.notify();

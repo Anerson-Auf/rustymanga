@@ -4275,6 +4275,7 @@ dependencies = [
  "serde_json",
  "snow",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6634,7 +6635,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustymanga"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "application",
  "dirs 6.0.0",

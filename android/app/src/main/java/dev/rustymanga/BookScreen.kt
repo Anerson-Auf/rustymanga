@@ -22,6 +22,11 @@ import uniffi.rustymanga_mobile.*
 
 @Composable
 fun BookScreen(m: MangaModel, item: Title) {
+    var manage by remember { mutableStateOf(false) }
+    var download by remember { mutableStateOf(false) }
+    var sources by remember { mutableStateOf(false) }
+    var gapsOnly by rememberSaveable { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf(false) }
     val mark = m.mark
     val details = m.details
     val snapshot = m.selection
@@ -35,8 +40,12 @@ fun BookScreen(m: MangaModel, item: Title) {
     var options by remember { mutableStateOf<Pair<Row, Selection>?>(null) }
     var participants by remember { mutableStateOf(false) }
     val choices = remember(rows) { rows.flatMap { it.choices } }
-    val visible = remember(rows, site, team, ascending) {
+    val read = remember(mark, rows, m.shelf) { m.library.read.getStringSet(m.workKey, emptySet()).orEmpty() }
+    val changed = remember(m.shelf) { m.library.changes.getStringSet("changed:${m.workKey}", emptySet()).orEmpty() }
+    val skipped = remember(rows, mark, read) { rows.takeWhile { mark?.matches(it) == false }.map { it.id }.filterNot { it in read }.toSet() }
+    val visible = remember(rows, site, team, ascending, gapsOnly, skipped, changed) {
         rows.mapNotNull { row ->
+            if (gapsOnly && row.id !in skipped && row.id !in changed) return@mapNotNull null
             val selected = row.choices.filter { (site == null || site == it.site) && (team == null || team == it.label) }
             if (selected.isEmpty()) null else row.copy(choices = selected)
         }.let { if (ascending) it else it.asReversed() }
@@ -44,7 +53,11 @@ fun BookScreen(m: MangaModel, item: Title) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool("Назад", m::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
-            Spacer(Modifier.weight(1f))
+            TextButton({ manage = true }, Modifier.weight(1f)) {
+                Text(m.work?.status?.takeUnless { it == statuses.first() } ?: "В библиотеку", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (snapshot?.offline == true) TextButton({ m.book(item) }) { Text("Онлайн") }
+            else if (start != null) Tool("Скачать главы", { download = true }) { Symbol(Glyph.Download) }
             val favorite = mark?.favorite == true
             Tool(if (favorite) "Убрать из избранного" else "В избранное", { m.favorite(item) }) {
                 Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
@@ -62,7 +75,6 @@ fun BookScreen(m: MangaModel, item: Title) {
                         Caption(listOfNotNull(item.kind, item.year, item.site).joinToString(" · "), lines = 2)
                         details?.let {
                             Text(if (it.completed) "Завершено" else "Выходит", color = Link, fontSize = 14.sp)
-                            if (it.genres.isNotEmpty()) Caption(it.genres.take(4).joinToString(", "), lines = 2)
                         }
                         if (start != null) {
                             Button(onClick = { m.open(start, start = if (resume != null) mark?.page ?: 0 else 0) },
@@ -74,7 +86,19 @@ fun BookScreen(m: MangaModel, item: Title) {
                         }
                     }
                 }
-                if (!details?.description.isNullOrBlank()) {
+                details?.let { info ->
+                    BookTerms("Жанры", info.genres, m.choices, false)
+                    BookTerms("Теги", info.tags, m.choices, true)
+                }
+                m.loading?.let { Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, Modifier.weight(1f))
+                    TextButton(m::cancelDownload) { Text("Отменить") }
+                } }
+                if (expanded) Caption(listOfNotNull(item.english, item.original, details?.original)
+                    .distinct().filter { it.isNotBlank() && it != item.name }.joinToString(" · "), lines = 4)
+                if (m.spoilers && !reveal && !details?.description.isNullOrBlank()) {
+                    TextButton({ reveal = true }) { Text("Показать описание") }
+                } else if (!details?.description.isNullOrBlank()) {
                     Text(details!!.description, Modifier.padding(top = 6.dp).clickable { expanded = !expanded },
                         fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (expanded) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis)
@@ -82,6 +106,26 @@ fun BookScreen(m: MangaModel, item: Title) {
                 if (!details?.credits.isNullOrEmpty()) {
                     TextButton(onClick = { participants = true }, contentPadding = PaddingValues(0.dp)) {
                         Text("Авторы, издатели и переводчики  ›")
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (choices.isNotEmpty() && snapshot?.offline != true) AssistChip({ sources = true },
+                        { Text("Источники · " + choices.distinctBy { it.site }.size) })
+                    if (skipped.isNotEmpty() || changed.isNotEmpty()) FilterChip(gapsOnly, { gapsOnly = !gapsOnly },
+                        { Text("Пропущено · ${skipped.size}   Новое · ${changed.size}") })
+                    if (!details?.genres.isNullOrEmpty()) AssistChip({
+                        val tag = details!!.genres.first()
+                        m.closeBook(); m.section = Section.Browse; m.byline = null
+                        m.choices = emptyList(); m.query = "#$tag"; m.search()
+                    }, { Text("Похожие · ${details!!.genres.first()}") })
+                }
+                if (m.related.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    m.related.forEach { other ->
+                        Row(Modifier.clip(Shape).clickable { m.book(other) }, verticalAlignment = Alignment.CenterVertically) {
+                            Cover(other, Modifier.size(32.dp, 44.dp))
+                            Caption(other.name, Modifier.padding(start = 6.dp).widthIn(max = 145.dp), 2)
+                        }
                     }
                 }
                 HorizontalDivider(Modifier.padding(top = 10.dp))
@@ -101,6 +145,7 @@ fun BookScreen(m: MangaModel, item: Title) {
                     Picker("Перевод", team, choices.filter { site == null || it.site == site }.map { it.label }.distinct(),
                         Modifier.weight(1f)) { team = it }
                 }
+                if (visible.isEmpty() && gapsOnly) TextButton({ gapsOnly = false }) { Text("Показать все главы") }
                 if (m.discovering) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { RunningFox("Ищем главы…") }
                 } else if (rows.isEmpty()) {
@@ -121,6 +166,9 @@ fun BookScreen(m: MangaModel, item: Title) {
                     if (current) Icon(Icons.Default.PlayArrow, "Текущая глава", tint = Link)
                     Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(row.caption, color = if (current) Link else TextMain, fontWeight = FontWeight.SemiBold)
+                        if (!m.spoilers && !row.heading.isNullOrBlank()) Caption(row.heading!!, lines = 2)
+                        if (row.id in changed) Text("Обновлено", color = Link, fontSize = 12.sp)
+                        if (row.id in skipped) Caption("Пропущено")
                         Caption(choice.label + if (row.choices.size > 1) "  +${row.choices.size - 1}" else "")
                     }
                     if (current) Caption("Стр. ${(mark?.page ?: 0) + 1}")
@@ -131,6 +179,9 @@ fun BookScreen(m: MangaModel, item: Title) {
             }
         }
     }
+    if (manage) WorkDialog(m) { manage = false }
+    if (sources) SourceDialog(m, rows) { sources = false }
+    if (download && start != null) DownloadDialog(m, start) { download = false }
     options?.let { (row, snapshot) -> ChapterOptions(m, row, false, snapshot) { options = null } }
     if (participants) AlertDialog(
         onDismissRequest = { participants = false }, title = { Text("Посмотреть всё") },
@@ -147,7 +198,7 @@ fun BookScreen(m: MangaModel, item: Title) {
 }
 
 @Composable
-private fun Picker(label: String, value: String?, list: List<String>, modifier: Modifier, choose: (String?) -> Unit) {
+fun Picker(label: String, value: String?, list: List<String>, modifier: Modifier, choose: (String?) -> Unit) {
     var show by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).clickable { show = true }
@@ -175,6 +226,9 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
                         else -> "Для главы может потребоваться вход. После входа откроем её в читалке."
                     }
                     Caption(message, lines = 4)
+                }
+                if (snapshot?.offline == false && !failed) item {
+                    TextButton({ m.download(row, 1); close() }) { Text("Скачать главу") }
                 }
                 items(row.choices) { choice ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {

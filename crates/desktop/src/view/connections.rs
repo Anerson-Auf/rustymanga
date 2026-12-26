@@ -33,11 +33,11 @@ impl Shell {
         );
         let pairing = &c.pairing;
         let mut controls = row().flex_wrap();
-        if pairing.listening() {
+        if pairing.address().is_some() {
             controls = controls
                 .child(
                     btn("phone-code", "QR для телефона", true)
-                        .on_click(cx.listener(|s, _, _, cx| s.show_pairing(false, cx))),
+                        .on_click(cx.listener(|s, _, _, cx| s.open_pairing(true, cx))),
                 )
                 .child(
                     btn("phone-off", "Отключить телефон", false)
@@ -91,6 +91,9 @@ impl Shell {
                     .child("Синхронизация библиотеки"),
             )
             .child(controls);
+        if let Some(address) = pairing.address() {
+            sync = sync.child(label(format!("Адрес ПК · {address}")));
+        }
         if !pairing.status.is_empty() {
             sync = sync.child(label(pairing.status.clone()));
         }

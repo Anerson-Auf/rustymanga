@@ -18,8 +18,8 @@ enum class Section(val label: String) {
     Browse("Обзор"), Library("Библиотека"), History("История")
 }
 
-data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>)
-data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false) {
+data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false)
+data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false, val fraction: Float = 0f) {
     val edition get() = row.choices.first { it.index == pages.edition }
 }
 
@@ -29,7 +29,139 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     val updates = AppUpdates(app, viewModelScope)
     val mangaApp = getApplication<MangaApp>()
     private val core get() = mangaApp.core
-    val links = LibraryLinks(mangaApp, viewModelScope) { updated -> shelf = updated }
+    val links = LibraryLinks(mangaApp, viewModelScope) { updated ->
+        shelf = updated
+        viewModelScope.launch(Dispatchers.IO) { schedule(mangaApp, updated); widget(mangaApp, updated) }
+    }
+    val library get() = mangaApp.library
+    var options by mutableStateOf(Options())
+    var hideRead by mutableStateOf(false)
+    var spoilers by mutableStateOf(false)
+    var economy by mutableStateOf(false)
+    var volumeKeys by mutableStateOf(false)
+    var people by mutableStateOf(emptyList<Byline>())
+    var related by mutableStateOf(emptyList<Title>())
+    var suggestions by mutableStateOf(emptyList<Title>())
+    var stored by mutableStateOf(emptyList<Saved>())
+    var loading by mutableStateOf<String?>(null)
+    var checking by mutableStateOf(false)
+    private var offsetJob: Job? = null
+    private var downloadJob: Job? = null
+    private var prefetch: Deferred<Pages?>? = null
+    private var warmChoice: Int? = null
+    private var warmTarget: Pair<Selection, Int>? = null
+    val work get() = shelf.work(title?.key)
+    val workKey get() = work?.title?.key ?: title?.key.orEmpty()
+    fun resumeLink(token: String) {
+        if (token == "recent") {
+            shelf?.history?.firstOrNull { it.number.isNotEmpty() }?.let { book(it.title, it) }
+        } else runCatching {
+            val data = mangaApp.getSharedPreferences("alerts",0).objectAt(token)
+            val item = data.getJSONArray("book").title()
+            val resume = data.optString("number").takeIf { it.isNotBlank() }?.let {
+                Mark(item, it, data.optString("volume").ifEmpty { null }, 0, false)
+            }
+            book(item, resume)
+        }
+    }
+    fun refresh() {
+        viewModelScope.launch {
+            try {
+                val state = writes.withLock {
+                    withContext(Dispatchers.IO) { core.shelf() }.also { shelf = it }
+                }
+                refreshExtras(state)
+            } catch (_: Exception) { ensureActive(); issue = "Не удалось обновить библиотеку" }
+        }
+    }
+    private suspend fun refreshExtras(state: Shelf) {
+        people = library.following()
+        stored = withContext(Dispatchers.IO) { mangaApp.vault.list() }
+        suggestions = withContext(Dispatchers.Default) { library.related(state) }
+    }
+    fun follow(by: Byline) {
+        library.follow(by)
+        people = library.following()
+        schedule(mangaApp, shelf!!)
+        if (by in people) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val list = runCatching { core.search(by.site, "", by, newestWorks, 1).titles }.getOrNull()
+                if (list != null && by in library.following() && !library.changes.contains(by.json()))
+                    library.changes.edit().putStringSet(by.json(), list.map { it.key }.toSet()).apply()
+            }
+        }
+    }
+    fun edit(edit: WorkEdit, settings: Options) {
+        val item = title ?: return
+        val key = workKey
+        val book = selection?.takeUnless { it.offline }
+        val tags = details?.let { it.genres + it.tags }.orEmpty()
+        options = settings
+        continuous = edit.continuous ?: defaultMode(item)
+        write {
+            library.save(key, settings)
+            val state = core.editWork(item, edit)
+            val updated = if (book == null) state else core.inspectBook(book.volume, tags)
+            if (edit.watch && book != null) baseline(library, key, book.rows)
+            if (!edit.watch) library.changes.edit().remove(key).remove("changed:$key").apply()
+            schedule(mangaApp, updated)
+            updated
+        }
+    }
+    fun checkUpdates() {
+        if (checking) return
+        checking = true
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { scan(mangaApp) }
+                refresh()
+                issue = result
+            } catch (_: Exception) { ensureActive(); issue = "Не удалось обновить подписки" }
+            finally { checking = false }
+        }
+    }
+
+    private fun defaultMode(item: Title) = shelf!!.continuous ||
+        (item.kind == "Манхва" && library.enabled("autoStrip", true))
+
+    fun offline(item: Title, mark: Mark? = null) {
+        closeBook()
+        title = item
+        options = library.options(workKey)
+        continuous = work?.continuous ?: defaultMode(item)
+        val files = stored.filter { it.title.key == item.key }
+        val volume = core.localVolume(item, files.map { it.chapter })
+        selection = Selection(volume, volume.rows(), emptyList(), true)
+        val row = selection!!.rows.find { mark?.matches(it) == true }
+        if (row != null) open(row, start = mark!!.page)
+    }
+
+    fun download(start: Row, count: Int) {
+        if (loading != null) return
+        val item = title ?: return
+        val s = selection ?: return
+        val settings = options
+        loading = "Загружаем…"
+        downloadJob = viewModelScope.launch {
+            try {
+                val total = mangaApp.vault.download(item, s, s.rows.drop(start.index).take(count), settings) {
+                    launch(Dispatchers.Main) { loading = it }
+                }
+                issue = if (total == 0) "Нет новых открытых глав для загрузки" else "Сохранено глав · $total"
+            } catch (_: StorageFull) { issue = "Освободите место в загрузках. Лимит 1 ГБ." }
+            catch (_: Exception) { ensureActive(); issue = "Ошибка загрузки. Попробуйте позже." }
+            finally { loading = null; refresh() }
+        }
+    }
+    fun cancelDownload() { downloadJob?.cancel() }
+    fun remove(records: List<Saved>) {
+        viewModelScope.launch {
+            try { mangaApp.vault.remove(records) }
+            catch (_: Exception) { ensureActive(); issue = "Не удалось удалить загрузку" }
+            refresh()
+        }
+    }
+
     private var searchJob: Job? = null
     private var bookJob: Job? = null
     private var pageJob: Job? = null
@@ -41,6 +173,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     var query by mutableStateOf("")
     var sort by mutableIntStateOf(0)
     var hidden by mutableStateOf(emptyList<String>())
+    var choices by mutableStateOf(emptyList<CatalogChoice>())
+    var catalogTerms by mutableStateOf<List<CatalogTerm>?>(null)
+        private set
+    var loadingTerms by mutableStateOf(false)
+        private set
     var byline by mutableStateOf<Byline?>(null)
     var results by mutableStateOf(emptyList<Title>())
     var searching by mutableStateOf(false)
@@ -67,7 +204,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         private set
     var reading by mutableStateOf<Reading?>(null)
     var continuous by mutableStateOf(false)
-    val mark get() = shelf?.history?.firstOrNull { it.title.key == title?.key }
+    val mark get() = shelf?.history?.firstOrNull { it.title.key == title?.key || work?.contains(it.title.key) == true }
 
     init { start() }
 
@@ -79,12 +216,35 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     core.shelf()
                 }
                 continuous = shelf!!.continuous
+                withContext(Dispatchers.IO) { library.prefs.all }
+                economy = library.enabled("economy")
+                hideRead = library.enabled("hideRead")
+                spoilers = library.enabled("spoilers")
+                volumeKeys = library.enabled("volume")
+                refreshExtras(shelf!!)
                 links.start()
                 search()
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 initError = true
             }
+        }
+    }
+
+    fun loadTerms() {
+        if (loadingTerms || !catalogTerms.isNullOrEmpty()) return
+        loadingTerms = true
+        viewModelScope.launch {
+            try {
+                catalogTerms = withTimeoutOrNull(16000) {
+                    withContext(Dispatchers.IO) {
+                        core.catalogTerms().distinct().sortedBy { it.name.lowercase() }
+                    }
+                }.orEmpty()
+            } catch (_: Exception) {
+                ensureActive()
+                catalogTerms = emptyList()
+            } finally { loadingTerms = false }
         }
     }
 
@@ -99,12 +259,18 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val term = query.trim()
         val credit = byline
         val filter = hidden
-        val order = sort
+        val options = CatalogFilters(sort, filter, choices)
         val page = batch
         searching = true
         more = false
         catalogError = false
         searchJob = viewModelScope.launch {
+            if (!append && credit == null && options.choices.isEmpty() && term.isNotBlank() && '#' !in term) {
+                results = withContext(Dispatchers.Default) {
+                    (library.known().map { it.first } + shelf!!.works.map { it.title }).distinctBy { it.key }
+                        .filter { it.kind !in filter && it.names().any { name -> name.contains(term, true) } }
+                }
+            }
             val next = mutableListOf<String>()
             val seen = results.mapTo(mutableSetOf()) { it.key }
             var failed = 0
@@ -113,7 +279,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     launch {
                         try {
                             val r = withContext(Dispatchers.IO) {
-                                core.search(site, term, credit, order, filter, page)
+                                core.search(site, term, credit, options, page)
                             }
                             if (r.more) next.add(site)
                             results = results + r.titles.filter { seen.add(it.key) }
@@ -136,18 +302,30 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         closeBook()
         section = Section.Browse
         byline = by
+        choices = emptyList()
         query = ""
         search()
     }
 
     fun book(item: Title, resume: Mark? = null) {
         closeBook()
+        if (resume != null && stored.any { it.title.key == item.key && it.chapter.number == resume.number && it.chapter.volume == resume.volume }) {
+            offline(item, resume)
+            return
+        }
         title = item
+        options = library.options(workKey)
+        continuous = work?.continuous ?: defaultMode(item)
         discovering = true
         bookJob = viewModelScope.launch {
             launch {
                 try {
-                    details = withContext(Dispatchers.IO) { core.details(item) }
+                    val info = withContext(Dispatchers.IO) { core.details(item) }
+                    details = info
+                    related = withContext(Dispatchers.IO) {
+                        library.remember(item, info)
+                        library.related(shelf!!, item)
+                    }
                 } catch (_: Exception) { ensureActive() }
             }
             val scope = this
@@ -175,6 +353,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val final = withContext(Dispatchers.Default) { volume.snapshot() }
                 complete = true
                 show(final)
+                if (work != null) write { core.inspectBook(volume, emptyList()) }
                 if (target != null) issue = "Сохранённая глава недоступна. Выберите другую."
             } catch (e: Exception) {
                 ensureActive()
@@ -192,6 +371,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         bookJob?.cancel()
         closeReader()
         title = null
+        related = emptyList()
+        continuous = shelf?.continuous ?: false
         details = null
         selection = null
         discovering = false
@@ -199,6 +380,10 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
 
     fun closeReader() {
         pageJob?.cancel()
+        prefetch?.cancel()
+        prefetch = null
+        warmTarget = null
+        if (offsetJob?.isActive == true) { offsetJob?.cancel(); save() }
         opening = null
         failedSelection = null
         failedRow = null
@@ -208,11 +393,20 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
 
     fun open(row: Row, choice: Int? = null, start: Int = 0, from: Selection? = selection, profile: Boolean = false) {
         val s = from ?: return
+        val selected = choice ?: if (s.offline) null else options.preferred(row)
+        val startAt = if (mark?.matches(row) == true && mark?.page == start) work?.offset ?: 0f else 0f
+        val local = stored.firstOrNull { it.title.key == title?.key && it.id == row.id }
+        val savedChoice = local?.let { file -> row.choices.find {
+            it.site == file.chapter.site && (selected == null || selected == it.index) &&
+                (file.chapter.team == null || it.label.startsWith(file.chapter.team + " · "))
+        } }
+        if (s.offline && (local == null || savedChoice == null)) { issue = "Загрузка отсутствует"; return }
         pageJob?.cancel()
         opening = row
         failedRow = null
         pageJob = viewModelScope.launch {
             try {
+                val choice = selected
                 val buff = row.choices.firstOrNull {
                     it.site == "mangabuff" && it.link != null && (choice == null || choice == it.index)
                 }
@@ -232,6 +426,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val reuse = preferBuff && reading?.privatePage == true && reading?.edition?.site == "mangabuff"
                 val pages = when {
                     profile -> account()
+                    local != null && savedChoice != null -> local.pages(savedChoice.index)
                     reuse -> try {
                         account()
                     } catch (_: Exception) {
@@ -239,7 +434,9 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                         guest(choice)
                     }
                     else -> try {
-                        guest(if (preferBuff) buff?.index else choice)
+                        val warm = if (warmTarget?.first === s && warmTarget?.second == row.index && choice == warmChoice)
+                            prefetch?.await() else null
+                        warm ?: guest(if (preferBuff) buff?.index else choice)
                     } catch (guestError: Exception) {
                         ensureActive()
                         if (buff == null) throw guestError
@@ -253,7 +450,16 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val page = if (start < 0) pages.urls.lastIndex else start.coerceAtMost(pages.urls.lastIndex)
-                reading = Reading(s, row, pages, page, privatePage)
+                val last = reading
+                if (last != null && last.page == last.pages.urls.lastIndex && last.row.index < row.index && library.enabled("clean")) {
+                    val finished = stored.filter { it.title.key == title?.key && it.id == last.row.id }
+                    if (finished.isNotEmpty()) remove(finished)
+                }
+                offsetJob?.cancel()
+                prefetch?.cancel()
+                prefetch = null
+                warmTarget = null
+                reading = Reading(s, row, pages, page, privatePage, startAt)
                 save()
             } catch (e: Exception) {
                 ensureActive()
@@ -284,10 +490,38 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     fun turn(index: Int) {
         val r = reading ?: return
         if (opening != null || index !in r.pages.urls.indices || r.page == index) return
-        reading = r.copy(page = index)
+        offsetJob?.cancel()
+        reading = r.copy(page = index, fraction = 0f)
         save()
     }
 
+    fun position(index: Int, fraction: Float) {
+        val r = reading ?: return
+        if (opening != null || r.page != index || kotlin.math.abs(r.fraction - fraction) < .0002f) return
+        reading = r.copy(fraction = fraction)
+        offsetJob?.cancel()
+        offsetJob = viewModelScope.launch { delay(600); save() }
+    }
+
+    fun warm(r: Reading) {
+        if (r.privatePage || economy || r.selection.offline || !mangaApp.canPrefetch()) return
+        val s = selection ?: r.selection
+        val index = s.rows.indexOfFirst { it.id == r.row.id }
+        val row = s.rows.getOrNull(index + 1) ?: return
+        if (index < 0 || warmTarget?.first === s || row.choices.none { !it.locked }) return
+        val prefer = options.preferred(row)
+        if (row.choices.any { it.site == "mangabuff" } && (r.edition.site == "mangabuff" || prefer != null)) return
+        prefetch?.cancel()
+        warmChoice = prefer
+        warmTarget = s to row.index
+        prefetch = viewModelScope.async(Dispatchers.IO) {
+            try {
+                val pages = core.chapter(s.volume, row.index, prefer)
+                launch { runCatching { mangaApp.pages.open(pages.urls.first(), pages.referer).recycle() } }
+                pages
+            } catch (_: Exception) { ensureActive(); null }
+        }
+    }
     private fun write(op: () -> Shelf) {
         viewModelScope.launch {
             try {
@@ -309,6 +543,20 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
 
     fun save(pin: Boolean = false) {
         val r = reading ?: return
-        write { core.progress(r.selection.volume, r.row.index, r.pages.edition, r.page, 0f, pin) }
+        val key = workKey
+        val tags = details?.let { it.genres + it.tags }.orEmpty()
+        val describe = work?.tags.isNullOrEmpty() && tags.isNotEmpty() && !r.selection.offline
+        write {
+            if (describe) core.inspectBook(r.selection.volume, tags)
+            val next = core.progress(r.selection.volume, r.row.index, r.pages.edition, r.page, r.fraction, pin)
+            if (r.page == r.pages.urls.lastIndex && (r.page > 0 || r.fraction > 0f)) {
+                val read = library.read.getStringSet(key, emptySet()).orEmpty()
+                if (r.row.id !in read) library.read.edit().putStringSet(key, read + r.row.id).apply()
+            }
+            val changed = library.changes.getStringSet("changed:$key",emptySet()).orEmpty()
+            if (r.row.id in changed) library.changes.edit().putStringSet("changed:$key", changed - r.row.id).apply()
+            widget(mangaApp, next)
+            next
+        }
     }
 }
