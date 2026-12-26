@@ -1,0 +1,7 @@
+<domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">remanga.org</domain>
+    <trust-anchors>
+        <certificates src="system" />
+        <certificates src="@raw/globalsign_r46" />
+    </trust-anchors>
+</domain-config>
