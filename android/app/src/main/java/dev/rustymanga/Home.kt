@@ -174,6 +174,7 @@ fun Home(m: MangaModel) {
                     Text("Вертикальная лента", Modifier.weight(1f))
                     Switch(m.continuous, { m.continuous = it; m.saveMode() })
                 }
+                TextButton({ settings = false; m.updates.check(true) }) { Text("Обновления · ${m.updates.installed.versionName}") }
                 TextButton({ settings = false; accounts = true }) { Text("Вход на сайтах") }
                 Caption("Касание страницы листает вперёд. Смахните вправо, чтобы вернуться. Для меню удерживайте страницу или коснитесь кнопки в углу.", lines = 8)
             }

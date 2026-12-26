@@ -26,6 +26,7 @@ data class Reading(val selection: Selection, val row: Row, val pages: Pages, val
 data class SitePage(val url: String, val selection: Selection? = null, val row: Row? = null, val edition: Int? = null, val start: Int = 0)
 
 class MangaModel(app: Application) : AndroidViewModel(app) {
+    val updates = AppUpdates(app, viewModelScope)
     private lateinit var core: Mobile
     private var searchJob: Job? = null
     private var bookJob: Job? = null
