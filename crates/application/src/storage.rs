@@ -320,6 +320,21 @@ mod tests {
     }
 
     #[test]
+    fn splitting_preserves_progress_on_the_original_edition() {
+        let mut lib = edition("a", "first", "17", 10);
+        let original = lib.history[0].item();
+        let other = edition("b", "second", "18", 30).history[0].item();
+        lib.attach(&original, &other.id).unwrap();
+        assert!(lib.detach(&other, &original.id));
+        assert_eq!(lib.find(&original.id).unwrap().number, "17");
+        assert_eq!(lib.work(&original.id).unwrap().offset, 10.);
+        assert_eq!(lib.work(&other.id).unwrap().offset, 0.);
+        assert!(lib.find(&other.id).is_none());
+        assert!(!lib.reconcile());
+        assert_eq!(lib.collection.works.len(), 2);
+    }
+
+    #[test]
     fn source_decisions_survive_restart_and_search() {
         let mut library = edition("a", "first", "17", 10);
         let seed = library.history[0].item();

@@ -97,7 +97,7 @@ impl Shell {
             .map(|t| SavedTab {
                 item: t.seed.clone(),
                 pinned: t.fixed,
-                reading: t.reading.is_some() || t.reopen,
+                reading: t.reading.is_some() || t.reopen || t.jump.is_some(),
             })
             .collect()
     }

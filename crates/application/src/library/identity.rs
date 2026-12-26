@@ -313,6 +313,11 @@ impl Library {
         if seed.id.source == id.source || self.separated(&seed.id, id) {
             return false;
         }
+        let restore = self
+            .work(&seed.id)
+            .is_some_and(|w| w.matches(id))
+            .then(|| self.history.iter().find(|m| m.id == *id).map(|m| m.item()))
+            .flatten();
         let w = self.work_mut(seed);
         if w.item.id == *id {
             w.item = seed.clone();
@@ -328,6 +333,29 @@ impl Library {
         w.known.clear();
         w.fresh.clear();
         w.unread = 0;
+        // A bookmark belongs to the edition it was created from.
+        let (last, offset, status) = (w.last_read, w.offset, w.status);
+        if restore.is_some() {
+            w.last_read = 0;
+            w.offset = 0.;
+        }
+        let retained: Vec<_> = w.ids().cloned().collect();
+        for mark in self.history.iter_mut().chain(&mut self.pins) {
+            if retained.contains(&mark.id)
+                && mark
+                    .preferred
+                    .as_ref()
+                    .is_some_and(|p| p.source == id.source)
+            {
+                mark.preferred = None;
+            }
+        }
+        if let Some(item) = restore {
+            let detached = self.work_mut(&item);
+            detached.last_read = last;
+            detached.offset = offset;
+            detached.status = status;
+        }
         true
     }
 
