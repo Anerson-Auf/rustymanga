@@ -168,3 +168,50 @@ async fn contributor_catalog() -> SourceResult<()> {
     }
     Ok(())
 }
+
+#[test]
+fn typed_filters_use_distinct_ids_and_exclusions() {
+    use application::catalog::{Facet, FacetKind::*};
+    let genre = Facet {
+        kind: Genre,
+        name: "Магия".into(),
+    };
+    let tag = Facet {
+        kind: Tag,
+        name: "Магия".into(),
+    };
+    let terms = [(genre.clone(), 85), (tag.clone(), 170)];
+    for (f, excluded, expected) in [
+        (&genre, false, ("genres[]", 85)),
+        (&tag, false, ("tags[]", 170)),
+        (&genre, true, ("genres_exclude[]", 85)),
+        (&tag, true, ("tags_exclude[]", 170)),
+    ] {
+        assert_eq!(
+            super::api::facet_param(&terms, f, excluded).unwrap(),
+            expected
+        );
+    }
+    assert!(super::api::facet_param(&terms[..1], &tag, false).is_err());
+}
+
+#[tokio::test]
+#[ignore = "public MangaLib API"]
+async fn typed_filters_match_title_metadata() -> SourceResult<()> {
+    use application::catalog::{Facet, FacetKind::*, Query};
+    let site = MangaLibSource::new()?;
+    let mut q = Query::default();
+    for (kind, name) in [(Tag, "ГГ имба"), (Genre, "Боевик")] {
+        Facet {
+            kind,
+            name: name.into(),
+        }
+        .cycle(&mut q.facets);
+    }
+    let page = q.fetch(&site, &Default::default(), 1).await?;
+    let first = page.results.first().ok_or("Пустая выдача")?;
+    let info = site.get_info(&first.id.external_id).await?;
+    assert!(info.genres.iter().any(|g| g.name == "Боевик"));
+    assert!(info.tags.iter().any(|t| t.name == "ГГ имба"));
+    Ok(())
+}

@@ -32,7 +32,11 @@ impl Query {
             || (filters.sort == Sort::Popular
                 && self.exclude.is_empty()
                 && self.title.is_empty()
-                && source.supports_catalog(self.include.len()))
+                && self
+                    .facets
+                    .iter()
+                    .all(|f| !f.excluded && f.facet.kind == crate::catalog::FacetKind::Genre)
+                && source.supports_catalog(self.include.len() + self.facets.len()))
     }
     pub async fn fetch(
         &self,
