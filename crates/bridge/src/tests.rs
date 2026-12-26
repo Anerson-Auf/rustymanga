@@ -49,7 +49,28 @@ fn sync_repairs_missing_artwork_without_renaming_a_local_title() {
     );
     assert_eq!(phone.history[0].cover, work.item.cover_url);
     assert_eq!(phone.history[0].page, 7);
+    assert_eq!(phone.history[0].title, local);
     assert!(!phone.reconcile());
+}
+#[test]
+fn sync_keeps_totals_only_for_the_same_chapter_and_translation() {
+    let mut pc = book(20, 7);
+    let item = pc.history[0].item();
+    pc.work_mut(&item).last_page_count = 62;
+    let mut phone = book(30, 8);
+    Snapshot::from_library(&phone).apply(&mut pc);
+    assert_eq!(pc.work(&item.id).unwrap().last_page_count, 62);
+    phone.history[0].number = "13".into();
+    Snapshot::from_library(&phone).apply(&mut pc);
+    assert_eq!(pc.work(&item.id).unwrap().last_page_count, 0);
+    pc.work_mut(&item).last_page_count = 8;
+    phone.history[0].preferred = Some(application::reader::Preference {
+        source: item.id.source.clone(),
+        branch: "alt".into(),
+        team: None,
+    });
+    Snapshot::from_library(&phone).apply(&mut pc);
+    assert_eq!(pc.work(&item.id).unwrap().last_page_count, 0);
 }
 #[test]
 fn direct_sync_and_account_conflicts() {

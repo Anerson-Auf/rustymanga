@@ -39,6 +39,8 @@ impl Snapshot {
             work.checked = false;
             work.fresh.clear();
             work.reader = None;
+            // Decoded page lists are local to the selected translation.
+            work.last_page_count = 0;
             let mark = lib.history.iter().find(|m| w.matches(&m.id)).cloned();
             let pins = lib
                 .pins
@@ -101,6 +103,15 @@ impl Snapshot {
                     let _ = lib.attach(&r.work.item, id);
                 }
             }
+            let same_chapter =
+                lib.find(&r.work.item.id)
+                    .zip(r.mark.as_ref())
+                    .is_some_and(|(old, new)| {
+                        old.id == new.id
+                            && old.volume == new.volume
+                            && old.number == new.number
+                            && old.preferred == new.preferred
+                    });
             let w = lib.synced_work_mut(&r.work.item);
             for id in &r.work.excluded {
                 if !w.matches(id) && !w.excluded.contains(id) {
@@ -111,7 +122,7 @@ impl Snapshot {
             w.folders.clone_from(&r.work.folders);
             w.watch = r.work.watch;
             w.offset = r.work.offset;
-            if w.last_read != r.work.last_read {
+            if !same_chapter {
                 w.last_page_count = 0;
             }
             w.last_read = r.work.last_read;
@@ -127,7 +138,11 @@ impl Snapshot {
             lib.history.retain(|m| !w.matches(&m.id));
             lib.pins.retain(|m| !w.matches(&m.id));
             if let Some(mark) = &r.mark {
-                lib.history.push(mark.clone());
+                let mut local = mark.clone();
+                if w.item.id == local.id && !w.item.title.trim().is_empty() {
+                    local.title.clone_from(&w.item.title);
+                }
+                lib.history.push(local);
             }
             lib.pins.extend(r.pins.iter().cloned());
         }
