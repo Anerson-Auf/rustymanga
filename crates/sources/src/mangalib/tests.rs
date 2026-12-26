@@ -213,5 +213,22 @@ async fn typed_filters_match_title_metadata() -> SourceResult<()> {
     let info = site.get_info(&first.id.external_id).await?;
     assert!(info.genres.iter().any(|g| g.name == "Боевик"));
     assert!(info.tags.iter().any(|t| t.name == "ГГ имба"));
+    for kind in [Genre, Tag] {
+        Facet {
+            kind,
+            name: "Магия".into(),
+        }
+        .cycle(&mut q.facets);
+    }
+    let page = q.fetch(&site, &Default::default(), 1).await?;
+    let info = site
+        .get_info(&page.results.first().ok_or("Пустая выдача")?.id.external_id)
+        .await?;
+    for name in ["Боевик", "Магия"] {
+        assert!(info.genres.iter().any(|g| g.name == name));
+    }
+    for name in ["ГГ имба", "Магия"] {
+        assert!(info.tags.iter().any(|t| t.name == name));
+    }
     Ok(())
 }

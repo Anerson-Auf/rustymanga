@@ -19,6 +19,7 @@ mod browse;
 mod browser;
 mod connection;
 mod feed;
+mod grid;
 mod offline;
 mod pages;
 #[cfg(debug_assertions)]
@@ -35,7 +36,6 @@ use sources::remanga::{ReMangaSource, Shelf};
 use updater::Update;
 mod view;
 
-const PER_PAGE: usize = 12;
 type Cx<'a> = Context<'a, Shell>;
 struct Job(AbortHandle, std::sync::Arc<()>);
 impl Drop for Job {
@@ -141,6 +141,7 @@ struct Shell {
     batch: u32,
     more: bool,
     offset: usize,
+    per_page: usize,
     search_id: usize,
     queries: Vec<Job>,
     tabs: Vec<Tab>,
@@ -307,6 +308,7 @@ fn main() {
                         batch: 1,
                         more: false,
                         offset: 0,
+                        per_page: 1,
                         search_id: 0,
                         queries: vec![],
                         tabs: vec![],

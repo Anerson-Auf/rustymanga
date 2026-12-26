@@ -135,7 +135,7 @@ impl Shell {
             Section::Collections => self
                 .visible_collections()
                 .skip(self.offset)
-                .take(PER_PAGE)
+                .take(self.per_page)
                 .map(|(_, _, t)| t.clone())
                 .collect(),
             Section::Picks if self.books.personal.overview() => self.books.personal.visible_cards(),
@@ -144,19 +144,19 @@ impl Shell {
                 .rows
                 .iter()
                 .skip(self.offset)
-                .take(PER_PAGE)
+                .take(self.per_page)
                 .cloned()
                 .collect(),
             Section::Catalog | Section::Shelf => self
                 .entries()
                 .skip(self.offset)
-                .take(PER_PAGE)
+                .take(self.per_page)
                 .cloned()
                 .collect(),
             _ => self
                 .marks()
                 .skip(self.offset)
-                .take(PER_PAGE)
+                .take(self.per_page)
                 .map(Bookmark::item)
                 .collect(),
         }

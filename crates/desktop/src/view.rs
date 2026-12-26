@@ -244,7 +244,7 @@ impl Shell {
                 b.child(row().px_4().py_2().bg(rgb(PANEL)).child(home).child(bar))
             })
     }
-    fn catalog(&self, width: f32, cx: &mut Cx) -> Div {
+    fn catalog(&self, width: f32, layout: grid::Grid, cx: &mut Cx) -> Div {
         let mut nav = row().id("sections").overflow_x_scroll().gap_1();
         for (n, section) in [
             Section::Home,
@@ -379,15 +379,7 @@ impl Shell {
             )
         }
         content = content.child(status.flex_shrink_0());
-        let columns = ((width - 30.)
-            / if self.library.collection.dense {
-                127.
-            } else {
-                161.
-            })
-        .floor()
-        .clamp(3., 10.) as usize;
-        let size = ((width - 52. - 14. * (columns - 1) as f32) / columns as f32).floor();
+        let grid::Grid { columns, size, .. } = layout;
         let mut grid = div()
             .id(("grid", self.search_id + self.offset))
             .flex_1()
@@ -428,7 +420,11 @@ impl Shell {
             }))
         }
         if self.section == Section::Collections {
-            for (i, s, item) in self.visible_collections().skip(self.offset).take(PER_PAGE) {
+            for (i, s, item) in self
+                .visible_collections()
+                .skip(self.offset)
+                .take(self.per_page)
+            {
                 grid = grid.child(self.collection_card(i, s, item, size, cx))
             }
         } else {
@@ -439,7 +435,7 @@ impl Shell {
         let mut footer = row().justify_end().flex_shrink_0();
         if self.section == Section::Collections
             && self.has_more
-            && count <= self.offset + PER_PAGE
+            && count <= self.offset + self.per_page
             && !self.loading
         {
             footer = footer.child(
@@ -450,7 +446,7 @@ impl Shell {
         if self.offset > 0 {
             footer = footer.child(btn("prev", "← Назад", false).on_click(cx.listener(
                 |s, _, _, cx| {
-                    s.offset = s.offset.saturating_sub(PER_PAGE);
+                    s.offset = s.offset.saturating_sub(s.per_page);
                     s.refresh_covers(cx);
                     cx.notify()
                 },
@@ -460,17 +456,21 @@ impl Shell {
             footer = footer.child(label(format!(
                 "{}–{} из {}",
                 (self.offset + 1).min(count),
-                (self.offset + PER_PAGE).min(count),
+                (self.offset + self.per_page).min(count),
                 count
             )))
         }
-        if count > self.offset + PER_PAGE
+        if count > self.offset + self.per_page
             || (self.section == Section::Catalog && self.more && self.pending == 0)
         {
             footer = footer.child(btn("next", "Далее →", false).on_click(cx.listener(
                 |s, _, _, cx| {
-                    s.offset += PER_PAGE;
-                    if s.offset >= s.count() {
+                    s.offset += s.per_page;
+                    if s.section == Section::Catalog
+                        && s.more
+                        && s.pending == 0
+                        && s.offset + s.per_page > s.count()
+                    {
                         s.search_current(s.query.clone(), s.batch + 1, cx)
                     } else {
                         s.refresh_covers(cx);
@@ -1282,10 +1282,11 @@ impl Render for Shell {
         self.dpi = w.scale_factor();
         self.animate(w, cx);
         let width = f32::from(w.viewport_size().width);
+        let layout = self.fit_grid(width, f32::from(w.viewport_size().height), cx);
         let body = if let Some(t) = self.tab() {
             self.book(t, width, cx)
         } else {
-            self.catalog(width, cx)
+            self.catalog(width, layout, cx)
         };
         col()
             .size_full()
