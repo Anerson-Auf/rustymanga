@@ -24,7 +24,7 @@ import uniffi.rustymanga_mobile.*
 
 @Composable
 fun Home(m: MangaModel) {
-    var filters by remember { mutableStateOf(false) }
+    var filters by rememberSaveable { mutableStateOf(false) }
     var sync by rememberSaveable { mutableStateOf(false) }
     var accounts by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
@@ -66,6 +66,12 @@ fun Home(m: MangaModel) {
             }
             if (browsing) {
                 item(span = full) { SearchBox(m) { filters = true } }
+                if (m.choices.isNotEmpty()) item(span = full) {
+                    SelectedTerms(m.choices) { choice ->
+                        m.choices = m.choices - choice
+                        m.search()
+                    }
+                }
                 val by = m.byline
                 if (by != null) {
                     item(span = full) {
@@ -84,7 +90,7 @@ fun Home(m: MangaModel) {
                         }
                     }
                 }
-                val home = m.query.isBlank() && by == null
+                val home = m.query.isBlank() && by == null && m.choices.isEmpty()
                 if (home && recent != null) {
                     item(span = full) { Heading("Продолжить чтение") }
                     item(span = full) {
@@ -327,42 +333,14 @@ private fun SearchBox(m: MangaModel, filters: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Box(Modifier.background(Panel, Shape)) {
-            Tool("Фильтры", filters) { Symbol(Glyph.Filter, if (m.hidden.isEmpty() && m.sort == 0) TextMain else Link) }
+            Tool("Фильтры", { focus.clearFocus(); filters() }) {
+                val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead
+                Symbol(Glyph.Filter, if (active) Link else TextMain)
+            }
         }
     }
 }
 
 val Byline.roleLabel get() = if (role == "Перевод") "Команда перевода" else role
 
-private val orders = listOf("Популярное", "Обновления", "По рейтингу", "Новинки")
-
-@Composable
-private fun Filters(m: MangaModel, close: () -> Unit) {
-    var order by remember { mutableIntStateOf(m.sort) }
-    var hideRead by remember { mutableStateOf(m.hideRead) }
-    var excluded by remember { mutableStateOf(m.hidden) }
-    AlertDialog(onDismissRequest = close, title = { Text("Фильтры") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                orders.forEachIndexed { index, label ->
-                    Row(Modifier.fillMaxWidth().clickable { order = index }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(order == index, { order = index })
-                        Text(label)
-                    }
-                }
-                Toggle("Скрыть прочитанное", hideRead) { hideRead = it }
-                Caption("Скрыть типы")
-                listOf("Манга","Манхва","Маньхуа","Новелла").forEach { label ->
-                    val toggle = { excluded = if (label in excluded) excluded - label else excluded + label }
-                    Row(Modifier.fillMaxWidth().clickable { toggle() }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(label in excluded, { toggle() })
-                        Text(label)
-                    }
-                }
-                Caption("Теги можно задать в поиске, например #Магия #-Ужасы", lines = 3)
-            }
-        },
-        confirmButton = { TextButton({ m.hideRead = hideRead; m.library.toggle("hideRead", hideRead); m.hidden = excluded; m.sort = order; close(); m.search() }) { Text("Применить") } },
-        dismissButton = { TextButton({ order = 0; excluded = emptyList(); hideRead = false }) { Text("Сбросить") } }
-    )
-}
+internal val orders = listOf("Популярное", "Обновления", "По рейтингу", "Новинки")

@@ -1,0 +1,213 @@
+package dev.rustymanga
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import uniffi.rustymanga_mobile.CatalogChoice
+import uniffi.rustymanga_mobile.CatalogTerm
+
+private val choiceSaver = listSaver<List<CatalogChoice>, Any>(
+    save = { choices -> choices.flatMap { listOf(it.term.name, it.term.tag, it.excluded) } },
+    restore = { it.chunked(3).map { (name, tag, excluded) ->
+        CatalogChoice(CatalogTerm(name as String, tag as Boolean), excluded as Boolean)
+    } }
+)
+
+private val Minus = Color(0xffff9c93)
+
+private fun List<CatalogChoice>.cycle(term: CatalogTerm): List<CatalogChoice> {
+    val old = firstOrNull { it.term == term } ?: return this + CatalogChoice(term, false)
+    return if (old.excluded) this - old else map { if (it == old) it.copy(excluded = true) else it }
+}
+
+@Composable
+fun SelectedTerms(choices: List<CatalogChoice>, remove: (CatalogChoice) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(choices) { choice ->
+            val term = choice.term
+            val color = if (choice.excluded) Minus else Link
+            val prefix = if (choice.excluded) "−" else "✓"
+            val kind = if (term.tag) "Тег" else "Жанр"
+            InputChip(true, { remove(choice) }, {
+                Text("$prefix ${term.name}", Modifier.widthIn(max = 190.dp), color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, trailingIcon = { Icon(Icons.Default.Close, "Убрать · $kind · ${term.name}", Modifier.size(16.dp)) },
+                colors = InputChipDefaults.inputChipColors(selectedContainerColor = color.copy(alpha = .14f)))
+        }
+    }
+}
+
+@Composable
+fun BookTerms(label: String, names: List<String>, choices: List<CatalogChoice>, tag: Boolean) {
+    if (names.isEmpty()) return
+    var expanded by remember(names) { mutableStateOf(false) }
+    val sorted = remember(names, choices, tag) {
+        val selected = choices.filter { it.term.tag == tag && !it.excluded }.map { it.term.name }
+        names.sortedByDescending { name -> selected.any { name.equals(it, true) } }
+    }
+    val visible = if (expanded) sorted else sorted.take(4)
+    val more = if (visible.size == sorted.size) "" else "  +${sorted.size - visible.size}"
+    Row(Modifier.fillMaxWidth().clip(Shape).clickable { expanded = !expanded }.padding(vertical = 5.dp)) {
+        Text(label, Modifier.widthIn(min = 63.dp), color = Link, fontSize = 14.sp)
+        Text(visible.joinToString(", "), Modifier.weight(1f), color = TextMain, fontSize = 14.sp,
+            lineHeight = 19.sp, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+        if (more.isNotEmpty()) Text(more, color = Link, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun Filters(m: MangaModel, close: () -> Unit) {
+    var order by rememberSaveable { mutableIntStateOf(m.sort) }
+    var hideRead by rememberSaveable { mutableStateOf(m.hideRead) }
+    var hidden by rememberSaveable { mutableStateOf(m.hidden) }
+    var choices by rememberSaveable(stateSaver = choiceSaver) { mutableStateOf(m.choices) }
+    var tab by rememberSaveable { mutableIntStateOf(if (choices.firstOrNull()?.term?.tag == true) 1 else 0) }
+    LaunchedEffect(m) { m.loadTerms() }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Surface(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(if (typing) 4.dp else 12.dp).widthIn(max = 520.dp).fillMaxWidth().heightIn(max = 680.dp)
+            .fillMaxHeight(.94f), shape = MaterialTheme.shapes.extraLarge, color = Bg) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                val focus = LocalFocusManager.current
+                if (!typing) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Heading("Фильтры", Modifier.weight(1f))
+                    Tool("Закрыть фильтры", close) { Icon(Icons.Default.Close, null) }
+                }
+                if (!typing) Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).padding(3.dp)) {
+                    listOf("Жанры", "Теги", "Общие").forEachIndexed { index, label ->
+                        val count = if (index == 2) 0 else choices.count { it.term.tag == (index == 1) }
+                        val active = tab == index
+                        Box(Modifier.weight(1f).clip(Shape).background(if (active) Color(0xff23365a) else Panel)
+                            .selectable(active, role = Role.Tab) { focus.clearFocus(); tab = index }
+                            .heightIn(min = 42.dp), contentAlignment = Alignment.Center) {
+                            Text(if (count == 0) label else "$label · $count", fontSize = 14.sp,
+                                color = if (active) Link else Muted, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+                if (tab == 2) Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    orders.forEachIndexed { index, label ->
+                        Row(Modifier.fillMaxWidth().selectable(order == index, role = Role.RadioButton) { order = index }
+                            .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(order == index, null, Modifier.padding(horizontal = 12.dp))
+                            Text(label)
+                        }
+                    }
+                    Toggle("Скрыть прочитанное", hideRead) { hideRead = it }
+                    Caption("Скрыть типы")
+                    listOf("Манга","Манхва","Маньхуа","Новелла").forEach { label ->
+                        Toggle(label, label in hidden) { hidden = if (it) hidden + label else hidden - label }
+                    }
+                } else Box(Modifier.weight(1f)) {
+                    key(tab) {
+                        TermList(tab == 1, m.catalogTerms, m.loadingTerms, m::loadTerms, choices, typing) {
+                            choices = choices.cycle(it)
+                            focus.clearFocus()
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ order = 0; hidden = emptyList(); choices = emptyList(); hideRead = false }) {
+                        Text("Сбросить")
+                    }
+                    Button({
+                        m.hideRead = hideRead
+                        m.library.toggle("hideRead", hideRead)
+                        m.hidden = hidden
+                        m.sort = order
+                        m.choices = choices
+                        close()
+                        m.search()
+                    }, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        Text(if (choices.isEmpty()) "Применить" else "Применить · ${choices.size}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun String.searchKey() = lowercase().replace('ё', 'е').filterNot(Char::isWhitespace)
+
+@Composable
+private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, retry: () -> Unit,
+                     choices: List<CatalogChoice>, typing: Boolean, cycle: (CatalogTerm) -> Unit) {
+    if (loading || all == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RunningFox() }
+        return
+    }
+    if (all.isEmpty()) {
+        Retry("Не удалось загрузить список", retry)
+        return
+    }
+    var query by rememberSaveable { mutableStateOf("") }
+    val selected = remember(choices) { choices.associate { it.term to it.excluded } }
+    val initial = remember { selected.keys }
+    val filtered = remember(query, all, tags) {
+        val text = query.searchKey()
+        all.filter { it.tag == tags && it.name.searchKey().contains(text) }
+            .sortedByDescending { it in initial }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(top = 10.dp).fillMaxWidth().clip(Shape).background(Panel).heightIn(min = 46.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Search, null, Modifier.padding(horizontal = 10.dp), tint = Muted)
+            BasicTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = TextMain), cursorBrush = SolidColor(Link),
+                decorationBox = { inner ->
+                    Box { if (query.isEmpty()) Text(if (tags) "Найти тег" else "Найти жанр", color = Muted); inner() }
+                })
+            if (query.isNotEmpty()) Tool("Очистить фильтр списка", { query = "" }) { Icon(Icons.Default.Close, null) }
+        }
+        if (!typing) Caption("✓ Включить → − Исключить → Снять", Modifier.padding(vertical = 8.dp), 2)
+        if (filtered.isEmpty()) Caption("Ничего не найдено")
+        val grid = rememberLazyGridState()
+        LaunchedEffect(query) { if (filtered.isNotEmpty()) grid.scrollToItem(0) }
+        LazyVerticalGrid(GridCells.Adaptive(130.dp), state = grid, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            items(filtered, key = { it.name }) { term ->
+                val excluded = selected[term]
+                val state = when (excluded) {
+                    null -> ToggleableState.Off
+                    false -> ToggleableState.On
+                    true -> ToggleableState.Indeterminate
+                }
+                val color = if (excluded == true) Minus else Link
+                Row(Modifier.fillMaxWidth().clip(Shape)
+                    .background(if (excluded == null) Color.Transparent else color.copy(alpha = .12f))
+                    .semantics { stateDescription = when (excluded) { null -> "Без фильтра"; false -> "Включено"; true -> "Исключено" } }
+                    .triStateToggleable(state, role = Role.Checkbox) { cycle(term) }
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TriStateCheckbox(state, null, colors = CheckboxDefaults.colors(checkedColor = color, uncheckedColor = Muted, checkmarkColor = Bg))
+                    Text(term.name, Modifier.padding(start = 7.dp), color = if (excluded == null) TextMain else color,
+                        fontSize = 14.sp, lineHeight = 18.sp)
+                }
+            }
+        }
+    }
+}

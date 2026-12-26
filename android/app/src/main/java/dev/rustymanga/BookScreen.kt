@@ -75,7 +75,6 @@ fun BookScreen(m: MangaModel, item: Title) {
                         Caption(listOfNotNull(item.kind, item.year, item.site).joinToString(" · "), lines = 2)
                         details?.let {
                             Text(if (it.completed) "Завершено" else "Выходит", color = Link, fontSize = 14.sp)
-                            if (it.genres.isNotEmpty()) Caption(it.genres.take(4).joinToString(", "), lines = 2)
                         }
                         if (start != null) {
                             Button(onClick = { m.open(start, start = if (resume != null) mark?.page ?: 0 else 0) },
@@ -86,6 +85,10 @@ fun BookScreen(m: MangaModel, item: Title) {
                             }
                         }
                     }
+                }
+                details?.let { info ->
+                    BookTerms("Жанры", info.genres, m.choices, false)
+                    BookTerms("Теги", info.tags, m.choices, true)
                 }
                 m.loading?.let { Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(it, Modifier.weight(1f))
@@ -112,7 +115,8 @@ fun BookScreen(m: MangaModel, item: Title) {
                         { Text("Пропущено · ${skipped.size}   Новое · ${changed.size}") })
                     if (!details?.genres.isNullOrEmpty()) AssistChip({
                         val tag = details!!.genres.first()
-                        m.closeBook(); m.section = Section.Browse; m.byline = null; m.query = "#$tag"; m.search()
+                        m.closeBook(); m.section = Section.Browse; m.byline = null
+                        m.choices = emptyList(); m.query = "#$tag"; m.search()
                     }, { Text("Похожие · ${details!!.genres.first()}") })
                 }
                 if (m.related.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),

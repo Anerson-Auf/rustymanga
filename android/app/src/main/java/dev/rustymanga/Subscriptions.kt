@@ -16,6 +16,8 @@ import org.json.JSONObject
 import uniffi.rustymanga_mobile.*
 import java.util.UUID
 
+val newestWorks = CatalogFilters(3, emptyList(), emptyList())
+
 private const val JobId = 1817
 private val scanLock = Mutex()
 fun MangaApp.canPrefetch(): Boolean {
@@ -104,7 +106,7 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
     }
     for (by in lib.following()) {
         try {
-            val works = app.core.search(by.site, "", by, 3, emptyList(), 1).titles
+            val works = app.core.search(by.site, "", by, newestWorks, 1).titles
             val known = lib.changes.getStringSet(by.json(), null)
             if (known != null && known.isNotEmpty()) {
                 val fresh = works.filter { it.key !in known }

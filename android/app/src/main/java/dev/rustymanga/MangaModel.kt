@@ -85,7 +85,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         schedule(mangaApp, shelf!!)
         if (by in people) {
             viewModelScope.launch(Dispatchers.IO) {
-                val list = runCatching { core.search(by.site, "", by, 3, emptyList(), 1).titles }.getOrNull()
+                val list = runCatching { core.search(by.site, "", by, newestWorks, 1).titles }.getOrNull()
                 if (list != null && by in library.following() && !library.changes.contains(by.json()))
                     library.changes.edit().putStringSet(by.json(), list.map { it.key }.toSet()).apply()
             }
@@ -173,6 +173,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     var query by mutableStateOf("")
     var sort by mutableIntStateOf(0)
     var hidden by mutableStateOf(emptyList<String>())
+    var choices by mutableStateOf(emptyList<CatalogChoice>())
+    var catalogTerms by mutableStateOf<List<CatalogTerm>?>(null)
+        private set
+    var loadingTerms by mutableStateOf(false)
+        private set
     var byline by mutableStateOf<Byline?>(null)
     var results by mutableStateOf(emptyList<Title>())
     var searching by mutableStateOf(false)
@@ -226,6 +231,23 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun loadTerms() {
+        if (loadingTerms || !catalogTerms.isNullOrEmpty()) return
+        loadingTerms = true
+        viewModelScope.launch {
+            try {
+                catalogTerms = withTimeoutOrNull(16000) {
+                    withContext(Dispatchers.IO) {
+                        core.catalogTerms().distinct().sortedBy { it.name.lowercase() }
+                    }
+                }.orEmpty()
+            } catch (_: Exception) {
+                ensureActive()
+                catalogTerms = emptyList()
+            } finally { loadingTerms = false }
+        }
+    }
+
     fun search(append: Boolean = false) {
         searchJob?.cancel()
         if (!append) {
@@ -237,13 +259,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val term = query.trim()
         val credit = byline
         val filter = hidden
-        val order = sort
+        val options = CatalogFilters(sort, filter, choices)
         val page = batch
         searching = true
         more = false
         catalogError = false
         searchJob = viewModelScope.launch {
-            if (!append && credit == null && term.isNotBlank() && !term.startsWith("#")) {
+            if (!append && credit == null && options.choices.isEmpty() && term.isNotBlank() && '#' !in term) {
                 results = withContext(Dispatchers.Default) {
                     (library.known().map { it.first } + shelf!!.works.map { it.title }).distinctBy { it.key }
                         .filter { it.kind !in filter && it.names().any { name -> name.contains(term, true) } }
@@ -257,7 +279,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     launch {
                         try {
                             val r = withContext(Dispatchers.IO) {
-                                core.search(site, term, credit, order, filter, page)
+                                core.search(site, term, credit, options, page)
                             }
                             if (r.more) next.add(site)
                             results = results + r.titles.filter { seen.add(it.key) }
@@ -280,6 +302,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         closeBook()
         section = Section.Browse
         byline = by
+        choices = emptyList()
         query = ""
         search()
     }
