@@ -1,3 +1,4 @@
+pub mod home;
 mod identity;
 pub mod picks;
 use crate::reader::{Book, Library, known_kind};
@@ -110,6 +111,8 @@ pub struct Work {
     #[serde(default)]
     pub unread: usize,
     #[serde(default)]
+    pub last_page_count: usize,
+    #[serde(default)]
     pub offset: f32,
     #[serde(default)]
     pub completed: bool,
@@ -125,6 +128,7 @@ pub struct Collection {
     pub keys: [String; 4],
     pub tray: bool,
     pub dense: bool,
+    pub home: home::HomeLayout,
     pub picks: picks::Preferences,
     pub backdrop: bool,
     pub downloads: crate::archive::Downloads,
@@ -145,6 +149,7 @@ impl Default for Collection {
             keys: default_keys(),
             tray: false,
             dense: false,
+            home: Default::default(),
             picks: Default::default(),
             backdrop: false,
             downloads: Default::default(),
@@ -329,6 +334,7 @@ impl Library {
                 checked: false,
                 fresh: vec![],
                 unread: 0,
+                last_page_count: 0,
                 offset: 0.,
                 completed: false,
             }));

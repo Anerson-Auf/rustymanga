@@ -103,7 +103,9 @@ impl Shell {
                     tray.notify(count)
                 }
                 s.rebuild_list();
-                if s.active.is_none() && matches!(s.section, Section::News | Section::Library) {
+                if s.active.is_none()
+                    && matches!(s.section, Section::News | Section::Library | Section::Home)
+                {
                     s.refresh_covers(cx)
                 }
                 cx.notify()

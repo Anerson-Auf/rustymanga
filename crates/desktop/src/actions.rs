@@ -29,6 +29,10 @@ impl Shell {
     }
     pub fn search_current(&mut self, q: String, batch: u32, cx: &mut Cx) {
         self.active = None;
+        self.menu = None;
+        if batch == 1 {
+            self.landing.catalog_scroll = ScrollHandle::new();
+        }
         self.clear_page();
         self.picker.open = false;
         self.section = Section::Catalog;
@@ -112,11 +116,15 @@ impl Shell {
         self.clear_covers();
         let rev = self.cover_rev;
         let mut seen = std::collections::HashSet::new();
+        let hero = (self.section == Section::Home && self.active.is_none())
+            .then(|| self.hero_id())
+            .flatten();
         for item in self.list() {
             if !seen.insert(item.id.clone()) {
                 continue;
             }
-            let background = self.active.is_some() && self.library.collection.backdrop;
+            let background = hero.as_ref() == Some(&item.id)
+                || (self.active.is_some() && self.library.collection.backdrop);
             let Some(url) = item.cover_url else { continue };
             let Some(source) = self.registry.get(&item.id.source) else {
                 continue;
@@ -647,6 +655,7 @@ impl Shell {
         };
         let seed = t.seed.clone();
         let book = t.book.clone().unwrap();
+        let total = t.reading.as_ref().map(|r| r.pages.len());
         let (chapter, page, y) = (t.chapter, t.page, t.y);
         let tags = t.info.as_ref().map(|info| {
             info.tags
@@ -665,7 +674,9 @@ impl Shell {
             self.library.work_mut(&seed).tags = tags
         }
         if !toggle {
-            self.library.track_page(&seed, &book, chapter, page, y)
+            self.library.track_page(&seed, &book, chapter, page, y);
+            self.library.work_mut(&seed).last_page_count = total.unwrap_or_default();
+            self.reset_recent();
         }
         mark.favorite = self.library.find(&seed.id).is_some_and(|m| m.favorite) ^ toggle;
         self.library.record(mark);

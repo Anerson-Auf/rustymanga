@@ -108,22 +108,7 @@ impl Shell {
             return vec![t.seed.clone()];
         }
         match self.section {
-            Section::Home => self
-                .shelves
-                .iter()
-                .flat_map(|s| {
-                    s.titles
-                        .iter()
-                        .filter(|t| self.allowed(t))
-                        .take(if s.id == 26 { 10 } else { 5 })
-                        .cloned()
-                })
-                .chain(
-                    self.visible_collections()
-                        .take(8)
-                        .map(|(_, _, t)| t.clone()),
-                )
-                .collect(),
+            Section::Home => self.home_covers(),
             Section::Collections => self
                 .visible_collections()
                 .skip(self.offset)

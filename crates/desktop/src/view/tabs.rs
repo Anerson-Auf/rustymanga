@@ -26,6 +26,7 @@ pub(crate) struct Closed {
 }
 pub(crate) enum Menu {
     Commands,
+    Home(Point<Pixels>),
     Tab(usize, Point<Pixels>),
     Work(SearchResult, Point<Pixels>),
 }
@@ -173,13 +174,14 @@ impl Shell {
         let width = 294.;
         let pos = match menu {
             Menu::Commands => point(px((f32::from(size.width) - width) * 0.5), px(80.)),
-            Menu::Work(_, pos) | Menu::Tab(_, pos) => *pos,
+            Menu::Home(pos) | Menu::Work(_, pos) | Menu::Tab(_, pos) => *pos,
         };
-        let height = if matches!(menu, Menu::Commands) {
+        let height: f32 = if matches!(menu, Menu::Commands | Menu::Home(_)) {
             430.
         } else {
             235.
         };
+        let height = height.min((f32::from(size.height) - 16.).max(40.));
         let left = f32::from(pos.x).clamp(8., (f32::from(size.width) - width - 8.).max(8.));
         let top = f32::from(pos.y).clamp(8., (f32::from(size.height) - height - 8.).max(8.));
         let mut panel = col()
@@ -210,10 +212,11 @@ impl Shell {
             );
         }
         match menu {
+            Menu::Home(_) => panel = self.home_settings(panel, cx),
             Menu::Commands => {
                 panel = panel.child(label("Быстрый переход   ·   Ctrl K").mx_2().my_1());
                 for (i, (name, section)) in [
-                    ("Обзор", Section::Home),
+                    ("Главная", Section::Home),
                     ("Каталог", Section::Catalog),
                     ("Библиотека", Section::Library),
                     ("Новые главы", Section::News),

@@ -128,6 +128,10 @@ impl Shell {
         }
     }
 
+    pub(super) fn open_preferences(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.open_picker(w, cx);
+        self.switch_category(Category::Settings, w, cx)
+    }
     pub(super) fn open_picker(&mut self, w: &mut Window, cx: &mut Cx) {
         self.menu = None;
         self.picker.open = true;

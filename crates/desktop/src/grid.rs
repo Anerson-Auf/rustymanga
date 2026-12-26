@@ -24,7 +24,7 @@ impl Grid {
 impl Shell {
     pub(super) fn fit_grid(&mut self, width: f32, height: f32, cx: &mut Cx) -> Grid {
         let header =
-            if width < 1370. { 230. } else { 190. } + if self.tabs.is_empty() { 0. } else { 48. };
+            if width < 966. { 230. } else { 190. } + if self.tabs.is_empty() { 0. } else { 48. };
         let grid = Grid::fit(width, height - header, self.library.collection.dense);
         if self.active.is_none()
             && self.per_page != grid.capacity

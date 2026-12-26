@@ -106,6 +106,8 @@ struct Shell {
     input: Entity<InputState>,
     focus: FocusHandle,
     section: Section,
+    landing: view::home::Landing,
+    fox: Texture,
     controls: view::reader::Controls,
     menu: Option<view::tabs::Menu>,
     backdrop: Option<(Texture, u32)>,
@@ -262,6 +264,12 @@ fn main() {
                         input,
                         focus,
                         section: Section::Home,
+                        landing: Default::default(),
+                        fox: texture(
+                            image::load_from_memory(include_bytes!("../assets/fox.png"))
+                                .expect("embedded icon")
+                                .into_rgba8(),
+                        ),
                         controls: Default::default(),
                         books: Default::default(),
                         menu: None,
@@ -359,6 +367,7 @@ fn main() {
                     }
                     shell.resume_links(cx);
                     shell.restore_tabs();
+                    shell.refresh_covers(cx);
                     shell.home(1, cx);
                     shell.schedule_feed(cx);
                     window.on_next_frame({

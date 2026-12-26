@@ -111,6 +111,9 @@ impl Snapshot {
             w.folders.clone_from(&r.work.folders);
             w.watch = r.work.watch;
             w.offset = r.work.offset;
+            if w.last_read != r.work.last_read {
+                w.last_page_count = 0;
+            }
             w.last_read = r.work.last_read;
             if w.tags.is_empty() {
                 w.tags.clone_from(&r.work.tags);

@@ -2,6 +2,7 @@ use super::*;
 mod connections;
 mod discovery;
 pub(crate) mod editions;
+pub(crate) mod home;
 pub(crate) mod library;
 mod offline;
 pub(crate) mod personal;
@@ -237,6 +238,7 @@ impl Shell {
                         .pl_3()
                         .gap_0()
                         .font_weight(FontWeight::BOLD)
+                        .child(img(self.fox.image.clone()).size(px(23.)).mr_2())
                         .child(div().text_color(rgb(ACCENT)).child("Rusty"))
                         .child("Manga"),
                 ),
@@ -246,91 +248,12 @@ impl Shell {
             })
     }
     fn catalog(&self, width: f32, layout: grid::Grid, cx: &mut Cx) -> Div {
-        let mut nav = row().id("sections").overflow_x_scroll().gap_1();
-        for (n, section) in [
-            Section::Home,
-            Section::Catalog,
-            Section::Library,
-            Section::News,
-            Section::Picks,
-            Section::Collections,
-            Section::History,
-            Section::Favorites,
-            Section::Pins,
-            Section::Downloads,
-            Section::Sources,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            nav = nav.child(
-                btn(
-                    ("section", n),
-                    [
-                        "Обзор",
-                        "Каталог",
-                        "Библиотека",
-                        "Новое",
-                        "Для вас",
-                        "Коллекции",
-                        "История",
-                        "Избранное",
-                        "Закладки",
-                        "Загрузки",
-                        "Источники",
-                    ][n],
-                    self.section == section,
-                )
-                .when(width < 700., |b| b.px_2())
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    w.focus(&s.focus, cx);
-                    s.switch(section, cx)
-                })),
-            )
-        }
-        let search = row()
-            .when(width >= 1370., |b| b.flex_1())
-            .when(width < 1370., |b| b.w_full().flex_shrink_0())
-            .max_w(px(500.))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.input)))
-            .child(btn("find", "Найти", true).on_click(
-                cx.listener(|s, _, _, cx| s.search(s.input.read(cx).value().to_string(), 1, cx)),
-            ));
-        let mut top = if width < 1370. {
-            col().gap_2()
-        } else {
-            row().justify_between()
-        };
-        let snow = btn("snow", "❄", self.library.snow)
-            .aria_label("Новогодний режим")
-            .tooltip(|w, cx| Tooltip::new("Новогодний режим").build(w, cx))
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.library.snow = !s.library.snow;
-                s.persist(cx)
-            }));
-        let n = self.picker.applied.len();
-        let settings = btn(
-            "filters",
-            if n == 0 {
-                "Фильтры".into()
-            } else {
-                format!("Фильтры · {n}")
-            },
-            self.picker.open || n > 0 || !self.library.filters.hidden.is_empty(),
-        )
-        .on_click(cx.listener(|s, _, w, cx| s.open_picker(w, cx)));
-        top = top.child(nav).child(
-            search.child(settings).child(snow).child(
-                btn("quick", "☰", self.menu.is_some())
-                    .aria_label("Быстрый переход")
-                    .tooltip(|w, cx| Tooltip::new("Быстрый переход · Ctrl K").build(w, cx))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.menu = Some(tabs::Menu::Commands);
-                        cx.notify()
-                    })),
-            ),
-        );
-        let mut content = col().flex_1().gap_3().px_5().py_4().child(top);
+        let mut content = col()
+            .flex_1()
+            .gap_3()
+            .px_5()
+            .py_4()
+            .child(self.navigation(width, cx));
         content = self.filters(content, cx);
         if self.section == Section::Home {
             return content.child(self.homepage(width, cx));
@@ -387,6 +310,9 @@ impl Shell {
         let grid::Grid { columns, size, .. } = layout;
         let mut grid = div()
             .id(("grid", self.search_id + self.offset))
+            .when(self.section == Section::Catalog, |b| {
+                b.track_scroll(&self.landing.catalog_scroll)
+            })
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -451,6 +377,7 @@ impl Shell {
         if self.offset > 0 {
             footer = footer.child(btn("prev", "← Назад", false).on_click(cx.listener(
                 |s, _, _, cx| {
+                    s.landing.catalog_scroll = ScrollHandle::new();
                     s.offset = s.offset.saturating_sub(s.per_page);
                     s.refresh_covers(cx);
                     cx.notify()
@@ -471,6 +398,7 @@ impl Shell {
             footer = footer.child(btn("next", "Далее →", false).on_click(cx.listener(
                 |s, _, _, cx| {
                     if s.count() >= s.offset + s.per_page {
+                        s.landing.catalog_scroll = ScrollHandle::new();
                         s.offset += s.per_page;
                     }
                     if s.section == Section::Catalog
