@@ -19,7 +19,7 @@ import kotlinx.coroutines.*
 
 val sites = linkedMapOf(
     "MangaLib" to "https://mangalib.me/",
-    "SlashLib" to "https://slashlib.me/",
+    "SlashLib" to "https://v2.shlib.life/ru",
     "ReManga" to "https://remanga.org/",
     "MangaBuff" to BuffLogin,
     "ReadManga" to "https://readmanga.me/",

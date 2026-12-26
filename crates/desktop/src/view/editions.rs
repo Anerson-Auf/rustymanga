@@ -61,7 +61,9 @@ fn manga_link(raw: &str) -> Option<MangaId> {
         ("mangalib.me", ["ru", "manga", slug] | ["manga", slug] | ["ru", slug] | [slug]) => {
             ("mangalib", *slug)
         }
-        ("slashlib.me", ["ru", "manga", slug] | ["manga", slug] | ["ru", slug] | [slug]) => {
+        (host, ["ru", "manga", slug] | ["manga", slug] | ["ru", slug] | [slug])
+            if sources::mangalib::SLASHLIB_HOSTS.contains(&host) =>
+        {
             ("slashlib", *slug)
         }
         ("remanga.org", ["manga", slug]) => ("remanga", *slug),
@@ -398,6 +400,16 @@ mod tests {
                 "1--test",
             ),
             ("https://slashlib.me/ru/1--test", "slashlib", "1--test"),
+            (
+                "https://v2.slashlib.me/ru/manga/1--test",
+                "slashlib",
+                "1--test",
+            ),
+            (
+                "https://v2.shlib.life/ru/manga/1--test",
+                "slashlib",
+                "1--test",
+            ),
             ("https://remanga.org/manga/test/", "remanga", "test"),
             (
                 "https://com-x.life/123-test.html",
@@ -418,6 +430,8 @@ mod tests {
         for link in [
             "https://mangabuff.ru/manga/test/1/1",
             "https://mangabuff.ru.fake/manga/test",
+            "https://v2.shlib.life.fake/ru/manga/test",
+            "https://v2.slashlib.me/ru/test/read/v1/c17",
             "https://a@remanga.org/manga/book",
             "https://readmanga.me/a%2Fb",
         ] {

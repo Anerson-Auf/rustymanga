@@ -27,6 +27,15 @@ test('only chapter and unique HTTPS image addresses are sent', () => {
   assert.equal(collect(chapter.replace('.ru','.ru.invalid'),[page]),null);
   assert.equal(collect('https://mangabuff.ru/login',[page]),null);
 });
+test('SlashLib links preserve the chapter and translator across site redirects', () => {
+  const page = 'https://img3.cdnlibs.org/chapters/test/1.jpg';
+  for (const host of ['v2.shlib.life', 'v2.slashlib.me', 'slashlib.me']) {
+    const chapter = 'https://' + host + '/ru/test/read/v1/c17?bid=42';
+    const result = collect(chapter, [page, 'https://img3.cdnlibs.org/other.jpg']);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {chapter, pages: [page]});
+    assert.equal(collect(chapter.replace(host, host + '.fake'), [page]), null);
+  }
+});
 test('preserve translator selection without exporting unrelated query parameters',()=>{
   const chapter='https://mangalib.me/ru/title/read/v1/c17?bid=42';
   assert.equal(collect(chapter+'&other=x',[]).chapter,chapter);

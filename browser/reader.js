@@ -1,10 +1,13 @@
 function collectChapter() {
   const page = new URL(location.href);
+  const lib = [/^\/(?:ru\/)?(?:manga\/)?[^/]+\/read\/v[^/]+\/c[^/]+/, 'img[src*="/chapters/"], img[data-src*="/chapters/"], .reader-view img'];
   const rules = {
     'mangabuff.ru': [/^\/manga\/[^/]+\/[^/]+\/[^/]+/, '.reader__item img'],
     'remanga.org': [/^\/manga\/[^/]+\/ch\d+/, 'img[src*="/images/"], img[data-src*="/images/"], [class*="Reader"] img, [class*="reader"] img'],
-    'mangalib.me': [/^\/(?:ru\/)?(?:manga\/)?[^/]+\/read\/v[^/]+\/c[^/]+/, 'img[src*="/chapters/"], img[data-src*="/chapters/"], .reader-view img'],
-    'slashlib.me': [/^\/(?:ru\/)?(?:manga\/)?[^/]+\/read\/v[^/]+\/c[^/]+/, 'img[src*="/chapters/"], img[data-src*="/chapters/"], .reader-view img'],
+    'mangalib.me': lib,
+    'slashlib.me': lib,
+    'v2.slashlib.me': lib,
+    'v2.shlib.life': lib,
     'com-x.life': [/^\/reader\/\d+\/\d+/, 'img[src*="/comix/"], img[data-src*="/comix/"]'],
     'readmanga.me': [/\/vol\d+\/[\d.]+/, '#mangaPicture, .mangaPicture, #reader img, .reader img, img.pageImage']
   };
@@ -23,7 +26,7 @@ function collectChapter() {
           /(?:placeholder|loading|\/covers?\/|\/avatar|\.svg$)/i.test(url.pathname)) continue;
       if ([...url.searchParams.keys()].some(k => /^(?:access_token|password|cookie|session|authorization)$/i.test(k))) continue;
       if (page.hostname === 'remanga.org' && !/\/(?:images|chapters)\//.test(url.pathname)) continue;
-      if (['mangalib.me', 'slashlib.me', 'mangabuff.ru'].includes(page.hostname) && !url.pathname.includes('/chapters/')) continue;
+      if ((rule === lib || page.hostname === 'mangabuff.ru') && !url.pathname.includes('/chapters/')) continue;
       url.hash = '';
       pages.add(url.href);
       if (pages.size > 1500) return null;

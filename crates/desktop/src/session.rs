@@ -289,7 +289,11 @@ mod win {
             let card = chapter.as_ref().and_then(AccountChapter::buff_title);
             let verified = Rc::new(Cell::new(false));
             let mut last_check = None;
-            let origin = url::Url::parse(&url)?.origin().ascii_serialization();
+            let start_url = url::Url::parse(&url)?;
+            let origin = start_url.origin().ascii_serialization();
+            let lib_login = start_url.host_str().is_some_and(|host| {
+                host == "mangalib.me" || sources::mangalib::SLASHLIB_HOSTS.contains(&host)
+            });
             if buff_login || (card.is_some() && mode == Mode::Interactive) {
                 let signed_in = verified.clone();
                 let guest = Rc::new(Cell::new(false));
@@ -456,7 +460,7 @@ mod win {
                             .is_ok_and(|u| u.origin().ascii_serialization() == origin)
                         {
                             let probe = format!(
-                                r#"location.origin === {} && (['mangalib.me','slashlib.me'].includes(location.hostname) ? document.documentElement.getAttribute('data-authorized') === 'true' : !!document.querySelector('a[href*="/logout"], form[action*="/logout"], header a[href*="/user/"][class*="avatar"], header [data-testid="user-menu"], header .user-avatar:not(.guest), .header__profile a[href*="/profile/"]'))"#,
+                                r#"location.origin === {} && ({lib_login} ? document.documentElement.getAttribute('data-authorized') === 'true' : !!document.querySelector('a[href*="/logout"], form[action*="/logout"], header a[href*="/user/"][class*="avatar"], header [data-testid="user-menu"], header .user-avatar:not(.guest), .header__profile a[href*="/profile/"]'))"#,
                                 serde_json::to_string(&origin)?
                             );
                             let flag = verified.clone();

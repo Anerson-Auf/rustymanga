@@ -62,7 +62,7 @@ impl MangaLibSource {
     }
     pub(crate) fn routed(slash: bool, proxy: Option<&str>) -> SourceResult<Self> {
         if slash {
-            Self::provider("slashlib", "2", "https://slashlib.me/", proxy)
+            Self::provider("slashlib", "2", super::SLASHLIB_ORIGIN, proxy)
         } else {
             Self::provider(Self::SOURCE_ID, Self::SITE_ID, Self::REFERER, proxy)
         }

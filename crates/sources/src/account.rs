@@ -17,7 +17,7 @@ impl AccountChapter {
         let base = match ch.manga_id.source.as_str() {
             "remanga" => "https://remanga.org/",
             "mangalib" => "https://mangalib.me/",
-            "slashlib" => "https://slashlib.me/",
+            "slashlib" => crate::mangalib::SLASHLIB_ORIGIN,
             "mangabuff" => "https://mangabuff.ru/",
             "com-x.life" => "https://com-x.life/",
             "readmanga" => "https://readmanga.me/",
@@ -78,7 +78,13 @@ impl AccountChapter {
     }
 
     pub fn browser_match(&self, url: &Url) -> bool {
-        if self.page.origin() != url.origin()
+        let slash_alias = self.version.chapter.manga_id.source.as_str() == "slashlib"
+            && url.scheme() == "https"
+            && url.port().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| crate::mangalib::SLASHLIB_HOSTS.contains(&host));
+        if (!slash_alias && self.page.origin() != url.origin())
             || !url.username().is_empty()
             || url.password().is_some()
         {
@@ -105,7 +111,8 @@ impl AccountChapter {
         }
         let site = self.version.chapter.manga_id.source.as_str();
         let domains: &[&str] = match site {
-            "mangalib" | "slashlib" => &["cdnlibs.org", "mangalib.me", "slashlib.me"],
+            "mangalib" => &["cdnlibs.org", "mangalib.me", "slashlib.me"],
+            "slashlib" => &["cdnlibs.org", "mangalib.me", "slashlib.me", "v2.shlib.life"],
             "remanga" => &["reimg2.org", "reimg.org", "remanga.org", "rmimg.org"],
             "mangabuff" => &["mangabuff.ru"],
             "com-x.life" => &["com-x.life"],
@@ -264,6 +271,40 @@ mod tests {
                 external_id: "9".into(),
             },
         })
+    }
+    #[test]
+    fn slashlib_links_match_only_the_requested_edition_on_known_hosts() {
+        use application::ports::MangaSource;
+        let c = chapter("slashlib", "45").unwrap();
+        let site = crate::mangalib::MangaLibSource::slashlib().unwrap();
+        assert_eq!(site.referer(), "https://v2.shlib.life/");
+        assert_eq!(
+            c.page.as_str(),
+            format!("{}ru/test/read/v1/c17?bid=9", site.referer())
+        );
+        for host in crate::mangalib::SLASHLIB_HOSTS {
+            let url = format!("https://{host}/ru/manga/test/read/v1/c17?bid=9");
+            assert!(c.browser_match(&Url::parse(&url).unwrap()));
+            assert!(!c.browser_match(&Url::parse(&url.replace("bid=9", "bid=8")).unwrap()));
+        }
+        for origin in [
+            "https://v2.shlib.life.fake",
+            "https://v2.slashlib.me:444",
+            "http://slashlib.me",
+            "https://mangalib.me",
+            "https://user@slashlib.me",
+        ] {
+            let url = format!("{origin}/ru/test/read/v1/c17?bid=9");
+            assert!(!c.browser_match(&Url::parse(&url).unwrap()));
+        }
+        assert!(
+            c.browser_pages(&["https://v2.shlib.life/chapters/test/1.jpg".into()])
+                .is_some()
+        );
+        assert!(
+            c.browser_pages(&["https://v2.shlib.life.fake/chapters/test/1.jpg".into()])
+                .is_none()
+        );
     }
     #[test]
     fn browser_checks_edition_and_cdn() {
