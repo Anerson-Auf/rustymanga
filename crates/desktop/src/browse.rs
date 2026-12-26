@@ -77,6 +77,9 @@ impl Shell {
                     }
                 },
             ));
+        } else {
+            // Only built-in navigation headings are localized, never collection titles.
+            data.name = i18n::shelf_name(&data.name).to_owned();
         }
         self.shelf = Some(data);
         self.switch(Section::Shelf, cx);

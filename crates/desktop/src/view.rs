@@ -310,9 +310,7 @@ impl Shell {
             Section::Shelf => self
                 .shelf
                 .as_ref()
-                .map_or(tr!("Collection", "Подборка"), |s| {
-                    i18n::shelf_name(&s.name)
-                }),
+                .map_or(tr!("Collection", "Подборка"), |s| s.name.as_str()),
             Section::Favorites => tr!("Favorites", "Избранное"),
             Section::History => tr!("Continue reading", "Продолжить чтение"),
             Section::Catalog if self.credit.is_some() => tr!("All works", "Все работы"),
