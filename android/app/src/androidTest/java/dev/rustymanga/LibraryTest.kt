@@ -77,7 +77,7 @@ class LibraryTest {
                 m.stored = stored
                 m.offline(title, state.history.first())
             }
-            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty() }
             ui.waitForIdle()
             assertTrue(m.continuous)
             assertEquals(.4f, m.reading!!.fraction,.01f)
@@ -92,20 +92,20 @@ class LibraryTest {
             ui.waitUntil(10000) { (m.work?.offset ?: 0f) > .42f }
             val saved = m.work!!.offset
             ui.runOnIdle { m.closeReader(); m.open(m.selection!!.rows.first()) }
-            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(saved,m.reading!!.fraction,.01f)
-            ui.onNodeWithContentDescription("Показать управление").performClick()
-            ui.onNodeWithContentDescription("Сохранить кадр").performClick()
-            ui.waitUntil(8000) { ui.onAllNodesWithText("Сохранить").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText("Сохранить").performClick()
+            ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
+            ui.onNodeWithContentDescription(tr(R.string.save_panel)).performClick()
+            ui.waitUntil(8000) { ui.onAllNodesWithText(tr(R.string.save)).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(tr(R.string.save)).performClick()
             ui.waitUntil(8000) { File(app.filesDir,"panels").listFiles().orEmpty().isNotEmpty() }
             ui.runOnIdle { m.closeBook(); m.section = Section.Library }
-            ui.onNodeWithText("Загрузки").assertExists()
-            ui.onNodeWithContentDescription("Сохранённые кадры").performClick()
-            ui.onNodeWithText("Кадры").assertExists()
-            ui.onNodeWithText("Закрыть").performClick()
-            ui.onNodeWithContentDescription("Статистика").performClick()
-            ui.onNodeWithText("Время чтения").assertExists()
+            ui.onNodeWithText(tr(R.string.downloads)).assertExists()
+            ui.onNodeWithContentDescription(tr(R.string.saved_panels)).performClick()
+            ui.onNodeWithText(tr(R.string.panels)).assertExists()
+            ui.onNodeWithText(tr(R.string.close)).performClick()
+            ui.onNodeWithContentDescription(tr(R.string.statistics)).performClick()
+            ui.onNodeWithText(tr(R.string.reading_time)).assertExists()
         } finally { dir.deleteRecursively() }
     }
 
@@ -132,28 +132,28 @@ class LibraryTest {
                 m.continuous = false
                 m.options = Options()
             }
-            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithContentDescription("Страница 1").performTouchInput { click(center) }
-            val slider = ui.onNodeWithContentDescription("Страница")
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription(tr(R.string.page_description, 1)).performTouchInput { click(center) }
+            val slider = ui.onNodeWithContentDescription(tr(R.string.page))
             fun end() {
                 slider.assertIsDisplayed()
                 ui.waitForIdle()
                 slider.performTouchInput { swipe(percentOffset(.04f, .5f), percentOffset(.96f, .5f), 400) }
                 ui.waitUntil(10000) { m.reading?.page == 5 &&
-                    ui.onAllNodesWithContentDescription("Страница 6").fetchSemanticsNodes().isNotEmpty() }
+                    ui.onAllNodesWithContentDescription(tr(R.string.page_description, 6)).fetchSemanticsNodes().isNotEmpty() }
             }
             end()
-            ui.onNodeWithText("Вернуться · стр. 1").assertIsDisplayed().performClick()
+            ui.onNodeWithText(tr(R.string.return_page, 1)).assertIsDisplayed().performClick()
             ui.waitUntil(5000) { m.reading?.page == 0 }
             end()
-            ui.onNodeWithContentDescription("Скрыть управление").performClick()
-            ui.onNodeWithText("Следующая глава · 2").performScrollTo().performClick()
+            ui.onNodeWithContentDescription(tr(R.string.hide_controls)).performClick()
+            ui.onNodeWithText(tr(R.string.next_number, 2)).performScrollTo().performClick()
             ui.waitUntil(10000) { m.reading?.row?.number == "2" && m.reading?.page == 0 &&
-                ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithContentDescription("Показать управление").performClick()
+                ui.onAllNodesWithContentDescription(tr(R.string.page_description, 1)).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
             end()
-            ui.onNodeWithContentDescription("Скрыть управление").performClick()
-            ui.onNodeWithText("К другим книгам").performScrollTo().performClick()
+            ui.onNodeWithContentDescription(tr(R.string.hide_controls)).performClick()
+            ui.onNodeWithText(tr(R.string.back_to_other_titles)).performScrollTo().performClick()
             ui.runOnIdle { assertNull(m.title); assertEquals(Section.Home, m.section) }
         } finally { dir.deleteRecursively() }
     }

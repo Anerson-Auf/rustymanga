@@ -50,10 +50,10 @@ fun SelectedTerms(choices: List<CatalogChoice>, remove: (CatalogChoice) -> Unit)
             val term = choice.term
             val color = if (choice.excluded) Minus else Link
             val prefix = if (choice.excluded) "−" else "✓"
-            val kind = if (term.tag) "Тег" else "Жанр"
+            val kind = if (term.tag) tr(R.string.tag) else tr(R.string.genre)
             InputChip(true, { remove(choice) }, {
                 Text("$prefix ${term.name}", Modifier.widthIn(max = 190.dp), color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }, trailingIcon = { Icon(Icons.Default.Close, "Убрать · $kind · ${term.name}", Modifier.size(16.dp)) },
+            }, trailingIcon = { Icon(Icons.Default.Close, tr(R.string.remove_term, kind, term.name), Modifier.size(16.dp)) },
                 colors = InputChipDefaults.inputChipColors(selectedContainerColor = color.copy(alpha = .14f)))
         }
     }
@@ -75,10 +75,10 @@ fun BookTerms(label: String, names: List<String>, choices: List<CatalogChoice>, 
             val term = CatalogTerm(name, tag)
             val match = choices.any { it.term == term && !it.excluded }
             Text(name, Modifier.align(Alignment.CenterVertically).clip(Shape).background(if (match) Color(0xff23365a) else Panel)
-                .clickable(onClickLabel = "Найти похожие") { pick(term) }.padding(horizontal = 8.dp, vertical = 9.dp),
+                .clickable(onClickLabel = tr(R.string.find_similar_titles)) { pick(term) }.padding(horizontal = 8.dp, vertical = 9.dp),
                 color = if (match) Link else TextMain, lineHeight = 17.sp, fontSize = 13.sp)
         }
-        if (sorted.size > 3) Text(if (expanded) "Свернуть" else "+${sorted.size - 3}",
+        if (sorted.size > 3) Text(if (expanded) tr(R.string.show_less) else "+${sorted.size - 3}",
             Modifier.align(Alignment.CenterVertically).clip(Shape).clickable { expanded = !expanded }.padding(9.dp), color = Link, fontSize = 13.sp)
     }
 }
@@ -98,11 +98,11 @@ fun Filters(m: MangaModel, close: () -> Unit) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 val focus = LocalFocusManager.current
                 if (!typing) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading("Фильтры", Modifier.weight(1f))
-                    Tool("Закрыть фильтры", close) { Icon(Icons.Default.Close, null) }
+                    Heading(tr(R.string.filters), Modifier.weight(1f))
+                    Tool(tr(R.string.close_filters), close) { Icon(Icons.Default.Close, null) }
                 }
                 if (!typing) Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).padding(3.dp)) {
-                    listOf("Жанры", "Теги", "Общие").forEachIndexed { index, label ->
+                    listOf(tr(R.string.genres), tr(R.string.tags), tr(R.string.general)).forEachIndexed { index, label ->
                         val count = if (index == 2) 0 else choices.count { it.term.tag == (index == 1) }
                         val active = tab == index
                         Box(Modifier.weight(1f).clip(Shape).background(if (active) Color(0xff23365a) else Panel)
@@ -121,10 +121,10 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                             Text(label)
                         }
                     }
-                    Toggle("Скрыть прочитанное", hideRead) { hideRead = it }
-                    Caption("Скрыть типы")
+                    Toggle(tr(R.string.hide_completed_titles), hideRead) { hideRead = it }
+                    Caption(tr(R.string.hide_formats))
                     listOf("Манга","Манхва","Маньхуа","Новелла").forEach { label ->
-                        Toggle(label, label in hidden) { hidden = if (it) hidden + label else hidden - label }
+                        Toggle(kindLabel(label), label in hidden) { hidden = if (it) hidden + label else hidden - label }
                     }
                 } else Box(Modifier.weight(1f)) {
                     key(tab) {
@@ -138,7 +138,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ order = 0; hidden = emptyList(); choices = emptyList(); hideRead = false }) {
-                        Text("Сбросить")
+                        Text(tr(R.string.reset))
                     }
                     Button({
                         m.hideRead = hideRead
@@ -149,7 +149,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                         close()
                         m.search()
                     }, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Text(if (choices.isEmpty()) "Применить" else "Применить · ${choices.size}")
+                        Text(if (choices.isEmpty()) tr(R.string.apply) else tr(R.string.apply_count, choices.size))
                     }
                 }
             }
@@ -167,7 +167,7 @@ private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, r
         return
     }
     if (all.isEmpty()) {
-        Retry("Не удалось загрузить список", retry)
+        Retry(tr(R.string.could_not_load_the_list), retry)
         return
     }
     var query by rememberSaveable { mutableStateOf("") }
@@ -185,12 +185,12 @@ private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, r
             BasicTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = TextMain), cursorBrush = SolidColor(Link),
                 decorationBox = { inner ->
-                    Box { if (query.isEmpty()) Text(if (tags) "Найти тег" else "Найти жанр", color = Muted); inner() }
+                    Box { if (query.isEmpty()) Text(if (tags) tr(R.string.find_a_tag) else tr(R.string.find_a_genre), color = Muted); inner() }
                 })
-            if (query.isNotEmpty()) Tool("Очистить фильтр списка", { query = "" }) { Icon(Icons.Default.Close, null) }
+            if (query.isNotEmpty()) Tool(tr(R.string.clear_filter_search), { query = "" }) { Icon(Icons.Default.Close, null) }
         }
-        if (!typing) Caption("✓ Включить → − Исключить → Снять", Modifier.padding(vertical = 8.dp), 2)
-        if (filtered.isEmpty()) Caption("Ничего не найдено")
+        if (!typing) Caption(tr(R.string.filter_help), Modifier.padding(vertical = 8.dp), 2)
+        if (filtered.isEmpty()) Caption(tr(R.string.no_results))
         val grid = rememberLazyGridState()
         LaunchedEffect(query) { if (filtered.isNotEmpty()) grid.scrollToItem(0) }
         LazyVerticalGrid(GridCells.Adaptive(130.dp), state = grid, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -205,7 +205,7 @@ private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, r
                 val color = if (excluded == true) Minus else Link
                 Row(Modifier.fillMaxWidth().clip(Shape)
                     .background(if (excluded == null) Color.Transparent else color.copy(alpha = .12f))
-                    .semantics { stateDescription = when (excluded) { null -> "Без фильтра"; false -> "Включено"; true -> "Исключено" } }
+                    .semantics { stateDescription = when (excluded) { null -> tr(R.string.no_filter); false -> tr(R.string.included); true -> tr(R.string.excluded) } }
                     .triStateToggleable(state, role = Role.Checkbox) { cycle(term) }
                     .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {

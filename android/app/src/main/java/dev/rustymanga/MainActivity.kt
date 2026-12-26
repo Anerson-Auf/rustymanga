@@ -50,6 +50,10 @@ private val mangaColors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     private var target by mutableStateOf<String?>(null)
     var onVolume: ((Int) -> Unit)? = null
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(Languages.forActivity(base))
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         target = intent.getStringExtra("open")
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Languages.refresh(application)
         if (savedInstanceState == null) target = intent.getStringExtra("open")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -124,7 +129,7 @@ class MainActivity : ComponentActivity() {
                     }) {
                         when {
                             model.sitePage != null -> SiteScreen(model, model.sitePage!!)
-                            model.initError -> Retry("Не удалось открыть библиотеку", model::start)
+                            model.initError -> Retry(tr(R.string.could_not_open_the_library), model::start)
                             model.shelf == null -> RunningFox(modifier = Modifier.align(Alignment.Center))
                             reading != null -> key(reading.row.volume, reading.row.number, reading.pages.edition, model.continuous) {
                                 Reader(model, reading, model.continuous, controls) { controls = it }
@@ -138,12 +143,12 @@ class MainActivity : ComponentActivity() {
                             if (reading != null) {
                                 Surface(Modifier.fillMaxSize(), color = Bg) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        RunningFox("Открываем · ${target.caption}")
+                                        RunningFox(tr(R.string.opening_chapter, target.caption))
                                     }
                                 }
                             } else {
                                 Surface(Modifier.align(Alignment.Center), color = Panel, shape = Shape) {
-                                    RunningFox("Открываем · ${target.caption}")
+                                    RunningFox(tr(R.string.opening_chapter, target.caption))
                                 }
                             }
                         }
@@ -160,7 +165,7 @@ class MainActivity : ComponentActivity() {
 fun Retry(text: String, retry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, color = Muted)
-        TextButton(onClick = retry) { Text("Повторить") }
+        TextButton(onClick = retry) { Text(tr(R.string.retry)) }
     }
 }
 

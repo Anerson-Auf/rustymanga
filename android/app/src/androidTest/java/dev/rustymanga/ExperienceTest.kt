@@ -70,13 +70,13 @@ class ExperienceTest {
     @Test fun shelfOrder() {
         val m = model()
         val first = m.shelfOrder.first()
-        ui.onNodeWithContentDescription("Вид главной").performClick()
-        ui.onNodeWithContentDescription("Ниже · " + first.label).performClick()
-        ui.onNodeWithText("Готово").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.customize_home)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.move_down, first.label)).performClick()
+        ui.onNodeWithText(tr(R.string.done)).performClick()
         ui.runOnIdle { assertEquals(first, m.shelfOrder[1]) }
-        ui.onNodeWithContentDescription("Вид главной").performClick()
-        ui.onNodeWithContentDescription("Выше · " + first.label).performClick()
-        ui.onNodeWithText("Готово").performClick()
+        ui.onNodeWithContentDescription(tr(R.string.customize_home)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.move_up, first.label)).performClick()
+        ui.onNodeWithText(tr(R.string.done)).performClick()
         ui.runOnIdle { assertEquals(first, m.shelfOrder.first()) }
     }
 
@@ -100,22 +100,22 @@ class ExperienceTest {
             m.shelf = base.copy(history = (1..n).map(::recent))
         }
         show(0)
-        ui.onNodeWithText("Продолжить").assertDoesNotExist()
+        ui.onNodeWithText(tr(R.string.resume_reading)).assertDoesNotExist()
         capture("first")
         show(1)
-        ui.onNodeWithText("Глава 17 · Стр. 2").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Выбрать · " + recent(1).title.name).assertDoesNotExist()
+        ui.onNodeWithText(tr(R.string.reading_position, 17, 2)).assertIsDisplayed()
+        ui.onNodeWithContentDescription(tr(R.string.select_title, recent(1).title.name)).assertDoesNotExist()
         capture("single")
         show(5)
-        ui.onNodeWithText("1 из 5").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Выбрать · " + recent(4).title.name).performScrollTo().performClick()
-        ui.onNodeWithText("4 из 5").assertIsDisplayed()
-        ui.onNodeWithText("Глава 17 · Стр. 5").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.number_of_total, 1, 5)).assertIsDisplayed()
+        ui.onNodeWithContentDescription(tr(R.string.select_title, recent(4).title.name)).performScrollTo().performClick()
+        ui.onNodeWithText(tr(R.string.number_of_total, 4, 5)).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.reading_position, 17, 5)).assertIsDisplayed()
         capture("five")
-        ui.onNodeWithText("Новое").performClick()
-        ui.onNodeWithText("Проверить обновления").assertIsDisplayed()
-        ui.onNodeWithText("Главная").performClick()
-        ui.onNodeWithText("4 из 5").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.new_tab)).performClick()
+        ui.onNodeWithText(tr(R.string.check_for_updates)).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.home)).performClick()
+        ui.onNodeWithText(tr(R.string.number_of_total, 4, 5)).assertIsDisplayed()
     }
 
     @Test fun currentChapterAndTranslations() {
@@ -136,13 +136,13 @@ class ExperienceTest {
             m.title = mark.title
             m.selection = Selection(volume, rows, emptyList())
         }
-        ui.onNodeWithText("Продолжить · Глава 17").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.continue_chapter, 17)).assertIsDisplayed()
         capture("progress")
-        ui.onNodeWithText("2 перевода").assertIsDisplayed().performClick()
+        ui.onNodeWithText(Languages.resources.getQuantityString(R.plurals.translations, 2, 2)).assertIsDisplayed().performClick()
         ui.onNodeWithText("Другой перевод").assertIsDisplayed()
-        ui.onNodeWithText("Войти в MangaBuff").assertIsDisplayed()
-        ui.onNodeWithText("Читать").assertIsDisplayed()
-        ui.onNodeWithText("Закрыть").performClick()
-        ui.onNodeWithContentDescription("Текущая глава").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.sign_in_to_mangabuff)).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.read)).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.close)).performClick()
+        ui.onNodeWithContentDescription(tr(R.string.current_chapter)).assertIsDisplayed()
     }
 }

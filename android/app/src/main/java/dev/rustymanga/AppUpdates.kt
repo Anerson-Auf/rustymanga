@@ -84,7 +84,7 @@ class AppUpdates(private val app: Application, private val scope: CoroutineScope
         if (!manual && (!auto || now - prefs.getLong("last", 0) in 0 until 43200000L)) return
         busy = true
         release = null
-        message = "Проверяем GitHub…"
+        message = tr(R.string.checking_github)
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -96,10 +96,10 @@ class AppUpdates(private val app: Application, private val scope: CoroutineScope
                 }
                 prefs.edit().putLong("last", now).apply()
                 release = result
-                message = if (result == null) "Установлена последняя версия" else
-                    "Доступна ${result.version} · ${(result.size + 1048575) / 1048576} МБ"
+                message = if (result == null) tr(R.string.you_have_the_latest_version) else
+                    tr(R.string.version_available, result.version, (result.size + 1048575) / 1048576)
                 if (!manual && result != null) visible = true
-            } catch (_: Exception) { ensureActive(); message = "Не удалось проверить релизы. Попробуйте позже." }
+            } catch (_: Exception) { ensureActive(); message = tr(R.string.could_not_check_releases_try_again) }
             finally { busy = false }
         }
     }
@@ -108,7 +108,7 @@ class AppUpdates(private val app: Application, private val scope: CoroutineScope
         val target = release ?: return
         if (busy) return
         busy = true
-        message = "Загружаем ${target.version}…"
+        message = tr(R.string.downloading_version, target.version)
         scope.launch {
             try {
                 ready = withContext(Dispatchers.IO) {
@@ -145,13 +145,13 @@ class AppUpdates(private val app: Application, private val scope: CoroutineScope
                         file
                     } finally { temp.delete() }
                 }
-                message = "Версия ${target.version} готова к установке"
+                message = tr(R.string.version_ready, target.version)
             } catch (_: SecurityException) {
-                message = "Подпись отличается от установленного приложения. Обновление отменено."
+                message = tr(R.string.signer_mismatch)
                 release = null
             } catch (_: Exception) {
                 ensureActive()
-                message = "Не удалось скачать или проверить APK. Попробуйте ещё раз."
+                message = tr(R.string.apk_failed)
             } finally { busy = false }
         }
     }
@@ -166,7 +166,7 @@ class AppUpdates(private val app: Application, private val scope: CoroutineScope
             visible = false
         } catch (_: Exception) {
             ready = null
-            message = "Установщик не открылся. Повторите загрузку."
+            message = tr(R.string.installer_failed)
         }
     }
 }
@@ -178,7 +178,7 @@ fun UpdateDialog(model: MangaModel) {
     LaunchedEffect(u) { u.check(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (context.packageManager.canRequestPackageInstalls()) u.install()
-        else model.issue = "Установка обновлений не разрешена"
+        else model.issue = tr(R.string.updates_are_not_allowed)
     }
     if (!u.visible) return
     AlertDialog(onDismissRequest = { u.visible = false }, title = { Text("RustyManga ${u.installed.versionName}") },
@@ -187,8 +187,8 @@ fun UpdateDialog(model: MangaModel) {
                 Text(u.message)
                 if (u.busy) LinearProgressIndicator()
                 if (u.ready != null && !context.packageManager.canRequestPackageInstalls())
-                    Caption("Разрешите установку из RustyManga в настройках Android. Затем подтвердите обновление.", lines = 5)
-                Text("Проверять при запуске")
+                    Caption(tr(R.string.install_help), lines = 5)
+                Text(tr(R.string.check_at_startup))
                 Switch(u.auto, u::automatic)
             }
         }, confirmButton = {
@@ -197,10 +197,10 @@ fun UpdateDialog(model: MangaModel) {
                 u.ready != null -> TextButton({
                     if (context.packageManager.canRequestPackageInstalls()) u.install()
                     else runCatching { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"))) }.onFailure { model.issue = "Откройте настройки установки вручную" }
-                }) { Text("Установить") }
-                u.release != null -> TextButton(u::download) { Text("Скачать") }
-                else -> TextButton({ u.check(true) }) { Text("Проверить") }
+                        Uri.parse("package:${context.packageName}"))) }.onFailure { model.issue = tr(R.string.manual_install) }
+                }) { Text(tr(R.string.install)) }
+                u.release != null -> TextButton(u::download) { Text(tr(R.string.download)) }
+                else -> TextButton({ u.check(true) }) { Text(tr(R.string.check)) }
             }
-        }, dismissButton = { TextButton({ u.visible = false }) { Text("Закрыть") } })
+        }, dismissButton = { TextButton({ u.visible = false }) { Text(tr(R.string.close)) } })
 }

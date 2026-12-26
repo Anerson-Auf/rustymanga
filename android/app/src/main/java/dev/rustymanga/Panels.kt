@@ -76,7 +76,7 @@ fun Thumbnail(m: MangaModel, r: Reading, page: Int, crop: Boolean, content: @Com
     val bitmap = image
     when {
         bitmap != null -> content(bitmap)
-        failed -> Caption("Нет превью")
+        failed -> Caption(tr(R.string.no_preview))
         else -> LinearProgressIndicator()
     }
 }
@@ -88,8 +88,8 @@ fun FrameDialog(m: MangaModel, r: Reading, close: () -> Unit) {
     Dialog(onDismissRequest = close) {
         Surface(color = Panel,shape = Shape) {
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
-                Heading("Сохранить кадр")
-                Caption("Выделите фрагмент пальцем",Modifier.padding(vertical = 8.dp))
+                Heading(tr(R.string.save_panel))
+                Caption(tr(R.string.drag_to_select_a_panel),Modifier.padding(vertical = 8.dp))
                 Thumbnail(m,r,r.page,true) { bitmap ->
                     var a by remember { mutableStateOf(Offset.Zero) }
                     var b by remember { mutableStateOf(Offset(1f,1f)) }
@@ -113,7 +113,7 @@ fun FrameDialog(m: MangaModel, r: Reading, close: () -> Unit) {
                         }
                     }
                     Row {
-                        TextButton(close) { Text("Отмена") }
+                        TextButton(close) { Text(tr(R.string.cancel)) }
                         TextButton({
                             busy = true
                             scope.launch {
@@ -127,11 +127,11 @@ fun FrameDialog(m: MangaModel, r: Reading, close: () -> Unit) {
                                             check(part.compress(Bitmap.CompressFormat.JPEG,93,it))
                                         }
                                     }
-                                    "Сохранено в библиотеке · Кадры"
-                                } catch (_: Exception) { "Не удалось сохранить кадр" }
+                                    tr(R.string.panel_saved)
+                                } catch (_: Exception) { tr(R.string.could_not_save_panel) }
                                 close()
                             }
-                        }, enabled = !busy && end.x-start.x > .02f && end.y-start.y > .02f) { Text("Сохранить") }
+                        }, enabled = !busy && end.x-start.x > .02f && end.y-start.y > .02f) { Text(tr(R.string.save)) }
                     }
                 }
             }
@@ -146,26 +146,26 @@ fun Gallery(m: MangaModel, close: () -> Unit) {
     var selected by remember { mutableStateOf<File?>(null) }
     var confirm by remember { mutableStateOf(false) }
     LaunchedEffect(folder) { files = withContext(Dispatchers.IO) { folder.listFiles().orEmpty().filter { it.extension == "jpg" }.sortedByDescending { it.name } } }
-    AlertDialog(onDismissRequest = close, title = { Text("Кадры") }, text = {
-        if (files.isEmpty()) Caption("Сохраняйте фрагменты страниц через меню читалки.", lines = 3)
+    AlertDialog(onDismissRequest = close, title = { Text(tr(R.string.panels)) }, text = {
+        if (files.isEmpty()) Caption(tr(R.string.panels_empty), lines = 3)
         else LazyVerticalGrid(GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(files, key = { it.name }) { file ->
-                AsyncImage(file, "Кадр", Modifier.fillMaxWidth().aspectRatio(1f).clickable { selected = file },contentScale = ContentScale.Crop)
+                AsyncImage(file, tr(R.string.panel), Modifier.fillMaxWidth().aspectRatio(1f).clickable { selected = file },contentScale = ContentScale.Crop)
             }
         }
-    },confirmButton = { TextButton(close) { Text("Закрыть") } })
+    },confirmButton = { TextButton(close) { Text(tr(R.string.close)) } })
     selected?.let { file ->
         Dialog(onDismissRequest = { selected = null; confirm = false }) {
             Column(Modifier.background(Panel, Shape)) {
-                AsyncImage(file, "Кадр", Modifier.fillMaxWidth().weight(1f,false))
+                AsyncImage(file, tr(R.string.panel), Modifier.fillMaxWidth().weight(1f,false))
                 Row {
-                    TextButton({ selected = null; confirm = false }) { Text("Назад") }
+                    TextButton({ selected = null; confirm = false }) { Text(tr(R.string.back)) }
                     TextButton({
                         if (confirm) {
                             if (file.delete()) files = files - file
                             selected = null; confirm = false
                         } else confirm = true
-                    }) { Text(if (confirm) "Точно удалить?" else "Удалить") }
+                    }) { Text(if (confirm) tr(R.string.delete_this_panel) else tr(R.string.delete)) }
                 }
             }
         }

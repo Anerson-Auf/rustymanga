@@ -1,32 +1,39 @@
-# Android
+# RustyManga for Android
 
-RustyManga работает на устройствах ARM64 с Android 8 и новее. Откройте [последний выпуск](https://github.com/Anerson-Auf/rustymanga/releases/latest), скачайте файл с расширением `.apk` и запустите установку. При обновлении выбирайте APK с той же подписью. Удаление установленной версии стирает данные приложения.
+[Русский](README.ru.md) · [Project overview](../README.md)
 
-В «Настройках» → «Обновления» можно вручную проверить версию и скачать новый APK. При первой установке обновления Android попросит разрешить установку приложений из RustyManga. Приложение сверяет версию, SHA-256 и подпись пакета. Установку подтверждаете вы.
+Download the ARM64 APK from the [latest release](https://github.com/Anerson-Auf/rustymanga/releases/latest). RustyManga requires Android 8 or later. To keep your library, install updates over the existing app with the same signing key. Uninstalling clears local data.
 
-## Библиотека
+## Language and updates
 
-В карточке произведения нажмите «В библиотеку» или текущий статус. На вкладке «Библиотека» доступны подписка, коллекции, метки, оценка и заметка. На вкладке «Читалка» задаются параметры этой манги. В списке глав кнопка «Источники» позволяет выбрать сайт и команду перевода.
+**Settings → Language** offers **System default**, **English** and **Русский**. The app follows your device language by default and uses English when there is no supported language. On Android 13 and later, you can also change the app language in Android settings. Site content stays in its original language.
 
-Стрелка загрузки в карточке сохраняет одну, пять или десять доступных глав, начиная с текущей. Открывайте их через «Библиотека» → «Загрузки». Общий лимит составляет 1 ГБ. Закрытые главы через аккаунт сайта доступны только онлайн.
+Use **Settings → Updates** to check for a new APK. RustyManga verifies its version, SHA-256 digest and signing certificate. Android asks you to allow installs from RustyManga the first time and to confirm each update.
 
-Для обмена с ПК откройте «Настройки» → «Синхронизация». [Прямая связь и локальный аккаунт](../crates/bridge/README.md) могут работать одновременно.
+## Library and reading
 
-## Чтение
+- **Home** shows recently read titles. Swipe between them, tap the cover for details or tap **Continue** to return to the saved page.
+- **Catalog** searches across sites. In **Filters**, tap a genre or tag once to include it, twice to exclude it and a third time to clear it.
+- **Library** contains history, favorites, bookmarks, downloads and collections. Open a title and tap **Add to library** or its reading status to edit collections, labels, rating, notes and reading options.
+- **New** lists updates to titles you follow.
 
-Коснитесь страницы, чтобы листать вперёд. Для возврата смахните вправо. Долгое нажатие открывает панель со стрелками перехода между главами, закладкой и переключателем режима чтения.
+Tap the number of translations next to a chapter to pick a team. Tap either edge of a page to turn it, the center to show controls, or pinch to zoom. Drag the slider for a preview and release to jump. After a jump of three or more pages, use **Go back** to return to your previous position.
 
-В меню читалки нажмите значок кадрирования, выделите фрагмент пальцем и сохраните его. Кадры хранятся внутри приложения и открываются той же кнопкой в библиотеке.
+Use **Save panel** to crop and save an image. Open **Saved panels** in the library to see it again.
 
-В настройках откройте «Вход на сайтах» и выберите MangaBuff. После входа через Яндекс читалка сможет запрашивать доступные вашему аккаунту главы. Если вход начался из окна главы, приложение повторно откроет выбранный перевод.
+Use the download arrow to save one, five or ten available chapters starting at the current chapter. **Library → Downloads** holds up to 1 GB. Chapters that require a site account are available online only.
 
-Google открывает форму в браузере. Для входа в приложении привяжите почту к аккаунту MangaBuff и используйте пароль самого сайта. [Справка MangaBuff](https://mangabuff.ru/faq/general).
+For [sync with Windows](../crates/bridge/README.md), open **Settings → Sync**. A direct connection and a local account can work together.
 
-## Сборка на Windows
+## Site accounts
 
-Для сборки понадобятся PowerShell 7.4+, Rust, JDK 17, CMake, Ninja и Android SDK с Platform 35, Build Tools 34.0.0 и NDK 27.2.12479018. Укажите пути к JDK и SDK в `JAVA_HOME` и `ANDROID_HOME`.
+Open **Settings → Sign in to sites** and choose MangaBuff. After Yandex sign-in the reader can request chapters available to your account. If you started from a chapter, the reader retries the selected translation.
 
-В каталоге `android` выполните следующие команды.
+Google opens in your browser. To sign in within RustyManga, link an email address to your MangaBuff account and use your MangaBuff password. See the [MangaBuff FAQ](https://mangabuff.ru/faq/general).
+
+## Build on Windows
+
+Install PowerShell 7.4+, Rust, JDK 17, CMake, Ninja, Android SDK Platform 35, Build Tools 34.0.0 and NDK 27.2.12479018. Set `JAVA_HOME` and `ANDROID_HOME`, then run these commands from `android`.
 
 ```powershell
 rustup target add aarch64-linux-android
@@ -34,25 +41,27 @@ cargo install cargo-ndk --version 4.1.2 --locked
 ./build.ps1 -Jobs 2
 ```
 
-Готовый файл находится в `app/build/outputs/apk/debug/app-debug.apk`. У него отладочная подпись, несовместимая с подписью релизов. Для эмулятора добавьте Rust target `x86_64-linux-android` и передайте скрипту `-Abi x86_64`.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Its debug signature is incompatible with release builds. For an emulator, install the `x86_64-linux-android` Rust target and pass `-Abi x86_64`.
 
-За интерфейс отвечает Jetpack Compose. Скрипт сборки компилирует общее ядро на Rust и создаёт привязки UniFFI. Если менялся только Kotlin, после первой сборки достаточно запустить `./gradlew.bat :app:assembleDebug`.
+The build script compiles the Rust core and generates UniFFI bindings for the Jetpack Compose interface. After the first build, Kotlin-only changes need just `./gradlew.bat :app:assembleDebug` for ARM64.
 
-## Тесты
+## Tests
 
 ```powershell
 cargo test --locked --manifest-path native/Cargo.toml -p rustymanga_mobile --lib -j 2
 ./gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-Для сетевых проверок на тестовом устройстве используйте аргументы instrumentation. Открытие глав меняет историю.
+Use a test device for these optional instrumentation arguments. Opening chapters changes reading history.
 
-| Аргумент | Проверка |
+| Argument | Coverage |
 | --- | --- |
-| `fixtureLibrary=yes` | Локальная лента, позиция, громкость и кадры на эмуляторе |
-| `download=yes` | Загрузка открытой главы и проверка файлов на эмуляторе |
-| `live=yes` | Поиск работ участников, чтение и закладки |
-| `arrows=yes` | Переходы между главами в обоих режимах |
-| `account=guest` | Предложение войти для закрытой главы MangaBuff |
-| `account=yes` | Отрисовка страницы после входа в MangaBuff |
-| `account=next` | Смена главы, заголовка и изображения после входа |
+| `fixtureLibrary=yes` | Offline scrolling, page jumps, volume buttons and panels on an emulator |
+| `download=yes` | Public chapter download and file validation on an emulator |
+| `live=yes` | Contributor search, reading and bookmarks |
+| `catalog=yes` | Genre and tag filters and returning from similar titles |
+| `remote=yes` | ReManga search, covers and the public site |
+| `arrows=yes` | Chapter navigation in both reading modes |
+| `account=guest` | Sign-in prompt for a restricted MangaBuff chapter |
+| `account=yes` | Page rendering after MangaBuff sign-in |
+| `account=next` | Chapter, heading and page change after sign-in |

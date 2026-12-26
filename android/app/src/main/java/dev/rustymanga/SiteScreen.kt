@@ -58,7 +58,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
         try {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(page.url))
         } catch (_: ActivityNotFoundException) {
-            problem = "На устройстве нет доступного браузера."
+            problem = tr(R.string.no_browser_is_available_on_this)
         }
     }
     LaunchedEffect(navigation, web) {
@@ -73,7 +73,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                 return@LaunchedEffect
             }
         }
-        fail("ReManga не показала содержимое страницы. Проверьте соединение или откройте сайт в браузере.")
+        fail(tr(R.string.remanga_empty))
     }
     val login = page.url == BuffLogin
     fun close() { m.sitePage = null }
@@ -83,7 +83,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
         try {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(GoogleLogin))
         } catch (_: ActivityNotFoundException) {
-            problem = "Для входа через Google нужен браузер. Можно войти по почте MangaBuff."
+            problem = tr(R.string.browser_required)
         }
     }
     fun finished(view: WebView, url: String) {
@@ -100,7 +100,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
             if (state && (login && page.row != null || seenGuest && (login || page.row != null))) {
                 close()
                 if (page.row != null) m.open(page.row, page.edition, page.start, page.selection, profile = true)
-                else m.issue = "Вход в MangaBuff выполнен"
+                else m.issue = tr(R.string.signed_in_to_mangabuff)
             }
         }
     }
@@ -112,9 +112,9 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
     }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Tool("Закрыть сайт", { close() }) { Icon(Icons.Default.Close, null) }
+            Tool(tr(R.string.close_site), { close() }) { Icon(Icons.Default.Close, null) }
             SelectionContainer(Modifier.weight(1f)) { Text(host.orEmpty(), maxLines = 1) }
-            Tool("Обновить", { if (failure != null) retry() else web?.reload() }) { Icon(Icons.Default.Refresh, null) }
+            Tool(tr(R.string.refresh), { if (failure != null) retry() else web?.reload() }) { Icon(Icons.Default.Refresh, null) }
             if (!login && host == allowed && page.row != null && page.selection != null && page.edition != null) {
                 TextButton(enabled = !busy && !loading, onClick = {
                     val view = web ?: return@TextButton
@@ -127,24 +127,24 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                             close()
                         } catch (_: Exception) {
                             ensureActive()
-                            problem = "Откройте выбранную главу и дождитесь появления страниц."
+                            problem = tr(R.string.open_chapter_help)
                         } finally { busy = false }
                     }
-                }) { Text("В читалку") }
+                }) { Text(tr(R.string.open_in_reader)) }
             }
         }
         if (google) Surface(color = Panel) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Caption("Google открывается в браузере. Для чтения в приложении привяжите Gmail в настройках MangaBuff и войдите здесь по почте с паролем MangaBuff.", lines = 7)
+                Caption(tr(R.string.google_help), lines = 7)
                 Row {
                     TextButton({
                         google = false
                         web?.loadUrl("https://mangabuff.ru/reset")
-                    }) { Text("Восстановить пароль") }
+                    }) { Text(tr(R.string.reset_password)) }
                     TextButton({
                         google = false
                         web?.loadUrl(BuffLogin)
-                    }) { Text("К входу") }
+                    }) { Text(tr(R.string.back_to_sign_in)) }
                 }
             }
         }
@@ -164,7 +164,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                                     Route.GOOGLE -> { openGoogle(); true }
                                     Route.BLOCK -> {
                                         loading = false
-                                        problem = "Переход заблокирован. Выберите другой способ входа."
+                                        problem = tr(R.string.navigation_blocked)
                                         true
                                     }
                                 }
@@ -184,19 +184,19 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
                                 if (request.isForMainFrame) {
                                     fail(when (error.errorCode) {
-                                        ERROR_HOST_LOOKUP, ERROR_CONNECT -> "Нет соединения с сайтом. Проверьте сеть."
-                                        ERROR_TIMEOUT -> "Сайт не ответил вовремя."
-                                        ERROR_FAILED_SSL_HANDSHAKE -> "Не удалось проверить защищённое соединение с сайтом."
-                                        else -> "Не удалось загрузить сайт."
+                                        ERROR_HOST_LOOKUP, ERROR_CONNECT -> tr(R.string.connection_failed)
+                                        ERROR_TIMEOUT -> tr(R.string.site_timeout)
+                                        ERROR_FAILED_SSL_HANDSHAKE -> tr(R.string.site_tls_error)
+                                        else -> tr(R.string.could_not_load_the_site)
                                     })
                                 }
                             }
                             override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                if (request.isForMainFrame) fail("Сайт вернул ошибку ${response.statusCode}. Попробуйте позже.")
+                                if (request.isForMainFrame) fail(tr(R.string.site_http_error, response.statusCode))
                             }
                         }
                         if (allowed != null) loadUrl(page.url)
-                        else { loading = false; problem = "Некорректный адрес источника" }
+                        else { loading = false; problem = tr(R.string.invalid_source_address) }
                     }
                 }, onRelease = {
                     checkLogin?.cancel()
@@ -210,9 +210,9 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(message)
                         Spacer(Modifier.height(16.dp))
-                        Button(::retry) { Text("Повторить") }
-                        TextButton(::browser) { Text("Открыть в браузере") }
-                        if (page.row != null) TextButton(::close) { Text("Назад к главе") }
+                        Button(::retry) { Text(tr(R.string.retry)) }
+                        TextButton(::browser) { Text(tr(R.string.open_in_browser)) }
+                        if (page.row != null) TextButton(::close) { Text(tr(R.string.back_to_chapter)) }
                     }
                 }
             }

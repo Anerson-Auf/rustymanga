@@ -132,8 +132,8 @@ fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: In
         Box(Modifier.fillMaxWidth().height(with(androidx.compose.ui.platform.LocalDensity.current) {
             (viewport * .8f).toDp()
         }), contentAlignment = Alignment.Center) {
-            if (error) Retry("Не удалось открыть страницу ${index + 1}") { retry++ }
-            else RunningFox("Страница ${index + 1}")
+            if (error) Retry(tr(R.string.page_failed, index + 1)) { retry++ }
+            else RunningFox(tr(R.string.page_description, index + 1))
         }
         return
     }
@@ -176,7 +176,7 @@ fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: In
             val box = Modifier.fillMaxWidth().offset { IntOffset(0, y) }
                 .height(with(androidx.compose.ui.platform.LocalDensity.current) { (end - y).toDp() })
             val image = bitmap
-            if (image != null) Image(image.asImageBitmap(), if (i == first) "Страница ${index + 1}" else null,
+            if (image != null) Image(image.asImageBitmap(), if (i == first) tr(R.string.page_description, index + 1) else null,
                 box, contentScale = ContentScale.FillBounds)
             else Spacer(box.background(MaterialTheme.colorScheme.surfaceContainer))
         }

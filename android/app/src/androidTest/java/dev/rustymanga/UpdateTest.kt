@@ -43,7 +43,7 @@ class UpdateTest {
                             delay(5000)
                         } else {
                             assertNull(update.ready)
-                            if (mode == "different") assertTrue(update.message, update.message.contains("Подпись"))
+                            if (mode == "different") assertTrue(update.message, update.message == tr(R.string.signer_mismatch))
                         }
                     }
                 }

@@ -65,7 +65,7 @@ class Vault(private val app: MangaApp) {
                 try {
                     var bytes = 0L
                     for ((i,url) in pages.urls.withIndex()) {
-                        progress("Гл. ${row.number} · ${i+1}/${pages.urls.size}")
+                        progress(tr(R.string.download_progress, row.number, i+1, pages.urls.size))
                         ensureActive()
                         if (used + bytes >= maxSize || folder.usableSpace < 256L * 1024 * 1024) throw StorageFull()
                         val file = dir.resolve(i.toString())

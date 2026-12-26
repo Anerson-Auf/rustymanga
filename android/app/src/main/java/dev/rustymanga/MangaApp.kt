@@ -17,8 +17,14 @@ class MangaApp : Application(), ImageLoaderFactory {
         @JvmStatic private external fun initializeTls(context: Context)
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Languages.refresh(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        Languages.refresh(this)
         System.loadLibrary("rustymanga_mobile")
         initializeTls(this)
     }
