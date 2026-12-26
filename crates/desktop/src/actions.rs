@@ -82,11 +82,11 @@ impl Shell {
                         })
                     }
                     if s.pending == 0 && s.offset >= s.results.len() && s.offset > 0 {
-                        s.offset = s.results.len().saturating_sub(1) / PER_PAGE * PER_PAGE;
+                        s.offset = s.results.len().saturating_sub(1) / s.per_page * s.per_page;
                     }
                     if s.active.is_none()
                         && s.section == Section::Catalog
-                        && (old_count < s.offset + PER_PAGE || s.covers.is_empty())
+                        && (old_count < s.offset + s.per_page || s.covers.is_empty())
                     {
                         s.refresh_covers(cx)
                     }
