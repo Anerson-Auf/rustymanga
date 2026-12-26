@@ -18,12 +18,77 @@ impl Render for DragTab {
             .child(self.title.clone())
     }
 }
+pub(crate) struct Closed {
+    index: usize,
+    saved: SavedTab,
+    // Local archives only contain a file index, and don't have an online source to reopen.
+    local: Option<Box<Tab>>,
+}
 pub(crate) enum Menu {
     Commands,
     Tab(usize, Point<Pixels>),
     Work(SearchResult, Point<Pixels>),
 }
 impl Shell {
+    pub fn remember_closed(&mut self, index: usize) {
+        let t = self.tabs.remove(index);
+        let saved = SavedTab {
+            item: t.seed.clone(),
+            pinned: t.fixed,
+            reading: t.reading.is_some() || t.reopen || t.jump.is_some(),
+        };
+        self.closed.retain(|c| c.saved.item.id != t.seed.id);
+        if self.closed.len() >= 10 {
+            self.closed.remove(0);
+        }
+        self.closed.push(Closed {
+            index,
+            saved,
+            local: t.archive.is_some().then(|| Box::new(t)),
+        });
+    }
+    pub fn reopen_closed(&mut self, cx: &mut Cx) {
+        self.menu = None;
+        while let Some(Closed {
+            index,
+            saved,
+            local,
+        }) = self.closed.pop()
+        {
+            if self.tabs.iter().any(|t| t.seed.id == saved.item.id) {
+                continue;
+            }
+            let boundary = self.tabs.iter().take_while(|t| t.fixed).count();
+            let at = if saved.pinned {
+                index.min(boundary)
+            } else {
+                index.clamp(boundary, self.tabs.len())
+            };
+            if let Some(tab) = local {
+                let id = tab.id;
+                self.tabs.insert(at, *tab);
+                self.activate(id, cx);
+            } else {
+                if self.registry.get(&saved.item.id.source).is_none() {
+                    continue;
+                }
+                let jump = saved
+                    .reading
+                    .then(|| self.library.find(&saved.item.id).cloned())
+                    .flatten();
+                self.open(saved.item, cx);
+                if let Some(mut tab) = self.tabs.pop() {
+                    tab.fixed = saved.pinned;
+                    tab.jump = jump;
+                    self.tabs.insert(at, tab);
+                }
+            }
+            self.tab_scroll.scroll_to_item(at);
+            self.persist(cx);
+            break;
+        }
+        cx.notify();
+    }
     pub fn capture_tabs(&self) -> Vec<SavedTab> {
         self.tabs
             .iter()
@@ -111,9 +176,9 @@ impl Shell {
             Menu::Work(_, pos) | Menu::Tab(_, pos) => *pos,
         };
         let height = if matches!(menu, Menu::Commands) {
-            405.
+            430.
         } else {
-            205.
+            235.
         };
         let left = f32::from(pos.x).clamp(8., (f32::from(size.width) - width - 8.).max(8.));
         let top = f32::from(pos.y).clamp(8., (f32::from(size.height) - height - 8.).max(8.));
@@ -137,6 +202,13 @@ impl Shell {
                 s.menu = None;
                 cx.notify()
             }));
+        if !self.closed.is_empty() && matches!(menu, Menu::Commands | Menu::Tab(..)) {
+            panel = panel.child(
+                btn("restore", "Вернуть вкладку   Ctrl+Shift+T", false)
+                    .justify_start()
+                    .on_click(cx.listener(|s, _, _, cx| s.reopen_closed(cx))),
+            );
+        }
         match menu {
             Menu::Commands => {
                 panel = panel.child(label("Быстрый переход   ·   Ctrl K").mx_2().my_1());
@@ -202,7 +274,11 @@ impl Shell {
                                 .justify_start()
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.menu = None;
-                                    s.tabs.retain(|t| t.fixed || t.id == id);
+                                    for i in (0..s.tabs.len()).rev() {
+                                        if !s.tabs[i].fixed && s.tabs[i].id != id {
+                                            s.remember_closed(i);
+                                        }
+                                    }
                                     s.activate(id, cx)
                                 })),
                         )

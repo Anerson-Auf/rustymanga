@@ -55,6 +55,7 @@ pub struct ReaderOptions {
     pub double: bool,
     pub gap: u8,
     pub auto_hide: bool,
+    pub night: u8,
     pub smooth: bool,
     pub speed: u16,
 }
@@ -67,6 +68,7 @@ impl Default for ReaderOptions {
             double: false,
             gap: 0,
             auto_hide: false,
+            night: 0,
             smooth: true,
             speed: 100,
         }

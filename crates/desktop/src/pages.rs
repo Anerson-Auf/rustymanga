@@ -94,6 +94,7 @@ impl Shell {
         self.controls.menu = false;
         self.controls.shortcuts = None;
         self.controls.hiding = false;
+        self.controls.at_edge = false;
         self.controls.last = Instant::now();
         self.controls.scroll = 0.;
         self.auto = None;

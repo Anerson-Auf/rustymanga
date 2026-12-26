@@ -335,13 +335,22 @@ impl Shell {
         self.persist(cx)
     }
     pub fn close(&mut self, id: usize, cx: &mut Cx) {
-        let pos = self.tabs.iter().position(|t| t.id == id).unwrap();
-        self.tabs.remove(pos);
+        let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if self.active == Some(id)
+            && self.tabs[pos].reading.is_some()
+            && self.pages.contains_key(&self.tabs[pos].page)
+        {
+            self.record(false, cx);
+        }
+        self.remember_closed(pos);
         if self.active == Some(id) {
             if let Some(t) = self.tabs.get(pos).or(self.tabs.last()) {
                 self.activate(t.id, cx)
             } else {
                 self.active = None;
+                self.rebuild_list();
                 self.clear_page();
                 self.refresh_covers(cx)
             }

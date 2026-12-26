@@ -662,10 +662,26 @@ impl Shell {
                 .child(label("О произведении"))
                 .child(label("Главы и переводы").w(px(if width < 890. { 233. } else { 301. })))
         }
-        let mut content = col()
-            .flex_1()
-            .gap_2()
-            .when(!self.conceal(), |b| b.p_3().child(header));
+        let overlay = self.immersive();
+        let mut content = col().relative().flex_1().gap_2();
+        let mut floating = None;
+        if overlay {
+            if !self.conceal() {
+                floating = Some(
+                    header
+                        .absolute()
+                        .top(px(81.))
+                        .left_0()
+                        .right_0()
+                        .bg(rgb(PANEL))
+                        .px_3()
+                        .py_1()
+                        .occlude(),
+                );
+            }
+        } else {
+            content = content.p_3().child(header);
+        }
         if let Some(error) = &t.error {
             content = content.child(label(error.clone()).text_color(rgb(0xffbc90)))
         }
@@ -734,7 +750,7 @@ impl Shell {
         if let (Some(r), Some(book)) = (&t.reading, &t.book) {
             let continuous = self.library.continuous;
             let show = self.sidebar && width >= 800. && !self.conceal() && t.archive.is_none();
-            let available = if self.conceal() {
+            let available = if overlay {
                 width
             } else {
                 width - if show { 302. } else { 24. }
@@ -894,7 +910,15 @@ impl Shell {
                     break;
                 }
             }
-            if self.auto.is_some() {
+            if self.controls.options.night > 0 {
+                let tint = if self.controls.options.night == 1 {
+                    0x451b0040
+                } else {
+                    0x26100176
+                };
+                page = page.child(div().absolute().inset_0().bg(rgba(tint)));
+            }
+            if self.auto.is_some() && !self.conceal() {
                 page = page.child(
                     label("↕   Автопрокрутка   ·   СКМ для остановки")
                         .absolute()
@@ -906,6 +930,7 @@ impl Shell {
                 )
             }
             if continuous
+                && !self.conceal()
                 && t.page + 1 == r.pages.len()
                 && let Some(next) = book.chapters.get(t.chapter + 1)
                 && viewport > 0.
@@ -922,7 +947,7 @@ impl Shell {
                         .bg(rgb(PANEL)),
                 );
             }
-            if let Some(i) = self.controls.hovering {
+            if let Some(i) = self.controls.hovering.filter(|_| !self.conceal()) {
                 let mut tip = col()
                     .absolute()
                     .bottom_2()
@@ -948,16 +973,41 @@ impl Shell {
                 .items_stretch()
                 .flex_1()
                 .min_h_0()
-                .when(show, |b| {
+                .when(show && !overlay, |b| {
                     b.child(col().w(px(270.)).child(self.chapters(t, cx)))
                 })
                 .child(page)
+                .when(show && overlay, |b| {
+                    b.child(
+                        col()
+                            .absolute()
+                            .top(px(127.))
+                            .bottom(px(24.))
+                            .left_1()
+                            .w(px(270.))
+                            .rounded_lg()
+                            .bg(rgb(PANEL))
+                            .occlude()
+                            .child(self.chapters(t, cx)),
+                    )
+                })
                 .when(self.controls.menu, |b| {
                     b.child(self.reader_menu(t, scale, reset_tip, cx))
                 });
-            return content.child(view).when(!self.conceal(), |b| {
-                b.child(self.progress(t, r.pages.len(), cx))
-            });
+            return content
+                .child(view)
+                .when_some(floating, |b, h| b.child(h))
+                .when(!self.conceal(), |b| {
+                    b.child(self.progress(t, r.pages.len(), cx).when(overlay, |p| {
+                        p.absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(18.))
+                            .bg(rgb(PANEL))
+                            .occlude()
+                    }))
+                });
         }
         let small = width < 890.;
         let poster_width = if small { 146. } else { (width * 0.2).min(242.) };
@@ -979,7 +1029,7 @@ impl Shell {
                 let id = t.id;
                 info = info.child(btn("reload", "Загрузить снова", true).on_click(cx.listener(
                     move |s, _, _, cx| {
-                        s.close(id, cx);
+                        s.tabs.retain(|tab| tab.id != id);
                         s.open(seed.clone(), cx)
                     },
                 )))
@@ -1248,7 +1298,9 @@ impl Render for Shell {
             .text_color(rgb(TXT))
             .text_size(px(15.))
             .track_focus(&self.focus)
-            .on_mouse_move(cx.listener(|s, _, _, cx| s.wake(cx)))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                s.pointer(e.position, w.viewport_size(), cx)
+            }))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let key = e.keystroke.key.as_str();
                 let ctrl = e.keystroke.modifiers.control;
@@ -1263,6 +1315,12 @@ impl Render for Shell {
                 {
                     s.menu = Some(tabs::Menu::Tab(id, point(px(110.), px(74.))));
                     cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ctrl && e.keystroke.modifiers.shift && key.eq_ignore_ascii_case("t") {
+                    w.focus(&s.focus, cx);
+                    s.reopen_closed(cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -1330,7 +1388,7 @@ impl Render for Shell {
                 }
                 cx.stop_propagation();
             }))
-            .when(!self.conceal(), |b| b.child(self.tabs(cx)))
+            .when(!self.immersive(), |b| b.child(self.tabs(cx)))
             .when(
                 self.save_error.load(std::sync::atomic::Ordering::Relaxed),
                 |b| {
@@ -1341,8 +1399,20 @@ impl Render for Shell {
                 },
             )
             .child(body)
+            .when(self.immersive() && !self.conceal(), |b| {
+                b.child(
+                    col()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .occlude()
+                        .child(self.tabs(cx)),
+                )
+            })
             .when(
-                self.active.is_none() || (!self.conceal() && !matches!(self.update, Update::Idle)),
+                self.active.is_none()
+                    || (!self.immersive() && !matches!(self.update, Update::Idle)),
                 |b| b.child(self.update_bar(cx)),
             )
             .when_some(self.menu.as_ref(), |b, menu| {
