@@ -1,15 +1,7 @@
 use super::*;
 impl Shell {
     pub fn home(&mut self, page: u32, cx: &mut Cx) {
-        if self.tag_job.is_none()
-            && let Some(site) = self.registry.get(&SourceId::new("mangalib"))
-        {
-            self.tag_job = Some(self.run(
-                cx,
-                async move { site.tags().await.unwrap_or_default() },
-                |s, names, _| s.tags = names,
-            ));
-        }
+        self.load_terms(cx);
         self.loading = true;
         let shelves = self.shelves.is_empty();
         let proxy = self.connection.routes.get("remanga").cloned();
@@ -179,8 +171,7 @@ impl Shell {
     }
     pub fn switch(&mut self, section: Section, cx: &mut Cx) {
         self.editions.cancel();
-        self.suggest = false;
-        self.panels = false;
+        self.picker.open = false;
         if section == Section::Catalog && self.results.is_empty() && self.pending == 0 {
             self.search_current(self.query.clone(), 1, cx);
             return;
@@ -217,7 +208,9 @@ impl Shell {
         self.offset = 0;
         self.rebuild_list();
         if self.section == Section::Catalog {
-            self.search_current(self.query.clone(), 1, cx)
+            let open = self.picker.open;
+            self.search_current(self.query.clone(), 1, cx);
+            self.picker.open = open;
         } else {
             self.refresh_covers(cx)
         }

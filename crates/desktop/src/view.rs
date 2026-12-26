@@ -5,6 +5,7 @@ pub(crate) mod editions;
 pub(crate) mod library;
 mod offline;
 pub(crate) mod personal;
+pub(crate) mod picker;
 pub(crate) mod reader;
 pub(crate) mod tabs;
 
@@ -307,15 +308,17 @@ impl Shell {
                 s.library.snow = !s.library.snow;
                 s.persist(cx)
             }));
+        let n = self.picker.applied.len();
         let settings = btn(
             "filters",
-            "Фильтры",
-            self.panels || !self.library.filters.hidden.is_empty(),
+            if n == 0 {
+                "Фильтры".into()
+            } else {
+                format!("Фильтры · {n}")
+            },
+            self.picker.open || n > 0 || !self.library.filters.hidden.is_empty(),
         )
-        .on_click(cx.listener(|s, _, _, cx| {
-            s.panels = !s.panels;
-            cx.notify()
-        }));
+        .on_click(cx.listener(|s, _, w, cx| s.open_picker(w, cx)));
         top = top.child(nav).child(
             search.child(settings).child(snow).child(
                 btn("quick", "☰", self.menu.is_some())
@@ -353,7 +356,9 @@ impl Shell {
             Section::Favorites => "Избранное",
             Section::History => "Продолжить чтение",
             Section::Catalog if self.credit.is_some() => "Все работы",
-            Section::Catalog if self.query.is_empty() => "Каталог",
+            Section::Catalog if self.query.is_empty() && self.picker.applied.is_empty() => {
+                "Каталог"
+            }
             _ => "Результаты поиска",
         };
         let mut status = row().justify_between().child(
@@ -465,7 +470,9 @@ impl Shell {
         {
             footer = footer.child(btn("next", "Далее →", false).on_click(cx.listener(
                 |s, _, _, cx| {
-                    s.offset += s.per_page;
+                    if s.count() >= s.offset + s.per_page {
+                        s.offset += s.per_page;
+                    }
                     if s.section == Section::Catalog
                         && s.more
                         && s.pending == 0
@@ -1178,6 +1185,7 @@ impl Shell {
                                     .child(label("↗").flex_shrink_0())
                                     .on_click(cx.listener(move |s, _, w, cx| {
                                         s.input.update(cx, |f, cx| f.set_value("", w, cx));
+                                        s.picker.applied.clear();
                                         s.credit = Some((site.clone(), credit.clone()));
                                         s.search_current(String::new(), 1, cx)
                                     })),
@@ -1205,29 +1213,93 @@ impl Shell {
                 }
                 info = info.child(links);
             }
-            let mut tags = row().w_full().flex_wrap();
-            for (i, name) in details
-                .genres
-                .iter()
-                .map(|g| &g.name)
-                .chain(details.tags.iter().map(|t| &t.name))
-                .take(36)
-                .enumerate()
+            for (slot, (kind, title, names)) in [
+                (
+                    FacetKind::Genre,
+                    "Жанры",
+                    details.genres.iter().map(|g| &g.name).collect::<Vec<_>>(),
+                ),
+                (
+                    FacetKind::Tag,
+                    "Теги",
+                    details.tags.iter().map(|t| &t.name).collect::<Vec<_>>(),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
             {
-                let q = format!("#{name}");
-                tags = tags.child(
-                    btn(("genre", i), q.clone(), false)
-                        .bg(rgb(PANEL))
-                        .max_w_full()
-                        .overflow_hidden()
-                        .text_color(rgb(ACCENT))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.input.update(cx, |f, cx| f.set_value(q.clone(), w, cx));
-                            s.search(q.clone(), 1, cx)
+                if names.is_empty() {
+                    continue;
+                }
+                let mut terms = names
+                    .into_iter()
+                    .map(|name| {
+                        let selected = self.picker.applied.iter().any(|f| {
+                            !f.excluded
+                                && f.facet.kind == kind
+                                && normalized(&f.facet.name) == normalized(name)
+                        });
+                        (name, selected)
+                    })
+                    .collect::<Vec<_>>();
+                terms.sort_by_key(|(_, selected)| !selected);
+                let limit = terms.iter().take_while(|(_, v)| *v).count().max(8);
+                let id = t.id;
+                let expanded = self.picker.expanded[slot] == Some(id);
+                let mut line = row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(label(title).mr_1());
+                for (i, (name, selected)) in terms
+                    .iter()
+                    .copied()
+                    .take(if expanded { terms.len() } else { limit })
+                    .enumerate()
+                {
+                    let facet = Facet {
+                        kind,
+                        name: name.clone(),
+                    };
+                    let text = if selected {
+                        format!("✓ {name}")
+                    } else {
+                        name.clone()
+                    };
+                    line = line.child(
+                        btn((if slot == 0 { "genre" } else { "tag" }, i), text, selected)
+                            .when(!selected, |b| b.bg(rgb(PANEL)).text_color(rgb(0xa7caff)))
+                            .max_w_full()
+                            .overflow_hidden()
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.input.update(cx, |v, cx| v.set_value("", w, cx));
+                                s.picker.applied = vec![FacetFilter {
+                                    facet: facet.clone(),
+                                    excluded: false,
+                                }];
+                                s.search(String::new(), 1, cx);
+                            })),
+                    );
+                }
+                if terms.len() > limit {
+                    line = line.child(
+                        btn(
+                            ("more-terms", slot),
+                            if expanded {
+                                "Свернуть".into()
+                            } else {
+                                format!("Ещё +{}", terms.len() - limit)
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.picker.expanded[slot] = (!expanded).then_some(id);
+                            cx.notify()
                         })),
-                )
+                    );
+                }
+                info = info.child(line);
             }
-            info = info.child(tags);
             if let Some(d) = &details.description {
                 info = info.child(
                     div()
@@ -1314,7 +1386,11 @@ impl Render for Shell {
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 s.pointer(e.position, w.viewport_size(), cx)
             }))
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.picker_keys(e, w, cx)))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.picker.open {
+                    return;
+                }
                 let key = e.keystroke.key.as_str();
                 let ctrl = e.keystroke.modifiers.control;
                 if key == "escape" && s.connection.pairing.code.is_some() {
@@ -1387,12 +1463,6 @@ impl Render for Shell {
                         w.focus(&s.focus, cx);
                         cx.notify()
                     }
-                    "escape" if s.panels || s.suggest => {
-                        s.suggest = false;
-                        s.panels = false;
-                        w.focus(&s.focus, cx);
-                        cx.notify()
-                    }
                     "escape" if s.auto.take().is_some() => cx.notify(),
                     "=" | "+" if ctrl => s.zoom(1, cx),
                     "-" if ctrl => s.zoom(-1, cx),
@@ -1441,6 +1511,9 @@ impl Render for Shell {
                     || (!self.immersive() && !matches!(self.update, Update::Idle)),
                 |b| b.child(self.update_bar(cx)),
             )
+            .when(self.picker.open && self.active.is_none(), |b| {
+                b.child(self.picker_overlay(w.viewport_size(), cx))
+            })
             .when_some(self.menu.as_ref(), |b, menu| {
                 b.child(self.menu_view(menu, w.viewport_size(), cx))
             })

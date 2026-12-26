@@ -31,7 +31,7 @@ mod updater;
 mod updates;
 #[cfg(windows)]
 mod window_icon;
-use application::catalog::{Sort, kind_label, suggestions};
+use application::catalog::{Facet, FacetFilter, FacetKind, Sort, kind_label};
 use sources::remanga::{ReMangaSource, Shelf};
 use updater::Update;
 mod view;
@@ -120,9 +120,8 @@ struct Shell {
     account_job: Option<Job>,
     account_status: Option<String>,
     verified: std::collections::HashSet<SourceId>,
-    panels: bool,
-    suggest: bool,
-    tags: Vec<String>,
+    picker: view::picker::Picker,
+    term_input: Entity<InputState>,
     shelves: Vec<Shelf>,
     collections: Vec<Shelf>,
     collection_page: u32,
@@ -241,18 +240,12 @@ fn main() {
                 #[cfg(windows)]
                 window_icon::install(window);
                 window.set_window_title("RustyManga");
-                let input = cx.new(|cx| {
-                    InputState::new(window, cx).placeholder("Название, #тег или #-исключить")
-                });
+                let input =
+                    cx.new(|cx| InputState::new(window, cx).placeholder("Поиск по названию"));
                 cx.new(|cx: &mut Cx| {
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
                     cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Change | InputEvent::Focus) {
-                            this.suggest = this.input.read(cx).value().contains('#')
-                                && this.input.read(cx).value().trim() != this.query;
-                            cx.notify()
-                        }
                         if let InputEvent::PressEnter { .. } = event {
                             let q = this.input.read(cx).value().to_string();
                             this.search(q, 1, cx)
@@ -287,9 +280,10 @@ fn main() {
                         account_job: None,
                         account_status: None,
                         verified: Default::default(),
-                        panels: false,
-                        suggest: false,
-                        tags: vec![],
+                        picker: Default::default(),
+                        term_input: cx.new(|cx| {
+                            InputState::new(window, cx).placeholder("Поиск по жанрам и тегам")
+                        }),
                         shelves: vec![],
                         collections: vec![],
                         collection_page: 1,
@@ -344,6 +338,7 @@ fn main() {
                         tray.probe(cx);
                         return shell;
                     }
+                    shell.watch_picker(cx);
                     shell.start_hide_timer(cx);
                     #[cfg(debug_assertions)]
                     if std::env::args().any(|a| a == "--probe-pages")

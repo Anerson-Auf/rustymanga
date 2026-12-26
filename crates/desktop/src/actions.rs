@@ -30,8 +30,7 @@ impl Shell {
     pub fn search_current(&mut self, q: String, batch: u32, cx: &mut Cx) {
         self.active = None;
         self.clear_page();
-        self.suggest = false;
-        self.panels = false;
+        self.picker.open = false;
         self.section = Section::Catalog;
         self.queries.clear();
         self.search_id += 1;
@@ -46,8 +45,12 @@ impl Shell {
         self.failed.clear();
         self.pending = 0;
         self.more = false;
-        let mut query = application::use_cases::Query::parse(&self.query);
-        query.credit.clone_from(&self.credit);
+        let query = application::catalog::Query {
+            title: self.query.clone(),
+            credit: self.credit.clone(),
+            facets: self.picker.applied.clone(),
+            ..Default::default()
+        };
         for source in self.registry.iter() {
             let filters = self.library.filters.clone();
             if !query.supported(source.as_ref(), &filters) {
@@ -323,6 +326,7 @@ impl Shell {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
     pub fn activate(&mut self, id: usize, cx: &mut Cx) {
+        self.picker.open = false;
         self.menu = None;
         self.editions.cancel();
         if self.resume_tab(id, cx) {

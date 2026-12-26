@@ -23,34 +23,6 @@ pub(super) fn meta(item: &SearchResult) -> String {
 }
 impl Shell {
     pub(super) fn filters(&self, mut content: Div, cx: &mut Cx) -> Div {
-        let input = self.input.read(cx).value().to_string();
-        if self.suggest
-            && let Some((start, word)) = input.rsplit_once('#')
-        {
-            let mut tags = row().id("tags").overflow_x_scroll().flex_shrink_0().gap_1();
-            let names = suggestions(&input, &self.tags);
-            if names.is_empty() {
-                tags = tags.child(label(if self.tags.is_empty() {
-                    "Подсказки пока недоступны"
-                } else {
-                    "Такого тега нет. Попробуйте другое название."
-                }))
-            }
-            for (i, name) in names.into_iter().enumerate() {
-                let tag = format!("#{}{name}", if word.starts_with('-') { "-" } else { "" });
-                let value = format!("{start}{tag} ");
-                tags = tags.child(btn(("tag", i), tag, false).bg(rgb(RAISED)).on_click(
-                    cx.listener(move |s, _, w, cx| {
-                        s.input
-                            .update(cx, |f, cx| f.set_value(value.clone(), w, cx));
-                        s.search(value.clone(), 1, cx);
-                        s.suggest = false;
-                        w.focus(&s.focus, cx)
-                    }),
-                ));
-            }
-            content = content.child(tags);
-        }
         if self.section == Section::Catalog {
             if let Some((site, credit)) = &self.credit {
                 let title = format!(
@@ -123,123 +95,125 @@ impl Shell {
                     })),
                 )
             }
-            content = content.child(order)
-        }
-        if self.panels {
-            let mut kinds = row()
-                .flex_wrap()
-                .gap_0()
-                .flex_shrink_0()
-                .child(label("Скрывать").flex_shrink_0());
-            for (i, name) in [
-                "Манга",
-                "Манхва",
-                "Маньхуа",
-                "Руманга",
-                "Комикс",
-                "Новелла",
-                "OEL-манга",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let hidden = self.library.filters.hidden.iter().any(|h| h == name);
-                kinds = kinds.child(
-                    btn(
-                        ("kind", i),
-                        if hidden {
-                            format!("× {name}")
-                        } else {
-                            name.into()
-                        },
-                        hidden,
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| s.filter(name, cx))),
-                );
+            content = content.child(order);
+            if !self.picker.applied.is_empty() {
+                content = content.child(self.active_filters(cx));
             }
-            let mut sites = row()
-                .flex_wrap()
-                .flex_shrink_0()
-                .gap_0()
-                .child(label("Вход в приложении").flex_shrink_0());
-            for (i, name) in [
-                "mangalib",
-                "slashlib",
-                "remanga",
-                "mangabuff",
-                "readmanga",
-                "com-x.life",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let id = SourceId::new(name);
-                if self.registry.get(&id).is_some() {
-                    let enabled = self.verified.contains(&id);
-                    sites = sites.child(
-                        btn(
-                            ("site", i),
-                            format!("{}{}", source(&id), if enabled { " · вошли" } else { "" }),
-                            false,
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| s.login(id.clone(), cx))),
-                    )
-                }
-            }
-            content = content.child(
-                col()
-                    .bg(rgb(PANEL))
-                    .p_2()
-                    .gap_1()
-                    .rounded_xl()
-                    .flex_shrink_0()
-                    .child(kinds)
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .child(
-                                btn("blur", "Фон обложки", self.library.collection.backdrop)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.library.collection.backdrop =
-                                            !s.library.collection.backdrop;
-                                        s.persist(cx)
-                                    })),
-                            )
-                            .child(
-                                btn("dense", "Компактные обложки", self.library.collection.dense)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.library.collection.dense = !s.library.collection.dense;
-                                        s.persist(cx)
-                                    })),
-                            ),
-                    )
-                    .child(sites)
-                    .when_some(
-                        std::env::current_exe()
-                            .ok()
-                            .and_then(|path| Some(path.parent()?.join("browser")))
-                            .filter(|dir| dir.join("manifest.json").is_file()),
-                        |b, dir| {
-                            b.child(
-                                row()
-                                    .child(
-                                        btn("browser-extension", "Chrome и Edge ↗", false)
-                                            .tooltip(|w, cx| {
-                                                Tooltip::new("Показать папку расширения RustyManga")
-                                                    .build(w, cx)
-                                            })
-                                            .on_click(move |_, _, cx| cx.reveal_path(&dir)),
-                                    )
-                                    .child(label(
-                                        "Загрузите папку browser как распакованное расширение",
-                                    )),
-                            )
-                        },
-                    )
-                    .when_some(self.account_status.clone(), |b, text| b.child(label(text))),
-            );
         }
         content
+    }
+    pub(super) fn filter_settings(&self, cx: &mut Cx) -> Div {
+        let mut kinds = row()
+            .flex_wrap()
+            .gap_0()
+            .flex_shrink_0()
+            .child(label("Скрывать").flex_shrink_0());
+        for (i, name) in [
+            "Манга",
+            "Манхва",
+            "Маньхуа",
+            "Руманга",
+            "Комикс",
+            "Новелла",
+            "OEL-манга",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let hidden = self.library.filters.hidden.iter().any(|h| h == name);
+            kinds = kinds.child(
+                btn(
+                    ("kind", i),
+                    if hidden {
+                        format!("× {name}")
+                    } else {
+                        name.into()
+                    },
+                    hidden,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.filter(name, cx))),
+            );
+        }
+        let mut sites = row()
+            .flex_wrap()
+            .flex_shrink_0()
+            .gap_0()
+            .child(label("Вход в приложении").flex_shrink_0());
+        for (i, name) in [
+            "mangalib",
+            "slashlib",
+            "remanga",
+            "mangabuff",
+            "readmanga",
+            "com-x.life",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = SourceId::new(name);
+            if self.registry.get(&id).is_some() {
+                let enabled = self.verified.contains(&id);
+                sites = sites.child(
+                    btn(
+                        ("site", i),
+                        format!("{}{}", source(&id), if enabled { " · вошли" } else { "" }),
+                        false,
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| s.login(id.clone(), cx))),
+                )
+            }
+        }
+        col()
+            .bg(rgb(PANEL))
+            .p_2()
+            .gap_1()
+            .rounded_xl()
+            .flex_shrink_0()
+            .child(kinds)
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(
+                        btn("blur", "Фон обложки", self.library.collection.backdrop).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.library.collection.backdrop = !s.library.collection.backdrop;
+                                s.persist(cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn("dense", "Компактные обложки", self.library.collection.dense).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.library.collection.dense = !s.library.collection.dense;
+                                s.persist(cx)
+                            }),
+                        ),
+                    ),
+            )
+            .child(sites)
+            .when_some(
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|path| Some(path.parent()?.join("browser")))
+                    .filter(|dir| dir.join("manifest.json").is_file()),
+                |b, dir| {
+                    b.child(
+                        row()
+                            .child(
+                                btn("browser-extension", "Chrome и Edge ↗", false)
+                                    .tooltip(|w, cx| {
+                                        Tooltip::new("Показать папку расширения RustyManga")
+                                            .build(w, cx)
+                                    })
+                                    .on_click(move |_, _, cx| cx.reveal_path(&dir)),
+                            )
+                            .child(label(
+                                "Загрузите папку browser как распакованное расширение",
+                            )),
+                    )
+                },
+            )
+            .when_some(self.account_status.clone(), |b, text| b.child(label(text)))
     }
     pub(super) fn cover(&self, item: &SearchResult, width: f32, height: f32) -> Div {
         let mut card = div()
