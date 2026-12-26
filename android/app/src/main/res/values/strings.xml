@@ -9,12 +9,15 @@
     <string name="all">"All"</string>
     <string name="all_sources">"All sources"</string>
     <string name="apk_failed">"Could not download or verify the APK. Try again."</string>
+    <string name="app_preferences">"App"</string>
     <string name="apply">"Apply"</string>
     <string name="apply_count">"Apply · %1$s"</string>
     <string name="artist">"Artist"</string>
     <string name="author">"Author"</string>
     <string name="author_artist">"Author and artist"</string>
     <string name="authors_publishers_and_translators">"Authors, publishers and translators  ›"</string>
+    <string name="auto_mode">"Auto"</string>
+    <string name="auto_mode_help">"Scroll for manhwa, pages for other titles."</string>
     <string name="automatic">"Automatic"</string>
     <string name="back">"Back"</string>
     <string name="back_to_chapter">"Back to chapter"</string>
@@ -86,6 +89,7 @@
     <string name="dark_fantasy">"Dark fantasy"</string>
     <string name="dark_hint">"Genres · Fantasy and horror"</string>
     <string name="data_saver">"Data saver"</string>
+    <string name="default_reading_mode">"Default reading mode"</string>
     <string name="delete">"Delete"</string>
     <string name="delete_chapters_body">"Chapters · %1$s. History and bookmarks will be kept."</string>
     <string name="delete_download">"Delete download"</string>
@@ -137,6 +141,7 @@
     <string name="general">"General"</string>
     <string name="genre">"Genre"</string>
     <string name="genres">"Genres"</string>
+    <string name="gesture_controls">"Reading gestures"</string>
     <string name="gesture_help">"By default, tap either edge to turn pages and the center to show controls. Change gestures in the settings for each title."</string>
     <string name="gestures_only">"Gestures only"</string>
     <string name="google_help">"Google opens in your browser. To read in the app, link Gmail in MangaBuff settings, then sign in here with your email and MangaBuff password."</string>
@@ -182,6 +187,7 @@
     <string name="my_library">"Library"</string>
     <string name="navigation_blocked">"Navigation blocked. Choose another sign-in method."</string>
     <string name="network_error">"Network error"</string>
+    <string name="network_storage">"Data and storage"</string>
     <string name="new_chapter">"New chapter"</string>
     <string name="new_item_by">"New title · %1$s"</string>
     <string name="new_qr_code">"New QR code"</string>
@@ -224,6 +230,7 @@
     <string name="page_number">"Page %1$s"</string>
     <string name="page_preview">"Page preview"</string>
     <string name="pages">"Pages"</string>
+    <string name="pages_mode_help">"Turn one page at a time."</string>
     <string name="paid_access">"Paid access"</string>
     <string name="pair_warning">"Only connect your own device. It will receive your history, bookmarks, folders and subscriptions."</string>
     <string name="paired_suffix">" · connected"</string>
@@ -247,6 +254,7 @@
     <string name="read">"Read"</string>
     <string name="read_with_account">"Read with account"</string>
     <string name="reader">"Reader"</string>
+    <string name="reader_controls">"Controls"</string>
     <string name="reading">"Reading"</string>
     <string name="reading_position">"Chapter %1$s · Page %2$s"</string>
     <string name="reading_time">"Reading time"</string>
@@ -276,7 +284,6 @@
     <string name="scan_qr_code">"Scan QR code"</string>
     <string name="scan_the_rustymanga_qr_code">"Scan the RustyManga QR code"</string>
     <string name="scroll">"Scroll"</string>
-    <string name="scroll_through_manhwa">"Scroll through manhwa"</string>
     <string name="search">"Search"</string>
     <string name="seconds">"%1$s sec"</string>
     <string name="select_title">"Select · %1$s"</string>
@@ -319,6 +326,7 @@
     <string name="status_completed">"Completed"</string>
     <string name="storage_full">"Free up space in Downloads. The limit is 1 GB."</string>
     <string name="storage_used">"%1$s MB of 1 GB used"</string>
+    <string name="strip_mode_help">"Scroll through the chapter in one continuous strip."</string>
     <string name="subscriptions_empty">"New chapters and translations from your subscriptions will appear here."</string>
     <string name="sun">"Sun"</string>
     <string name="sync">"Sync"</string>
@@ -349,13 +357,11 @@
     <string name="updates">"Updates"</string>
     <string name="updates_are_not_allowed">"Updates are not allowed"</string>
     <string name="updates_count">"Updates · %1$s"</string>
-    <string name="updates_version">"Updates · %1$s"</string>
     <string name="use_default_mode">"Use default mode"</string>
     <string name="version_available">"Version %1$s available · %2$s MB"</string>
     <string name="version_ready">"Version %1$s is ready to install"</string>
-    <string name="vertical_scrolling">"Vertical scrolling"</string>
     <string name="view_all">"View all"</string>
-    <string name="volume_buttons">"Volume buttons"</string>
+    <string name="volume_keys_help">"Turn pages with volume keys"</string>
     <string name="volume_number">"Vol. %1$s"</string>
     <string name="wed">"Wed"</string>
     <string name="you_have_the_latest_version">"You have the latest version"</string>

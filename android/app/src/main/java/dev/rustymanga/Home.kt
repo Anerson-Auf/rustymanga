@@ -48,8 +48,10 @@ fun Home(m: MangaModel) {
     val fresh = remember(lib, m.checking) { lib.works.filter { updates(m, it).isNotEmpty() }.sortedByDescending { it.lastRead } }
     fun enabled(row: ShelfRow) = row.name !in m.hiddenShelves
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    Column {
-        val state = rememberLazyGridState()
+    val state = rememberLazyGridState()
+    if (settings) {
+        SettingsScreen(m, onSites = { accounts = true }, onSync = { sync = true }) { settings = false }
+    } else Column {
         val font = LocalDensity.current.fontScale
         LazyVerticalGrid(
             columns = GridCells.Adaptive(if (font > 1.15f) 132.dp else m.density.size.dp),
@@ -311,31 +313,6 @@ fun Home(m: MangaModel) {
                 }
             }
         }, confirmButton = { TextButton({ accounts = false }) { Text(tr(R.string.close)) } })
-    if (settings) AlertDialog(
-        onDismissRequest = { settings = false },
-        title = { Text(tr(R.string.settings)) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(R.string.vertical_scrolling), Modifier.weight(1f))
-                    Switch(m.continuous, { m.continuous = it; m.saveMode() })
-                }
-                LanguagePicker()
-                TextButton({ settings = false; accounts = true }) { Text(tr(R.string.sign_in_to_sites)) }
-                TextButton({ settings = false; sync = true }) { Text(tr(R.string.sync)) }
-                TextButton({ settings = false; m.updates.check(true) }) { Text(tr(R.string.updates_version, m.updates.installed.versionName)) }
-                var autoStrip by remember { mutableStateOf(m.library.enabled("autoStrip",true)) }
-                Toggle(tr(R.string.scroll_through_manhwa), autoStrip) { autoStrip = it; m.library.toggle("autoStrip",it) }
-                Toggle(tr(R.string.volume_buttons), m.volumeKeys) { m.volumeKeys = it; m.library.toggle("volume", it) }
-                Toggle(tr(R.string.hide_spoilers), m.spoilers) { m.spoilers = it; m.library.toggle("spoilers", it) }
-                Toggle(tr(R.string.data_saver), m.economy) {
-                    m.economy = it; m.library.toggle("economy", it); schedule(m.mangaApp,lib)
-                }
-                var clean by remember { mutableStateOf(m.library.enabled("clean")) }
-                Toggle(tr(R.string.delete_finished_downloads), clean) { clean = it; m.library.toggle("clean", it) }
-                Caption(tr(R.string.gesture_help), lines = 8)
-            }
-        }, confirmButton = { TextButton({ settings = false }) { Text(tr(R.string.done)) } }
-    )
 }
 
 @Composable

@@ -12,6 +12,8 @@ Use **Settings → Updates** to check for a new APK. RustyManga verifies its ver
 
 ## Library and reading
 
+Under **Settings → Default reading mode**, choose **Auto**, **Pages** or **Scroll**. Auto scrolls through manhwa and shows other titles one page at a time. A title’s own reader setting takes priority. Choose **Use default mode** on its **Reader** tab to follow the app setting again.
+
 - **Home** shows recently read titles. Swipe between them, tap the cover for details or tap **Continue** to return to the saved page.
 - **Catalog** searches across sites. In **Filters**, tap a genre or tag once to include it, twice to exclude it and a third time to clear it.
 - **Library** contains history, favorites, bookmarks, downloads and collections. Open a title and tap **Add to library** or its reading status to edit collections, labels, rating, notes and reading options.

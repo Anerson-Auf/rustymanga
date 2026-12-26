@@ -9,12 +9,15 @@
     <string name="all">"Все"</string>
     <string name="all_sources">"Все источники"</string>
     <string name="apk_failed">"Не удалось скачать или проверить APK. Попробуйте ещё раз."</string>
+    <string name="app_preferences">"Приложение"</string>
     <string name="apply">"Применить"</string>
     <string name="apply_count">"Применить · %1$s"</string>
     <string name="artist">"Художник"</string>
     <string name="author">"Автор"</string>
     <string name="author_artist">"Автор и художник"</string>
     <string name="authors_publishers_and_translators">"Авторы, издатели и переводчики  ›"</string>
+    <string name="auto_mode">"Авто"</string>
+    <string name="auto_mode_help">"Манхва — лентой, остальные — постранично."</string>
     <string name="automatic">"Автоматически"</string>
     <string name="back">"Назад"</string>
     <string name="back_to_chapter">"Назад к главе"</string>
@@ -86,6 +89,7 @@
     <string name="dark_fantasy">"Мрачное фэнтези"</string>
     <string name="dark_hint">"Жанры · Фэнтези и Ужасы"</string>
     <string name="data_saver">"Экономный режим"</string>
+    <string name="default_reading_mode">"Режим чтения по умолчанию"</string>
     <string name="delete">"Удалить"</string>
     <string name="delete_chapters_body">"Глав · %1$s. История и закладки сохранятся."</string>
     <string name="delete_download">"Удалить загрузку"</string>
@@ -137,6 +141,7 @@
     <string name="general">"Общие"</string>
     <string name="genre">"Жанр"</string>
     <string name="genres">"Жанры"</string>
+    <string name="gesture_controls">"Жесты чтения"</string>
     <string name="gesture_help">"По умолчанию края листают страницы, центр открывает меню. Жесты можно изменить в параметрах манги."</string>
     <string name="gestures_only">"Только жесты"</string>
     <string name="google_help">"Google открывается в браузере. Для чтения в приложении привяжите Gmail в настройках MangaBuff и войдите здесь по почте с паролем MangaBuff."</string>
@@ -182,6 +187,7 @@
     <string name="my_library">"Моё"</string>
     <string name="navigation_blocked">"Переход заблокирован. Выберите другой способ входа."</string>
     <string name="network_error">"Ошибка сети"</string>
+    <string name="network_storage">"Трафик и память"</string>
     <string name="new_chapter">"Новая глава"</string>
     <string name="new_item_by">"Новая работа · %1$s"</string>
     <string name="new_qr_code">"Новый QR"</string>
@@ -224,6 +230,7 @@
     <string name="page_number">"Стр. %1$s"</string>
     <string name="page_preview">"Превью страницы"</string>
     <string name="pages">"Страницы"</string>
+    <string name="pages_mode_help">"Листайте по одной странице за раз."</string>
     <string name="paid_access">"Платный доступ"</string>
     <string name="pair_warning">"Подключайте только своё устройство. Оно получит историю, закладки, папки и подписки."</string>
     <string name="paired_suffix">" · подключён"</string>
@@ -247,6 +254,7 @@
     <string name="read">"Читать"</string>
     <string name="read_with_account">"Читать с аккаунтом"</string>
     <string name="reader">"Читалка"</string>
+    <string name="reader_controls">"Управление"</string>
     <string name="reading">"Читаю"</string>
     <string name="reading_position">"Глава %1$s · Стр. %2$s"</string>
     <string name="reading_time">"Время чтения"</string>
@@ -276,7 +284,6 @@
     <string name="scan_qr_code">"Сканировать QR"</string>
     <string name="scan_the_rustymanga_qr_code">"Наведите камеру на QR RustyManga"</string>
     <string name="scroll">"Лента"</string>
-    <string name="scroll_through_manhwa">"Манхва в ленте"</string>
     <string name="search">"Искать"</string>
     <string name="seconds">"%1$s сек"</string>
     <string name="select_title">"Выбрать · %1$s"</string>
@@ -319,6 +326,7 @@
     <string name="status_completed">"Прочитано"</string>
     <string name="storage_full">"Освободите место в загрузках. Лимит 1 ГБ."</string>
     <string name="storage_used">"Занято %1$s МБ из 1 ГБ"</string>
+    <string name="strip_mode_help">"Прокручивайте страницы главы сверху вниз."</string>
     <string name="subscriptions_empty">"Здесь появятся свежие главы и переводы ваших подписок."</string>
     <string name="sun">"Вс"</string>
     <string name="sync">"Синхронизация"</string>
@@ -349,13 +357,11 @@
     <string name="updates">"Обновления"</string>
     <string name="updates_are_not_allowed">"Установка обновлений не разрешена"</string>
     <string name="updates_count">"Обновлений · %1$s"</string>
-    <string name="updates_version">"Обновления · %1$s"</string>
     <string name="use_default_mode">"Общий режим"</string>
     <string name="version_available">"Доступна %1$s · %2$s МБ"</string>
     <string name="version_ready">"Версия %1$s готова к установке"</string>
-    <string name="vertical_scrolling">"Вертикальная лента"</string>
     <string name="view_all">"Посмотреть всё"</string>
-    <string name="volume_buttons">"Кнопки громкости"</string>
+    <string name="volume_keys_help">"Листать кнопками громкости"</string>
     <string name="volume_number">"Том %1$s"</string>
     <string name="wed">"Ср"</string>
     <string name="you_have_the_latest_version">"Установлена последняя версия"</string>

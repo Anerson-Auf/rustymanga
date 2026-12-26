@@ -27,8 +27,8 @@ class LanguageTest {
         }
         checkHistory()
         fun select(label: String, tag: String) {
-            ui.onNodeWithTag("language").performTouchInput { click() }
-            ui.onNode(hasText(label) and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithTag("language").performScrollTo().performClick()
+            ui.onNodeWithText(label).performScrollTo().performClick()
             ui.waitUntil(10000) { Languages.selected(m.mangaApp) == tag &&
                 ui.onAllNodesWithTag("language").fetchSemanticsNodes().isNotEmpty() }
             ui.waitForIdle()
@@ -53,7 +53,7 @@ class LanguageTest {
             select("Как в системе", "")
             ui.activityRule.scenario.recreate()
             ui.onNodeWithText(tr(R.string.system_default)).assertIsDisplayed()
-            ui.onNodeWithText(tr(R.string.done)).performClick()
+            ui.onNodeWithContentDescription(tr(R.string.back)).performClick()
             ui.onNodeWithText(tr(R.string.home)).assertIsDisplayed()
             checkHistory()
         } finally {

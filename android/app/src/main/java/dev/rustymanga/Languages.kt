@@ -6,19 +6,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
-import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import java.util.Locale
 
 internal object Languages {
@@ -58,21 +46,6 @@ internal object Languages {
 
 internal fun tr(@StringRes id: Int) = Languages.resources.getString(id)
 internal fun tr(@StringRes id: Int, vararg args: Any?) = Languages.resources.getString(id, *args)
-
-@Composable
-internal fun LanguagePicker() {
-    val activity = LocalActivity.current as? MainActivity ?: return
-    val options = remember { mapOf("en" to "English", "ru" to "Русский") }
-    var selected by remember(activity) { mutableStateOf(Languages.selected(activity)) }
-    Column {
-        Text(tr(R.string.language), style = MaterialTheme.typography.labelMedium, color = Muted)
-        Picker(tr(R.string.system_default), options[selected], options.values.toList(),
-            Modifier.fillMaxWidth().testTag("language")) { label ->
-            selected = options.entries.firstOrNull { it.value == label }?.key.orEmpty()
-            Languages.select(activity, selected)
-        }
-    }
-}
 
 internal fun libraryLabel(value: String) = when (value) {
     "Все" -> tr(R.string.all)

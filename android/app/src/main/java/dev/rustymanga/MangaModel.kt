@@ -20,6 +20,21 @@ enum class Section(private val titleRes: Int) {
     val label get() = tr(titleRes)
 }
 
+internal enum class ReadingMode {
+    Auto, Pages, Strip;
+
+    fun continuous(kind: String?, override: Boolean? = null): Boolean =
+        override ?: (this == Strip || (this == Auto && kind == "Манхва"))
+
+    companion object {
+        fun from(continuous: Boolean, autoStrip: Boolean) = when {
+            continuous -> Strip
+            autoStrip -> Auto
+            else -> Pages
+        }
+    }
+}
+
 data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false)
 data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false, val fraction: Float = 0f) {
     val edition get() = row.choices.first { it.index == pages.edition }
@@ -101,7 +116,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val book = selection?.takeUnless { it.offline }
         val tags = details?.let { it.genres + it.tags }.orEmpty()
         options = settings
-        continuous = edit.continuous ?: defaultMode(item)
+        continuous = readingMode.continuous(item.kind, edit.continuous)
         write {
             val state = core.editWork(item, edit)
             val chosen = state.work(item.key)?.title?.key ?: key
@@ -127,14 +142,15 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun defaultMode(item: Title) = shelf!!.continuous ||
-        (item.kind == "Манхва" && library.enabled("autoStrip", true))
+    private var autoStrip by mutableStateOf(library.enabled("autoStrip", true))
+    private var pendingMode by mutableStateOf<ReadingMode?>(null)
+    internal val readingMode get() = pendingMode ?: ReadingMode.from(shelf?.continuous == true, autoStrip)
 
     fun offline(item: Title, mark: Mark? = null) {
         closeBook()
         title = item
         options = library.options(workKey)
-        continuous = work?.continuous ?: defaultMode(item)
+        continuous = readingMode.continuous(item.kind, work?.continuous)
         val files = stored.filter { it.title.key == item.key }
         val volume = core.localVolume(item, files.map { it.chapter })
         selection = Selection(volume, volume.rows(), emptyList(), true)
@@ -431,7 +447,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         }
         title = item
         options = library.options(workKey)
-        continuous = work?.continuous ?: defaultMode(item)
+        continuous = readingMode.continuous(item.kind, work?.continuous)
         discovering = true
         bookJob = viewModelScope.launch {
             launch {
@@ -655,9 +671,25 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     fun favorite(item: Title) = write { core.favorite(item) }
 
     fun status(site: String) = networkLabel(core.sourceStatus(site))
-    fun saveMode() {
-        val mode = continuous
-        write { core.mode(mode) }
+    internal fun setReadingMode(mode: ReadingMode) {
+        if (readingMode == mode) return
+        pendingMode = mode
+        viewModelScope.launch {
+            try {
+                writes.withLock {
+                    val updated = withContext(Dispatchers.IO) { core.mode(mode == ReadingMode.Strip) }
+                    shelf = updated
+                    autoStrip = mode == ReadingMode.Auto
+                    library.toggle("autoStrip", autoStrip)
+                    if (title == null) continuous = updated.continuous
+                }
+            } catch (_: Exception) {
+                ensureActive()
+                issue = tr(R.string.could_not_save_changes)
+            } finally {
+                if (pendingMode == mode) pendingMode = null
+            }
+        }
     }
 
     fun save(pin: Boolean = false) {
