@@ -1,0 +1,111 @@
+package dev.rustymanga
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.*
+import org.junit.Assert.*
+import uniffi.rustymanga_mobile.*
+import java.util.UUID
+import java.io.File
+
+class LibraryTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    val title = Title("mangalib","test-local","Длинное название для проверки чтения без интернета", "Sample",null,"","Манга",2001,"原作")
+
+    @Test fun mergeAlternativeTitles() {
+        val alternate = title.copy(site = "mangabuff",name = "Sample",english = null)
+        assertEquals(1,mergeTitles(listOf(title,alternate)).size)
+        assertEquals(2,mergeTitles(listOf(title,alternate.copy(year = 2020))).size)
+        assertEquals(2,mergeTitles(listOf(title,alternate.copy(kind = "Новелла"))).size)
+    }
+    @Test fun downloadChapter() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("download") == "yes" &&
+            android.os.Build.MODEL.contains("sdk",true))
+        val app = ui.activity.application as MangaApp
+        val book = Title("mangalib", "195--naruto", "Наруто", "Naruto", null, "https://mangalib.me/", "Манга", 1999, null)
+        kotlinx.coroutines.runBlocking {
+            val volume = app.core.discover(book,object: Preview { override fun update(volume: Volume) { volume.close() } })
+            val rows = volume.rows()
+            val chapter = rows.first { it.number == "17" && it.choices.any { c -> !c.locked && c.site == book.site } }
+            val selection = Selection(volume,rows,emptyList())
+            val before = app.vault.list()
+            val options = Options(site = book.site)
+            try {
+                assertEquals(1, app.vault.download(book,selection,listOf(chapter),options))
+                assertEquals(0, app.vault.download(book,selection,listOf(chapter),options))
+                val saved = app.vault.list().single { it.id == chapter.id && it.title.key == book.key }
+                assertTrue(saved.count > 1)
+                val pages = saved.pages(0)
+                for (url in listOf(pages.urls.first(),pages.urls.last())) {
+                    val decoder = app.pages.open(url, "")
+                    assertTrue(decoder.height > 0 && decoder.width > 0)
+                    assertTrue(decoder.margins().height() > 0)
+                    decoder.recycle()
+                }
+                assertFalse(saved.dir.resolve("manifest").readText().contains(pages.urls.first()))
+            } finally {
+                app.vault.remove(app.vault.list().filter { fresh -> fresh.title.key == book.key && before.none { old -> old.dir == fresh.dir } })
+            }
+        }
+    }
+
+    @Test fun offlineStrip() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("fixtureLibrary") == "yes" &&
+            android.os.Build.MODEL.contains("sdk",true))
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(20000) { m.shelf != null }
+        val app = m.mangaApp
+        val dir = File(app.filesDir, "offline/" + UUID.randomUUID()).apply { mkdirs() }
+        try {
+            val bmp = Bitmap.createBitmap(480, 4800, Bitmap.Config.RGB_565)
+            bmp.eraseColor(Color.BLUE)
+            dir.resolve("0").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+            bmp.recycle()
+            val chapter = LocalChapter("55", "4", title.site, "Fox")
+            val local = Saved(title,chapter,0,dir,1,dir.resolve("0").length())
+            dir.resolve("manifest").writeText(local.manifest())
+            val stored = app.vault.list()
+            val volume = app.core.localVolume(title,listOf(chapter))
+            app.core.progress(volume,0,0,0,.4f,false)
+            val state = app.core.editWork(title,WorkEdit("Читаю",listOf("Полка"),false,true))
+            ui.runOnIdle {
+                m.shelf = state
+                m.stored = stored
+                m.offline(title, state.history.first())
+            }
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitForIdle()
+            assertTrue(m.continuous)
+            assertEquals(.4f, m.reading!!.fraction,.01f)
+            ui.runOnIdle { m.volumeKeys = true }
+            ui.waitForIdle()
+            ui.runOnIdle {
+                assertTrue(ui.activity.dispatchKeyEvent(android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                )))
+            }
+            ui.waitUntil(10000) { (m.reading?.fraction ?: 0f) > .42f }
+            ui.waitUntil(10000) { (m.work?.offset ?: 0f) > .42f }
+            val saved = m.work!!.offset
+            ui.runOnIdle { m.closeReader(); m.open(m.selection!!.rows.first()) }
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(saved,m.reading!!.fraction,.01f)
+            ui.onNodeWithContentDescription("Показать управление").performClick()
+            ui.onNodeWithContentDescription("Сохранить кадр").performClick()
+            ui.waitUntil(8000) { ui.onAllNodesWithText("Сохранить").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Сохранить").performClick()
+            ui.waitUntil(8000) { File(app.filesDir,"panels").listFiles().orEmpty().isNotEmpty() }
+            ui.runOnIdle { m.closeBook(); m.section = Section.Library }
+            ui.onNodeWithText("Загрузки").assertExists()
+            ui.onNodeWithContentDescription("Сохранённые кадры").performClick()
+            ui.onNodeWithText("Кадры").assertExists()
+            ui.onNodeWithText("Закрыть").performClick()
+            ui.onNodeWithContentDescription("Статистика").performClick()
+            ui.onNodeWithText("Время чтения").assertExists()
+        } finally { dir.deleteRecursively() }
+    }
+}
