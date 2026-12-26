@@ -28,6 +28,30 @@ fn book(read: u64, page: usize) -> Library {
     lib
 }
 #[test]
+fn sync_repairs_missing_artwork_without_renaming_a_local_title() {
+    let mut pc = book(20, 7);
+    let id = pc.history[0].id.clone();
+    let mut item = pc.history[0].item();
+    item.cover_url = Some("https://cdn.example/cover.png".into());
+    pc.work_mut(&item).item.title = "Пастух-архимаг".into();
+    let mut phone = book(10, 4);
+    let local = "Пастух-волшебник";
+    phone.work_mut(&phone.history[0].item()).item.title = local.into();
+    let base = Snapshot::from_library(&phone);
+    let mut result = base.clone();
+    result.merge(&Snapshot::from_library(&pc), &base, true);
+    result.apply(&mut phone);
+    let work = phone.work(&id).unwrap();
+    assert_eq!(work.item.title, local);
+    assert_eq!(
+        work.item.cover_url.as_deref(),
+        Some("https://cdn.example/cover.png")
+    );
+    assert_eq!(phone.history[0].cover, work.item.cover_url);
+    assert_eq!(phone.history[0].page, 7);
+    assert!(!phone.reconcile());
+}
+#[test]
 fn direct_sync_and_account_conflicts() {
     let pc = book(20, 7);
     let mobile = book(30, 8);

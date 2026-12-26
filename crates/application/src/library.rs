@@ -155,6 +155,22 @@ fn default_keys() -> [String; 4] {
     ["b", "m", "s", "c"].map(String::from)
 }
 impl Work {
+    // A linked edition can use a different CDN and Referer. Never copy its URL.
+    pub fn fill_cover(&mut self, item: &SearchResult) {
+        if self.item.id == item.id
+            && self
+                .item
+                .cover_url
+                .as_deref()
+                .is_none_or(|url| url.trim().is_empty())
+            && item
+                .cover_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
+        {
+            self.item.cover_url.clone_from(&item.cover_url);
+        }
+    }
     pub fn describe(&mut self, info: &domain::MangaInfo) {
         self.tags = info
             .genres
@@ -318,7 +334,9 @@ impl Library {
             }));
             works.len() - 1
         });
-        Arc::make_mut(&mut works[i])
+        let work = Arc::make_mut(&mut works[i]);
+        work.fill_cover(item);
+        work
     }
     pub fn track(&mut self, item: &SearchResult, book: &Book) -> usize {
         self.link_editions(item, book);

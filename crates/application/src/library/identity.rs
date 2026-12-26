@@ -47,6 +47,7 @@ impl Work {
         }
     }
     fn enrich(&mut self, item: &SearchResult) {
+        self.fill_cover(item);
         if known_kind(&self.item.kind).is_none() {
             self.item.kind = known_kind(&item.kind).cloned();
         }
@@ -210,7 +211,7 @@ impl Library {
         let owners: HashMap<_, _> = works
             .iter()
             .enumerate()
-            .flat_map(|(i, w)| w.ids().map(move |id| (id, i)))
+            .flat_map(|(i, w)| w.ids().cloned().map(move |id| (id, i)))
             .collect();
         let mut positions = HashMap::<usize, usize>::new();
         let mut history = Vec::with_capacity(self.history.len());
@@ -238,6 +239,32 @@ impl Library {
             history.push(mark);
         }
         self.history = history;
+        // A bookmark can predate the first successful metadata request.
+        let mut covers = HashMap::new();
+        for mark in self.history.iter().chain(&self.pins) {
+            if let Some(url) = mark.cover.as_ref().filter(|v| !v.trim().is_empty()) {
+                covers.entry(&mark.id).or_insert(url);
+            }
+        }
+        let missing = |s: &Option<String>| s.as_deref().is_none_or(|v| v.trim().is_empty());
+        for w in works.iter_mut() {
+            if missing(&w.item.cover_url)
+                && let Some(url) = covers.get(&w.item.id)
+            {
+                Arc::make_mut(w).item.cover_url = Some((*url).clone());
+                changed = true;
+            }
+        }
+        for mark in self.history.iter_mut().chain(&mut self.pins) {
+            if missing(&mark.cover)
+                && let Some(&i) = owners.get(&mark.id)
+                && works[i].item.id == mark.id
+                && !missing(&works[i].item.cover_url)
+            {
+                mark.cover.clone_from(&works[i].item.cover_url);
+                changed = true;
+            }
+        }
         changed
     }
 }

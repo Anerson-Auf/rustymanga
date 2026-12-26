@@ -213,6 +213,7 @@ impl Snapshot {
                 self.0.push(right.clone());
                 continue;
             };
+            left.work.fill_cover(&right.work.item);
             let old = base.matching(&right.work);
             let take = |local_changed: bool, remote_changed: bool| {
                 remote_changed
