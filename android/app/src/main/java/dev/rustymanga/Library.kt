@@ -36,7 +36,7 @@ fun mergeTitles(items: List<Title>): List<List<Title>> {
 
 data class Options(
     val rtl: Boolean = false, val trim: Boolean = false, val smart: Boolean = true,
-    val zones: Int = 0, val site: String = "", val team: String = "",
+    val zones: Int = 1, val site: String = "", val team: String = "",
     val stars: Int = 0, val note: String = "", val tags: List<String> = emptyList(),
     val auto: Int = 0
 ) {
@@ -65,7 +65,7 @@ class Library(context: Context) {
     fun enabled(key: String, default: Boolean = false) = prefs.getBoolean(key, default)
     fun toggle(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
     fun options(key: String) = if (!prefs.contains("work:$key")) Options() else prefs.objectAt("work:$key").run {
-        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), optInt("zones"),
+        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), optInt("zones", 1),
             optString("site"), optString("team"), optInt("stars"), optString("note"),
             optJSONArray("tags")?.strings().orEmpty(), optInt("auto"))
     }

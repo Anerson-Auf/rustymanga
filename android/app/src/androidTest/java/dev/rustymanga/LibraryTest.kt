@@ -108,4 +108,53 @@ class LibraryTest {
             ui.onNodeWithText("Время чтения").assertExists()
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun jumpBackAndNextChapter() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("fixtureLibrary") == "yes" &&
+            android.os.Build.MODEL.contains("sdk", true))
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(20000) { m.shelf != null }
+        val book = title.copy(slug = "test-jump", name = "Переход между главами")
+        val dir = File(m.mangaApp.filesDir, "offline/" + UUID.randomUUID()).apply { mkdirs() }
+        try {
+            val bmp = Bitmap.createBitmap(240, 240, Bitmap.Config.RGB_565)
+            repeat(6) { i ->
+                bmp.eraseColor(Color.rgb(20 * i, 80, 140))
+                dir.resolve(i.toString()).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            bmp.recycle()
+            val local = (1..2).map { i ->
+                Saved(book, LocalChapter(i.toString(), "1", book.site, "Fox"), i, dir, 6, 0)
+            }
+            ui.runOnIdle {
+                m.stored = local
+                m.offline(book, Mark(book, "1", "1", 0, false))
+                m.continuous = false
+                m.options = Options()
+            }
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("Страница 1").performTouchInput { click(center) }
+            val slider = ui.onNodeWithContentDescription("Страница")
+            fun end() {
+                slider.assertIsDisplayed()
+                ui.waitForIdle()
+                slider.performTouchInput { swipe(percentOffset(.04f, .5f), percentOffset(.96f, .5f), 400) }
+                ui.waitUntil(10000) { m.reading?.page == 5 &&
+                    ui.onAllNodesWithContentDescription("Страница 6").fetchSemanticsNodes().isNotEmpty() }
+            }
+            end()
+            ui.onNodeWithText("Вернуться · стр. 1").assertIsDisplayed().performClick()
+            ui.waitUntil(5000) { m.reading?.page == 0 }
+            end()
+            ui.onNodeWithContentDescription("Скрыть управление").performClick()
+            ui.onNodeWithText("Следующая глава · 2").performScrollTo().performClick()
+            ui.waitUntil(10000) { m.reading?.row?.number == "2" && m.reading?.page == 0 &&
+                ui.onAllNodesWithContentDescription("Страница 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("Показать управление").performClick()
+            end()
+            ui.onNodeWithContentDescription("Скрыть управление").performClick()
+            ui.onNodeWithText("К другим книгам").performScrollTo().performClick()
+            ui.runOnIdle { assertNull(m.title); assertEquals(Section.Home, m.section) }
+        } finally { dir.deleteRecursively() }
+    }
 }

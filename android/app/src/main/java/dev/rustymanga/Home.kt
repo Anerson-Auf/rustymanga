@@ -331,7 +331,7 @@ fun Home(m: MangaModel) {
                 }
                 var clean by remember { mutableStateOf(m.library.enabled("clean")) }
                 Toggle("Удалять прочитанные загрузки", clean) { clean = it; m.library.toggle("clean", it) }
-                Caption("Касание страницы листает вперёд. Смахните вправо, чтобы вернуться. Для меню удерживайте страницу или коснитесь кнопки в углу.", lines = 8)
+                Caption("По умолчанию края листают страницы, центр открывает меню. Жесты можно изменить в параметрах манги.", lines = 8)
             }
         }, confirmButton = { TextButton({ settings = false }) { Text("Готово") } }
     )

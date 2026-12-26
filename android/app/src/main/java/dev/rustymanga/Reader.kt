@@ -1,5 +1,6 @@
 package dev.rustymanga
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -32,7 +33,9 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
     ReadingTime(m, r.page, r.fraction)
     val current by rememberUpdatedState(r)
     val show by rememberUpdatedState(controls)
-    val list = remember(r.pages, mode) { LazyListState(if (mode) r.page else 0) }
+    var returnTo by remember(r.pages, mode) { mutableStateOf<Pair<Int, Float>?>(null) }
+    var restoreId by remember { mutableIntStateOf(0) }
+    val list = remember(r.pages, mode, restoreId) { LazyListState(if (mode) r.page else 0) }
     val scope = rememberCoroutineScope()
     var zoom by remember(r.pages, mode) { mutableFloatStateOf(1f) }
     var pan by remember(r.pages, mode) { mutableStateOf(Offset.Zero) }
@@ -48,7 +51,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
         if (next in urls.indices) go(next)
         else m.step(delta)
     }
-    val activity = LocalContext.current as? MainActivity
+    val activity = LocalActivity.current as? MainActivity
     LaunchedEffect(r.page, m.selection) {
         if (r.page >= urls.size - 3) { delay(400); m.warm(r) }
     }
@@ -108,7 +111,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 }
             }
         }
-        key(r.pages, mode, options.trim, options.smart, if (mode) 0 else r.page) {
+        key(r.pages, mode, restoreId, options.trim, options.smart, if (mode) 0 else r.page) {
             val state = if (mode) list else remember { LazyListState() }
             val volumeMove by rememberUpdatedState<(Int) -> Unit> { delta ->
                 val scroll = if (delta > 0) state.canScrollForward else state.canScrollBackward
@@ -125,7 +128,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
             LaunchedEffect(state, restored) {
                 if (!restored) return@LaunchedEffect
                 snapshotFlow { state.firstVisibleItemIndex to state.isScrollInProgress }.collect { (at, moving) ->
-                    val page = if (mode) at else r.page
+                    val page = if (mode) at.coerceAtMost(urls.lastIndex) else r.page
                     if (mode) m.turn(page)
                     if (!moving && !state.isScrollInProgress) {
                         val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
@@ -148,6 +151,14 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                         }
                     }
                 }
+                if (mode || r.page == urls.lastIndex) item(key = "end") { ChapterEnd(m, r) { menu(false) } }
+            }
+            if (mode && state.isScrollInProgress && !controls) {
+                LinearProgressIndicator(progress = {
+                    val first = state.layoutInfo.visibleItemsInfo.firstOrNull()
+                    val part = state.firstVisibleItemScrollOffset.toFloat() / (first?.size ?: 1).coerceAtLeast(1)
+                    ((state.firstVisibleItemIndex + part) / urls.size).coerceIn(0f, 1f)
+                }, modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp), color = Link)
             }
         }
         if (!controls) {
@@ -172,6 +183,15 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
             }
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(Bg)
                 .padding(horizontal = 16.dp, vertical = 4.dp)) {
+                returnTo?.let { (page, fraction) ->
+                    TextButton({
+                        reset()
+                        m.turn(page)
+                        m.position(page, fraction)
+                        restoreId++
+                        returnTo = null
+                    }, Modifier.align(Alignment.CenterHorizontally)) { Text("Вернуться · стр. ${page + 1}") }
+                }
                 var value by remember(r.page) { mutableFloatStateOf(r.page.toFloat()) }
                 if (value.roundToInt() != r.page) Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
                     Thumbnail(m,r,value.roundToInt(),false) { Image(it.asImageBitmap(),"Превью страницы",Modifier.fillMaxHeight()) }
@@ -186,7 +206,11 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                             }
                         },
                         enabled = urls.size > 1, valueRange = 0f..max(1, urls.lastIndex).toFloat(),
-                        onValueChangeFinished = { go(value.roundToInt()) })
+                        onValueChangeFinished = {
+                            val target = value.roundToInt()
+                            if (abs(target - current.page) >= 3) returnTo = current.page to current.fraction
+                            go(target)
+                        })
                     Spacer(Modifier.width(14.dp))
                     Text("${value.roundToInt() + 1} / ${urls.size}")
                 }
@@ -201,6 +225,36 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                     Tool("Следующая глава", { m.step(1, true) }) { Symbol(Glyph.Next) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
+    val selection = m.selection ?: r.selection
+    val next = remember(selection, r.row.id) {
+        val at = selection.rows.indexOfFirst { it.id == r.row.id }
+        if (at >= 0) selection.rows.getOrNull(at + 1) else null
+    }
+    val request = notifications()
+    Column(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        if (next != null) {
+            Button({ hide(); m.step(1, true) }, shape = Shape, enabled = m.opening == null) {
+                Text("Следующая глава · ${next.number}")
+            }
+        } else {
+            when {
+                selection.offline -> TextButton(m::closeReader) { Text("К загруженным главам") }
+                m.discovering -> Caption("Проверяем следующие главы…")
+                m.details?.completed == true -> Heading("Конец произведения")
+                m.work?.watch == true -> Caption("Вы подписаны на новые главы")
+                else -> Button({
+                    request()
+                    m.edit(m.work.edit().copy(watch = true), m.options)
+                }, shape = Shape) { Text("Уведомить о продолжении") }
+            }
+            TextButton({ m.closeBook(); m.navigate(Section.Home) }) { Text("К другим книгам") }
         }
     }
 }
