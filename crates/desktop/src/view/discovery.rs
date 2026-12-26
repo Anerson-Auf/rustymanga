@@ -12,6 +12,7 @@ pub(super) fn meta(item: &SearchResult) -> String {
         .kind
         .as_ref()
         .map(kind_label)
+        .map(i18n::metadata)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| source(&item.id.source));
@@ -27,7 +28,7 @@ impl Shell {
             if let Some((site, credit)) = &self.credit {
                 let title = format!(
                     "{}   ·   {}   ·   {}",
-                    credit.role.label(),
+                    i18n::metadata(credit.role.label()),
                     credit.name,
                     source(site)
                 );
@@ -42,9 +43,9 @@ impl Shell {
                                 btn(
                                     "follow",
                                     if followed {
-                                        "✓ В ленте"
+                                        tr!("✓ In feed", "✓ В ленте")
                                     } else {
-                                        "+ В «Для вас»"
+                                        tr!("+ For you", "+ В «Для вас»")
                                     },
                                     followed,
                                 )
@@ -60,18 +61,21 @@ impl Shell {
                             )
                         })
                         .child(
-                            btn("clear-credit", "Весь каталог  ×", false).on_click(
-                                cx.listener(|s, _, _, cx| s.search(String::new(), 1, cx)),
-                            ),
+                            btn(
+                                "clear-credit",
+                                tr!("Full catalog  ×", "Весь каталог  ×"),
+                                false,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| s.search(String::new(), 1, cx))),
                         ),
                 );
             }
             let mut order = row().id("sort").overflow_x_scroll().flex_shrink_0().gap_1();
             for (i, (sort, text)) in [
-                (Sort::Popular, "Популярность"),
-                (Sort::Updated, "Дата обновления"),
-                (Sort::Rating, "Рейтинг"),
-                (Sort::Newest, "Дата добавления"),
+                (Sort::Popular, tr!("Popularity", "Популярность")),
+                (Sort::Updated, tr!("Last updated", "Дата обновления")),
+                (Sort::Rating, tr!("Rating", "Рейтинг")),
+                (Sort::Newest, tr!("Date added", "Дата добавления")),
             ]
             .into_iter()
             .enumerate()
@@ -107,7 +111,7 @@ impl Shell {
             .flex_wrap()
             .gap_0()
             .flex_shrink_0()
-            .child(label("Скрывать").flex_shrink_0());
+            .child(label(tr!("Hide", "Скрывать")).flex_shrink_0());
         for (i, name) in [
             "Манга",
             "Манхва",
@@ -121,13 +125,14 @@ impl Shell {
         .enumerate()
         {
             let hidden = self.library.filters.hidden.iter().any(|h| h == name);
+            let display = i18n::metadata(name);
             kinds = kinds.child(
                 btn(
                     ("kind", i),
                     if hidden {
-                        format!("× {name}")
+                        format!("× {display}")
                     } else {
-                        name.into()
+                        display.into()
                     },
                     hidden,
                 )
@@ -138,7 +143,7 @@ impl Shell {
             .flex_wrap()
             .flex_shrink_0()
             .gap_0()
-            .child(label("Вход в приложении").flex_shrink_0());
+            .child(label(tr!("In-app sign-in", "Вход в приложении")).flex_shrink_0());
         for (i, name) in [
             "mangalib",
             "slashlib",
@@ -156,7 +161,15 @@ impl Shell {
                 sites = sites.child(
                     btn(
                         ("site", i),
-                        format!("{}{}", source(&id), if enabled { " · вошли" } else { "" }),
+                        format!(
+                            "{}{}",
+                            source(&id),
+                            if enabled {
+                                tr!(" · signed in", " · вошли")
+                            } else {
+                                ""
+                            }
+                        ),
                         false,
                     )
                     .on_click(cx.listener(move |s, _, _, cx| s.login(id.clone(), cx))),
@@ -174,20 +187,26 @@ impl Shell {
                 row()
                     .flex_wrap()
                     .child(
-                        btn("blur", "Фон обложки", self.library.collection.backdrop).on_click(
-                            cx.listener(|s, _, _, cx| {
-                                s.library.collection.backdrop = !s.library.collection.backdrop;
-                                s.persist(cx)
-                            }),
-                        ),
+                        btn(
+                            "blur",
+                            tr!("Cover backdrop", "Фон обложки"),
+                            self.library.collection.backdrop,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.library.collection.backdrop = !s.library.collection.backdrop;
+                            s.persist(cx)
+                        })),
                     )
                     .child(
-                        btn("dense", "Компактные обложки", self.library.collection.dense).on_click(
-                            cx.listener(|s, _, _, cx| {
-                                s.library.collection.dense = !s.library.collection.dense;
-                                s.persist(cx)
-                            }),
-                        ),
+                        btn(
+                            "dense",
+                            tr!("Compact covers", "Компактные обложки"),
+                            self.library.collection.dense,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.library.collection.dense = !s.library.collection.dense;
+                            s.persist(cx)
+                        })),
                     ),
             )
             .child(sites)
@@ -200,16 +219,24 @@ impl Shell {
                     b.child(
                         row()
                             .child(
-                                btn("browser-extension", "Chrome и Edge ↗", false)
-                                    .tooltip(|w, cx| {
-                                        Tooltip::new("Показать папку расширения RustyManga")
-                                            .build(w, cx)
-                                    })
-                                    .on_click(move |_, _, cx| cx.reveal_path(&dir)),
+                                btn(
+                                    "browser-extension",
+                                    tr!("Chrome and Edge ↗", "Chrome и Edge ↗"),
+                                    false,
+                                )
+                                .tooltip(|w, cx| {
+                                    Tooltip::new(tr!(
+                                        "Show RustyManga extension folder",
+                                        "Показать папку расширения RustyManga"
+                                    ))
+                                    .build(w, cx)
+                                })
+                                .on_click(move |_, _, cx| cx.reveal_path(&dir)),
                             )
-                            .child(label(
-                                "Загрузите папку browser как распакованное расширение",
-                            )),
+                            .child(label(tr!(
+                                "Load the browser folder as an unpacked extension",
+                                "Загрузите папку browser как распакованное расширение"
+                            ))),
                     )
                 },
             )
@@ -290,14 +317,22 @@ impl Shell {
         {
             format!(
                 "{} · {}",
-                quantity(n, ["глава", "главы", "глав"]),
+                quantity(
+                    n,
+                    [
+                        tr!("chapter", "глава"),
+                        tr!("chapters", "главы"),
+                        tr!("chapters", "глав")
+                    ]
+                ),
                 source(&item.id.source)
             )
         } else if self.section == Section::News {
             self.library
                 .work(&item.id)
                 .map(|w| {
-                    format!(
+                    format_ui!(
+                        "New · {}   Ch. {}",
                         "Новых · {}   Гл. {}",
                         w.fresh.len(),
                         w.fresh.last().cloned().unwrap_or_default()
@@ -307,20 +342,34 @@ impl Shell {
         } else if self.section == Section::Library {
             self.library
                 .work(&item.id)
-                .map(|w| format!("{} · {} в запасе", w.status.label(), w.unread))
+                .map(|w| {
+                    format_ui!(
+                        "{} · {} unread",
+                        "{} · {} в запасе",
+                        i18n::metadata(w.status.label()),
+                        w.unread
+                    )
+                })
                 .unwrap_or_default()
         } else if matches!(
             self.section,
             Section::History | Section::Pins | Section::Favorites
         ) {
-            mark.map(|m| format!("Гл. {} · стр. {}", m.number, m.page + 1))
+            mark.map(|m| format_ui!("Ch. {} · p. {}", "Гл. {} · стр. {}", m.number, m.page + 1))
                 .unwrap_or_default()
         } else if self.section == Section::Catalog && self.editions.ids(&item.id).len() > 1 {
             let count = self.editions.ids(&item.id).len();
             format!(
                 "{} · {}",
                 meta(&item),
-                quantity(count, ["источник", "источника", "источников"])
+                quantity(
+                    count,
+                    [
+                        tr!("source", "источник"),
+                        tr!("sources", "источника"),
+                        tr!("sources", "источников")
+                    ]
+                )
             )
         } else if self.section == Section::Home {
             meta(&item)

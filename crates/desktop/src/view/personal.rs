@@ -34,7 +34,9 @@ impl Feed {
     pub fn heading(&self) -> &'static str {
         self.detail
             .filter(|_| self.enabled)
-            .map_or("Для вас", Block::label)
+            .map_or(tr!("For you", "Для вас"), |b| {
+                i18n::metadata(b.label())
+            })
     }
     pub fn build(&mut self, lib: &Library, detail: &mut Vec<SearchResult>) {
         self.rows.clear();
@@ -134,10 +136,10 @@ impl Shell {
     fn edit_feed(&self, cx: &mut Cx) -> Div {
         let prefs = &self.library.collection.picks;
         let blocks = prefs.blocks();
-        let mut panel = col()
-            .gap_1()
-            .max_w(px(620.))
-            .child(label("Порядок разделов · скрытые разделы не загружаются"));
+        let mut panel = col().gap_1().max_w(px(620.)).child(label(tr!(
+            "Reorder sections · hidden sections won’t load",
+            "Порядок разделов · скрытые разделы не загружаются"
+        )));
         for (i, &block) in blocks.iter().enumerate() {
             let shown = prefs.visible(block);
             let mut line = row()
@@ -149,9 +151,9 @@ impl Shell {
                     btn(
                         ("visible", i),
                         if shown {
-                            "✓ Показан"
+                            tr!("✓ Visible", "✓ Показан")
                         } else {
-                            "Скрыт"
+                            tr!("Hidden", "Скрыт")
                         },
                         shown,
                     )
@@ -160,10 +162,15 @@ impl Shell {
                         s.persist(cx)
                     })),
                 )
-                .child(div().truncate().flex_1().child(block.label()));
+                .child(
+                    div()
+                        .truncate()
+                        .flex_1()
+                        .child(i18n::metadata(block.label())),
+                );
             for (step, cap, hint) in [
-                (-1isize, "↑", "Поднять раздел"),
-                (1, "↓", "Опустить раздел"),
+                (-1isize, "↑", tr!("Move section up", "Поднять раздел")),
+                (1, "↓", tr!("Move section down", "Опустить раздел")),
             ] {
                 if i.checked_add_signed(step).is_some_and(|j| j < blocks.len()) {
                     line = line.child(
@@ -179,8 +186,13 @@ impl Shell {
             }
             panel = panel.child(line);
         }
-        panel = panel
-            .child(label("Чтобы добавить автора или команду, откройте список их работ.").mt_2());
+        panel = panel.child(
+            label(tr!(
+                "To follow an author or team, open their list of works.",
+                "Чтобы добавить автора или команду, откройте список их работ."
+            ))
+            .mt_2(),
+        );
         for (i, (site, c)) in prefs.following.iter().enumerate() {
             let (site, c) = (site.clone(), c.clone());
             panel = panel.child(
@@ -190,17 +202,19 @@ impl Shell {
                         label(format!(
                             "{} · {} · {}",
                             c.name,
-                            c.role.label(),
+                            i18n::metadata(c.role.label()),
                             source(&site)
                         ))
                         .flex_1(),
                     )
-                    .child(btn(("unfollow", i), "Убрать", false).on_click(cx.listener(
-                        move |s, _, _, cx| {
-                            s.library.collection.picks.follow(site.clone(), c.clone());
-                            s.persist(cx)
-                        },
-                    ))),
+                    .child(
+                        btn(("unfollow", i), tr!("Remove", "Убрать"), false).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                s.library.collection.picks.follow(site.clone(), c.clone());
+                                s.persist(cx)
+                            },
+                        )),
+                    ),
             );
         }
         panel
@@ -224,10 +238,10 @@ impl Shell {
                     div()
                         .text_size(px(20.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(b.label()),
+                        .child(i18n::metadata(b.label())),
                 )
                 .child(
-                    btn(("show-all", index), "Все →", false).on_click(cx.listener(
+                    btn(("show-all", index), tr!("All →", "Все →"), false).on_click(cx.listener(
                         move |s, _, _, cx| {
                             s.books.personal.detail = Some(b);
                             s.offset = 0;
@@ -242,17 +256,19 @@ impl Shell {
                 let mark = self.library.find(&item.id);
                 let note = match b {
                     Block::Resume | Block::Later => mark
-                        .map(|m| format!("Гл. {} · стр. {}", m.number, m.page + 1))
+                        .map(|m| {
+                            format_ui!("Ch. {} · p. {}", "Гл. {} · стр. {}", m.number, m.page + 1)
+                        })
                         .unwrap_or_default(),
                     Block::Stock => self
                         .library
                         .work(&item.id)
-                        .map(|w| format!("В запасе · {}", w.unread))
+                        .map(|w| format_ui!("Unread · {}", "В запасе · {}", w.unread))
                         .unwrap_or_default(),
                     Block::New => self
                         .library
                         .work(&item.id)
-                        .map(|w| format!("Новых глав · {}", w.fresh.len()))
+                        .map(|w| format_ui!("New chapters · {}", "Новых глав · {}", w.fresh.len()))
                         .unwrap_or_default(),
                     _ => discovery::meta(item),
                 };
@@ -307,22 +323,32 @@ impl Shell {
                 col()
                     .gap_2()
                     .items_start()
-                    .child(label(
-                        "Здесь появятся книги из истории и работы любимых авторов.",
-                    ))
+                    .child(label(tr!(
+                        "Your reading history and works by favorite authors will appear here.",
+                        "Здесь появятся книги из истории и работы любимых авторов."
+                    )))
                     .child(
-                        btn("find-books", "Открыть каталог", true)
+                        btn("find-books", tr!("Open catalog", "Открыть каталог"), true)
                             .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Catalog, cx))),
                     ),
             );
         }
         if feed.failed {
-            content = content.child(row().child(label("Часть подборок не загрузилась")).child(
-                btn("retry-picks", "Повторить", false).on_click(cx.listener(|s, _, _, cx| {
-                    s.request_picks(cx);
-                    cx.notify()
-                })),
-            ));
+            content = content.child(
+                row()
+                    .child(label(tr!(
+                        "Some shelves couldn’t load",
+                        "Часть подборок не загрузилась"
+                    )))
+                    .child(
+                        btn("retry-picks", tr!("Retry", "Повторить"), false).on_click(cx.listener(
+                            |s, _, _, cx| {
+                                s.request_picks(cx);
+                                cx.notify()
+                            },
+                        )),
+                    ),
+            );
         }
         content
     }

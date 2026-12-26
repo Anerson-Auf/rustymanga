@@ -223,12 +223,12 @@ impl Shell {
             .find(|f| f.facet == *term)
             .map(|f| f.excluded);
         let (symbol, color, hint) = match state {
-            None => ("", MUTED, "Включить"),
-            Some(false) => ("✓", 0x79aaff, "Исключить"),
-            Some(true) => ("−", 0xff988b, "Снять выбор"),
+            None => ("", MUTED, tr!("Include", "Включить")),
+            Some(false) => ("✓", 0x79aaff, tr!("Exclude", "Исключить")),
+            Some(true) => ("−", 0xff988b, tr!("Clear selection", "Снять выбор")),
         };
         let name = term.name.clone();
-        let kind = term.kind.label();
+        let kind = i18n::metadata(term.kind.label());
         let tip = format!("{name} · {hint}");
         row()
             .id(("facet", row_index))
@@ -287,11 +287,14 @@ impl Shell {
         let n = self.picker.draft.len();
         let mut categories = row().gap_1().flex_shrink_0();
         for (i, (category, name)) in [
-            (Category::All, "Все".to_string()),
-            (Category::Genres, "Жанры".into()),
-            (Category::Tags, "Теги".into()),
-            (Category::Selected, format!("Выбрано · {n}")),
-            (Category::Settings, "Ещё".into()),
+            (Category::All, tr!("All", "Все").to_string()),
+            (Category::Genres, tr!("Genres", "Жанры").into()),
+            (Category::Tags, tr!("Tags", "Теги").into()),
+            (
+                Category::Selected,
+                format_ui!("Selected · {n}", "Выбрано · {n}"),
+            ),
+            (Category::Settings, tr!("More", "Ещё").into()),
         ]
         .into_iter()
         .enumerate()
@@ -327,7 +330,7 @@ impl Shell {
                         .child(self.filter_settings(cx)),
                 )
                 .child(
-                    btn("done-prefs", "Готово", false)
+                    btn("done-prefs", tr!("Done", "Готово"), false)
                         .bg(rgb(RAISED))
                         .on_click(cx.listener(|s, _, w, cx| s.dismiss_picker(w, cx))),
                 );
@@ -335,18 +338,22 @@ impl Shell {
             panel = panel
                 .child(div().flex_shrink_0().child(Input::new(&self.term_input)))
                 .child(
-                    label("1 клик — включить · 2 — исключить · 3 — снять выбор").flex_shrink_0(),
+                    label(tr!(
+                        "Click once to include, twice to exclude, three times to clear",
+                        "1 клик — включить · 2 — исключить · 3 — снять выбор"
+                    ))
+                    .flex_shrink_0(),
                 );
             let count = self.picker.visible.len();
             if count == 0 {
                 let empty = if self.tag_job.is_some() {
-                    "Загружаем жанры и теги…"
+                    tr!("Loading genres and tags…", "Загружаем жанры и теги…")
                 } else if !self.picker.ready() {
-                    "Не удалось загрузить список"
+                    tr!("Couldn’t load the list", "Не удалось загрузить список")
                 } else if self.picker.category == Category::Selected && n == 0 {
-                    "Вы пока ничего не выбрали"
+                    tr!("Nothing selected yet", "Вы пока ничего не выбрали")
                 } else {
-                    "Совпадений нет"
+                    tr!("No matches", "Совпадений нет")
                 };
                 panel = panel.child(
                     col()
@@ -357,7 +364,7 @@ impl Shell {
                         .child(label(empty))
                         .when(self.tag_job.is_none() && !self.picker.ready(), |b| {
                             b.child(
-                                btn("retry-facets", "Повторить", false)
+                                btn("retry-facets", tr!("Retry", "Повторить"), false)
                                     .on_click(cx.listener(|s, _, _, cx| s.load_terms(cx))),
                             )
                         }),
@@ -387,24 +394,28 @@ impl Shell {
                     .pt_2()
                     .border_t_1()
                     .border_color(rgb(RAISED))
-                    .child(btn("reset-facets", "Сбросить", false).on_click(cx.listener(
-                        |s, _, w, cx| {
-                            s.picker.draft.clear();
-                            s.switch_category(Category::All, w, cx)
-                        },
-                    )))
+                    .child(
+                        btn("reset-facets", tr!("Reset", "Сбросить"), false).on_click(cx.listener(
+                            |s, _, w, cx| {
+                                s.picker.draft.clear();
+                                s.switch_category(Category::All, w, cx)
+                            },
+                        )),
+                    )
                     .child(
                         row()
                             .child(
-                                btn("cancel-facets", "Отмена", false)
+                                btn("cancel-facets", tr!("Cancel", "Отмена"), false)
                                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_picker(w, cx))),
                             )
-                            .child(btn("apply-facets", "Применить", true).on_click(cx.listener(
-                                |s, _, w, cx| {
-                                    w.focus(&s.focus, cx);
-                                    s.apply_filters(cx);
-                                },
-                            ))),
+                            .child(
+                                btn("apply-facets", tr!("Apply", "Применить"), true).on_click(
+                                    cx.listener(|s, _, w, cx| {
+                                        w.focus(&s.focus, cx);
+                                        s.apply_filters(cx);
+                                    }),
+                                ),
+                            ),
                     ),
             );
         }
@@ -455,7 +466,7 @@ impl Shell {
         for (i, item) in self.picker.applied.iter().enumerate() {
             let name = format!(
                 "{} · {}{}  ×",
-                item.facet.kind.label(),
+                i18n::metadata(item.facet.kind.label()),
                 if item.excluded { "− " } else { "" },
                 item.facet.name
             );
@@ -471,10 +482,12 @@ impl Shell {
         }
         if self.picker.applied.len() > 1 {
             bar = bar.child(
-                btn("clear-facets", "Сбросить все", false).on_click(cx.listener(|s, _, _, cx| {
-                    s.picker.applied.clear();
-                    s.search_current(s.query.clone(), 1, cx);
-                })),
+                btn("clear-facets", tr!("Clear all", "Сбросить все"), false).on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.picker.applied.clear();
+                        s.search_current(s.query.clone(), 1, cx);
+                    },
+                )),
             );
         }
         bar

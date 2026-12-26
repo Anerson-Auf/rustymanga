@@ -88,10 +88,11 @@ impl Shell {
                     .filter(|_| self.library.pick_tag(ui.category).is_none())
                     .chain(&ui.candidates),
             );
+            reason = i18n::message(&reason);
             if ui.pick_job.is_some() {
-                reason.push_str(" · Подбираем…")
+                reason.push_str(tr!(" · Finding titles…", " · Подбираем…"))
             } else if rows.is_empty() {
-                reason.push_str(" · Пока нет совпадений")
+                reason.push_str(tr!(" · No matches yet", " · Пока нет совпадений"))
             }
             ui.reason = reason;
             ui.rows = rows;
@@ -149,20 +150,20 @@ impl Shell {
         match self.section {
             Section::Picks => {
                 let active = self.books.personal.enabled;
-                bar = bar.child(btn("feed", "Моя лента", active).on_click(cx.listener(
-                    |s, _, _, cx| {
+                bar = bar.child(btn("feed", tr!("My feed", "Моя лента"), active).on_click(
+                    cx.listener(|s, _, _, cx| {
                         s.books.personal.enabled = true;
                         s.books.personal.detail = None;
                         s.refresh_list(cx);
-                    },
-                )));
+                    }),
+                ));
                 for (i, name) in [
-                    "По интересам",
-                    "Похожие",
-                    "Любимый жанр",
-                    "Давно не открывали",
-                    "В запасе 20+",
-                    "Завершённые",
+                    tr!("Interests", "По интересам"),
+                    tr!("Similar", "Похожие"),
+                    tr!("Favorite genre", "Любимый жанр"),
+                    tr!("Revisit", "Давно не открывали"),
+                    tr!("20+ unread", "В запасе 20+"),
+                    tr!("Completed", "Завершённые"),
                 ]
                 .into_iter()
                 .enumerate()
@@ -184,9 +185,9 @@ impl Shell {
                         btn(
                             "custom",
                             if edit {
-                                "Готово"
+                                tr!("Done", "Готово")
                             } else {
-                                "Настроить"
+                                tr!("Customize", "Настроить")
                             },
                             edit,
                         )
@@ -210,7 +211,7 @@ impl Shell {
                 bar = bar.child(
                     btn(
                         "all-books",
-                        "Все",
+                        tr!("All", "Все"),
                         self.books.filter.is_none() && self.books.folder.is_none(),
                     )
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -223,7 +224,7 @@ impl Shell {
                     bar = bar.child(
                         btn(
                             ("status", i),
-                            status.label(),
+                            i18n::metadata(status.label()),
                             self.books.filter == Some(status),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -237,7 +238,11 @@ impl Shell {
                     .child(
                         btn(
                             "lib-order",
-                            ["Читал недавно ↓", "Дата обновления ↓", "Рейтинг ↓"][self.books.sort],
+                            [
+                                tr!("Recently read ↓", "Читал недавно ↓"),
+                                tr!("Last updated ↓", "Дата обновления ↓"),
+                                tr!("Rating ↓", "Рейтинг ↓"),
+                            ][self.books.sort],
                             false,
                         )
                         .bg(rgb(RAISED))
@@ -246,12 +251,17 @@ impl Shell {
                             s.refresh_list(cx)
                         })),
                     )
-                    .child(btn("activity", "Активность", self.books.calendar).on_click(
-                        cx.listener(|s, _, _, cx| {
+                    .child(
+                        btn(
+                            "activity",
+                            tr!("Activity", "Активность"),
+                            self.books.calendar,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
                             s.books.calendar = !s.books.calendar;
                             cx.notify()
-                        }),
-                    ));
+                        })),
+                    );
                 for (i, f) in self.folders().into_iter().enumerate() {
                     extra = extra.child(
                         btn(
@@ -282,7 +292,17 @@ impl Shell {
                                 .get(&(day - ago))
                                 .unwrap_or(&0);
                             total += n;
-                            let tip = format!("{ago} дн. назад · {n} стр.");
+                            let tip = if i18n::russian() {
+                                format!("{ago} дн. назад · {n} стр.")
+                            } else {
+                                let date = match ago {
+                                    0 => "Today".to_owned(),
+                                    1 => "Yesterday".to_owned(),
+                                    _ => format!("{ago} days ago"),
+                                };
+                                let unit = if n == 1 { "page" } else { "pages" };
+                                format!("{date} · {n} {unit}")
+                            };
                             col = col.child(
                                 div()
                                     .id(("day", ago as usize))
@@ -299,8 +319,15 @@ impl Shell {
                         }
                         calendar = calendar.child(col)
                     }
-                    content = content
-                        .child(calendar.child(label(format!("{total} стр. за 26 недель")).ml_3()))
+                    content = content.child(
+                        calendar.child(
+                            label(format_ui!(
+                                "{total} pages in 26 weeks",
+                                "{total} стр. за 26 недель"
+                            ))
+                            .ml_3(),
+                        ),
+                    )
                 }
             }
             Section::News => {
@@ -309,9 +336,9 @@ impl Shell {
                         btn(
                             "check-feed",
                             if self.feed_job.is_some() {
-                                "Проверяем…"
+                                tr!("Checking…", "Проверяем…")
                             } else {
-                                "Проверить главы"
+                                tr!("Check chapters", "Проверить главы")
                             },
                             false,
                         )
@@ -336,7 +363,10 @@ impl Shell {
             .child(
                 btn(
                     "library-add",
-                    item.map_or("В библиотеку  +", |w| w.status.label()),
+                    item.map_or(
+                        tr!("Add to library  +", "В библиотеку  +"),
+                        |w| i18n::metadata(w.status.label()),
+                    ),
                     self.books.editor == Some(id),
                 )
                 .bg(rgb(RAISED))
@@ -350,13 +380,19 @@ impl Shell {
                 btn(
                     "watch",
                     if watching {
-                        "✓  Слежу"
+                        tr!("✓  Following", "✓  Слежу")
                     } else {
-                        "Следить"
+                        tr!("Follow", "Следить")
                     },
                     watching,
                 )
-                .tooltip(|w, cx| Tooltip::new("Уведомления о новых доступных главах").build(w, cx))
+                .tooltip(|w, cx| {
+                    Tooltip::new(tr!(
+                        "Get notified when new chapters are available",
+                        "Уведомления о новых доступных главах"
+                    ))
+                    .build(w, cx)
+                })
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change_work(id, cx, |w| {
                         w.watch = !watching;
@@ -384,7 +420,7 @@ impl Shell {
             statuses = statuses.child(
                 btn(
                     ("book-status", i),
-                    status.label(),
+                    i18n::metadata(status.label()),
                     item.is_some_and(|w| w.status == status),
                 )
                 .on_click(
@@ -415,20 +451,22 @@ impl Shell {
                     .flex_1()
                     .child(Input::new(&self.folder_input)),
             )
-            .child(btn("new-folder", "Добавить", false).on_click(cx.listener(
-                move |s, _, w, cx| {
-                    let name = s.folder_input.read(cx).value().trim().to_owned();
-                    if name.is_empty() || name.chars().count() > 48 {
-                        return;
-                    }
-                    s.change_work(id, cx, |work| {
-                        if !work.folders.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
-                            work.toggle_folder(&name)
+            .child(
+                btn("new-folder", tr!("Add", "Добавить"), false).on_click(cx.listener(
+                    move |s, _, w, cx| {
+                        let name = s.folder_input.read(cx).value().trim().to_owned();
+                        if name.is_empty() || name.chars().count() > 48 {
+                            return;
                         }
-                    });
-                    s.folder_input.update(cx, |v, cx| v.set_value("", w, cx));
-                },
-            )));
+                        s.change_work(id, cx, |work| {
+                            if !work.folders.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+                                work.toggle_folder(&name)
+                            }
+                        });
+                        s.folder_input.update(cx, |v, cx| v.set_value("", w, cx));
+                    },
+                )),
+            );
         panel = panel
             .child(statuses)
             .child(folders)
@@ -437,7 +475,7 @@ impl Shell {
             .p_2()
             .rounded_lg();
         if self.folder_input.read(cx).value().chars().count() > 48 {
-            panel = panel.child(label("Не больше 48 символов"))
+            panel = panel.child(label(tr!("Up to 48 characters", "Не больше 48 символов")))
         }
         panel
     }

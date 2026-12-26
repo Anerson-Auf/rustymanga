@@ -14,11 +14,28 @@ pub(crate) struct Landing {
     pub range: Option<usize>,
 }
 
-const LENGTHS: [(&str, &str); 3] = [
-    ("На вечер", "На вечер · 1–30 доступных глав"),
-    ("Надолго", "Надолго · от 100 доступных глав"),
-    ("Завершённые", "Завершённые истории"),
-];
+fn lengths() -> [(&'static str, &'static str); 3] {
+    [
+        (
+            tr!("One evening", "На вечер"),
+            tr!(
+                "One evening · 1–30 available chapters",
+                "На вечер · 1–30 доступных глав"
+            ),
+        ),
+        (
+            tr!("Long reads", "Надолго"),
+            tr!(
+                "Long reads · 100+ available chapters",
+                "Надолго · от 100 доступных глав"
+            ),
+        ),
+        (
+            tr!("Completed", "Завершённые"),
+            tr!("Completed stories", "Завершённые истории"),
+        ),
+    ]
+}
 impl Landing {
     fn measured(&self, i: usize, id: &domain::MangaId) -> bool {
         if i == 2 {
@@ -49,13 +66,15 @@ fn progress_bar(page: usize, total: usize) -> Div {
             .w(relative((page + 1) as f32 / total as f32)),
     )
 }
-const MINE: [(Section, &str); 5] = [
-    (Section::Library, "Библиотека"),
-    (Section::History, "История"),
-    (Section::Favorites, "Избранное"),
-    (Section::Pins, "Закладки"),
-    (Section::Downloads, "Загрузки"),
-];
+fn mine() -> [(Section, &'static str); 5] {
+    [
+        (Section::Library, tr!("All titles", "Библиотека")),
+        (Section::History, tr!("History", "История")),
+        (Section::Favorites, tr!("Favorites", "Избранное")),
+        (Section::Pins, tr!("Bookmarks", "Закладки")),
+        (Section::Downloads, tr!("Downloads", "Загрузки")),
+    ]
+}
 fn primary(section: Section) -> Section {
     match section {
         Section::Pins | Section::Favorites | Section::History | Section::Downloads => {
@@ -70,10 +89,10 @@ impl Shell {
         let compact = width < 966.;
         let mut nav = row().gap_1().flex_shrink_0();
         for (i, (section, name)) in [
-            (Section::Home, "Главная"),
-            (Section::Catalog, "Каталог"),
-            (Section::Library, "Моё"),
-            (Section::News, "Новое"),
+            (Section::Home, tr!("Home", "Главная")),
+            (Section::Catalog, tr!("Catalog", "Каталог")),
+            (Section::Library, tr!("Library", "Моё")),
+            (Section::News, tr!("New", "Новое")),
         ]
         .into_iter()
         .enumerate()
@@ -99,16 +118,16 @@ impl Shell {
             .max_w(px(520.))
             .when(compact, |b| b.flex_none().w_full().max_w_full())
             .child(div().min_w_0().flex_1().child(Input::new(&self.input)))
-            .child(btn("find", "Найти", true).on_click(
+            .child(btn("find", tr!("Search", "Найти"), true).on_click(
                 cx.listener(|s, _, _, cx| s.search(s.input.read(cx).value().to_string(), 1, cx)),
             ))
             .child(
                 btn(
                     "filters",
                     if count == 0 {
-                        "Фильтры".to_owned()
+                        tr!("Filters", "Фильтры").to_owned()
                     } else {
-                        format!("Фильтры · {count}")
+                        format_ui!("Filters · {count}", "Фильтры · {count}")
                     },
                     self.picker.open || count > 0 || !self.library.filters.hidden.is_empty(),
                 )
@@ -121,7 +140,7 @@ impl Shell {
                 b.child(
                     btn(
                         "personalize",
-                        "Полки",
+                        tr!("Shelves", "Полки"),
                         matches!(self.menu, Some(tabs::Menu::Home(_))),
                     )
                     .on_click(cx.listener(|s, e: &ClickEvent, w, cx| {
@@ -134,8 +153,11 @@ impl Shell {
             .child(
                 btn("settings-sites", "⚙", self.section == Section::Sources)
                     .px_2()
-                    .aria_label("Настройки и источники")
-                    .tooltip(|w, cx| Tooltip::new("Настройки и источники").build(w, cx))
+                    .aria_label(tr!("Settings and sources", "Настройки и источники"))
+                    .tooltip(|w, cx| {
+                        Tooltip::new(tr!("Settings and sources", "Настройки и источники"))
+                            .build(w, cx)
+                    })
                     .on_click(cx.listener(|s, _, w, cx| {
                         w.focus(&s.focus, cx);
                         s.switch(Section::Sources, cx)
@@ -148,8 +170,11 @@ impl Shell {
                     matches!(self.menu, Some(tabs::Menu::Commands)),
                 )
                 .px_2()
-                .aria_label("Быстрый переход")
-                .tooltip(|w, cx| Tooltip::new("Быстрый переход · Ctrl K").build(w, cx))
+                .aria_label(tr!("Quick access", "Быстрый переход"))
+                .tooltip(|w, cx| {
+                    Tooltip::new(tr!("Quick access · Ctrl+K", "Быстрый переход · Ctrl K"))
+                        .build(w, cx)
+                })
                 .on_click(cx.listener(|s, _, w, cx| {
                     w.focus(&s.focus, cx);
                     s.menu = Some(tabs::Menu::Commands);
@@ -171,7 +196,7 @@ impl Shell {
         };
         if primary(self.section) == Section::Library {
             let mut list = row().id("mine").overflow_x_scroll().gap_1();
-            for (i, (sec, name)) in MINE.into_iter().enumerate() {
+            for (i, (sec, name)) in mine().into_iter().enumerate() {
                 list = list.child(
                     btn(("mine", i), name, false)
                         .px_2()
@@ -191,9 +216,9 @@ impl Shell {
                         btn(
                             "snow",
                             if self.library.snow {
-                                "❄  Снег включён"
+                                tr!("❄  Snow on", "❄  Снег включён")
                             } else {
-                                "❄  Новогодний режим"
+                                tr!("❄  Holiday mode", "❄  Новогодний режим")
                             },
                             self.library.snow,
                         )
@@ -203,9 +228,13 @@ impl Shell {
                         })),
                     )
                     .child(
-                        btn("prefs", "Входы и оформление", false)
-                            .bg(rgb(RAISED))
-                            .on_click(cx.listener(|s, _, w, cx| s.open_preferences(w, cx))),
+                        btn(
+                            "prefs",
+                            tr!("Sign-in and appearance", "Входы и оформление"),
+                            false,
+                        )
+                        .bg(rgb(RAISED))
+                        .on_click(cx.listener(|s, _, w, cx| s.open_preferences(w, cx))),
                     ),
             );
         }
@@ -218,9 +247,9 @@ impl Shell {
             row()
                 .justify_between()
                 .mx_2()
-                .child(heading("Мои полки"))
+                .child(heading(tr!("My shelves", "Мои полки")))
                 .child(
-                    btn("done-home", "Готово", false)
+                    btn("done-home", tr!("Done", "Готово"), false)
                         .text_color(rgb(0x9ec5ff))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.menu = None;
@@ -234,7 +263,11 @@ impl Shell {
             let mut line = row().gap_1().flex_shrink_0().child(
                 btn(
                     ("show-home", i),
-                    format!("{}  {}", if on { "✓" } else { "○" }, kind.label()),
+                    format!(
+                        "{}  {}",
+                        if on { "✓" } else { "○" },
+                        i18n::metadata(kind.label())
+                    ),
                     false,
                 )
                 .px_1()
@@ -247,8 +280,10 @@ impl Shell {
                     s.persist(cx)
                 })),
             );
-            for (step, cap, hint) in [(-1isize, "↑", "Поднять полку"), (1, "↓", "Опустить полку")]
-            {
+            for (step, cap, hint) in [
+                (-1isize, "↑", tr!("Move shelf up", "Поднять полку")),
+                (1, "↓", tr!("Move shelf down", "Опустить полку")),
+            ] {
                 if i.checked_add_signed(step).is_some_and(|j| j < order.len()) {
                     line = line.child(
                         btn(("shift-home", i * 2 + usize::from(step > 0)), cap, false)
@@ -268,7 +303,7 @@ impl Shell {
             .child(
                 btn(
                     "home-density",
-                    "Компактные обложки",
+                    tr!("Compact covers", "Компактные обложки"),
                     self.library.collection.dense,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
@@ -277,14 +312,17 @@ impl Shell {
                 })),
             )
             .child(
-                btn("home-reset", "Вернуть исходный вид", false).on_click(cx.listener(
-                    |s, _, _, cx| {
-                        s.library.collection.home = Default::default();
-                        s.library.collection.dense = false;
-                        s.refresh_covers(cx);
-                        s.persist(cx)
-                    },
-                )),
+                btn(
+                    "home-reset",
+                    tr!("Restore defaults", "Вернуть исходный вид"),
+                    false,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.library.collection.home = Default::default();
+                    s.library.collection.dense = false;
+                    s.refresh_covers(cx);
+                    s.persist(cx)
+                })),
             )
     }
 
@@ -360,10 +398,10 @@ impl Shell {
         let art = self
             .cover(&seed, cover_width, cover_width * 1.43)
             .id("resume-cover")
-            .aria_label("О произведении")
+            .aria_label(tr!("About", "О произведении"))
             .cursor_pointer()
             .hover(|b| b.opacity(0.85))
-            .tooltip(|w, cx| Tooltip::new("О произведении").build(w, cx))
+            .tooltip(|w, cx| Tooltip::new(tr!("About", "О произведении")).build(w, cx))
             .on_click(cx.listener(move |s, _, _, cx| s.show_details(seed.clone(), cx)));
         let total = self.page_total(mark);
         let mut body = col()
@@ -380,11 +418,14 @@ impl Shell {
                     .child(mark.title.clone()),
             )
             .child(
-                label(format!(
+                label(format_ui!(
+                    "Chapter {}   ·   Page {}{}",
                     "Глава {}   ·   Стр. {}{}",
                     mark.number,
                     mark.page + 1,
-                    total.map(|n| format!(" из {n}")).unwrap_or_default()
+                    total
+                        .map(|n| format_ui!(" of {n}", " из {n}"))
+                        .unwrap_or_default()
                 ))
                 .text_color(rgb(0xd6e0f3)),
             );
@@ -393,7 +434,7 @@ impl Shell {
         }
         body = body.child(
             row().mt_1().child(
-                btn("resume-main", "▶   Продолжить", true)
+                btn("resume-main", tr!("▶   Continue", "▶   Продолжить"), true)
                     .h(px(38.))
                     .px_4()
                     .bg(rgb(0x94bcff))
@@ -466,7 +507,12 @@ impl Shell {
                                         .text_color(rgb(TXT))
                                         .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .child(label(format!("Гл. {}   ·   Стр. {}", m.number, m.page + 1)))
+                                .child(label(format_ui!(
+                                    "Ch. {}   ·   Page {}",
+                                    "Гл. {}   ·   Стр. {}",
+                                    m.number,
+                                    m.page + 1
+                                )))
                                 .when_some(self.page_total(m), |b, n| {
                                     b.child(progress_bar(m.page, n))
                                 }),
@@ -485,11 +531,16 @@ impl Shell {
                 .gap_2()
                 .flex_shrink_0()
                 .child(
-                    row().justify_between().child(heading("Продолжить")).child(
-                        btn("recent-all", "История  →", false)
-                            .text_color(rgb(0x9ec5ff))
-                            .on_click(cx.listener(|s, _, _, cx| s.switch(Section::History, cx))),
-                    ),
+                    row()
+                        .justify_between()
+                        .child(heading(tr!("Continue reading", "Продолжить")))
+                        .child(
+                            btn("recent-all", tr!("History  →", "История  →"), false)
+                                .text_color(rgb(0x9ec5ff))
+                                .on_click(
+                                    cx.listener(|s, _, _, cx| s.switch(Section::History, cx)),
+                                ),
+                        ),
                 )
                 .child(books),
         )
@@ -520,8 +571,8 @@ impl Shell {
                     .child(
                         row()
                             .justify_between()
-                            .child(heading(s.name.clone()))
-                            .child(btn(("more", i), "Все →", false).on_click(
+                            .child(heading(i18n::shelf_name(&s.name).to_owned()))
+                            .child(btn(("more", i), tr!("All →", "Все →"), false).on_click(
                                 cx.listener(move |s, _, _, cx| s.open_shelf(i, false, cx)),
                             )),
                     );
@@ -604,7 +655,7 @@ impl Shell {
             .collect();
         Shelf {
             id: 0,
-            name: LENGTHS[i].1.to_string(),
+            name: lengths()[i].1.to_string(),
             titles,
         }
     }
@@ -679,10 +730,10 @@ impl Shell {
     fn explore(&self, cx: &mut Cx) -> Div {
         let mut line = row().flex_wrap().gap_2();
         for (i, (name, genre)) in [
-            ("Лёгкое чтение", "Комедия"),
-            ("Мрачное фэнтези", "Тёмное фэнтези"),
-            ("Романтика", "Романтика"),
-            ("Приключения", "Приключения"),
+            (tr!("Light reads", "Лёгкое чтение"), "Комедия"),
+            (tr!("Dark fantasy", "Мрачное фэнтези"), "Тёмное фэнтези"),
+            (tr!("Romance", "Романтика"), "Романтика"),
+            (tr!("Adventure", "Приключения"), "Приключения"),
         ]
         .into_iter()
         .enumerate()
@@ -710,11 +761,11 @@ impl Shell {
                     })),
             );
         }
-        for (i, (name, title)) in LENGTHS.iter().enumerate() {
+        for (i, (name, title)) in lengths().into_iter().enumerate() {
             line = line.child(
-                btn(("length", i), *name, false)
+                btn(("length", i), name, false)
                     .bg(rgb(RAISED))
-                    .tooltip(move |w, cx| Tooltip::new(*title).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
                     .on_click(cx.listener(move |s, _, _, cx| s.by_length(i, false, cx))),
             );
         }
@@ -724,9 +775,9 @@ impl Shell {
             .child(
                 row()
                     .justify_between()
-                    .child(heading("Что почитать"))
+                    .child(heading(tr!("What to read", "Что почитать")))
                     .child(
-                        btn("picks", "Для вас  →", false)
+                        btn("picks", tr!("For you  →", "Для вас  →"), false)
                             .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Picks, cx))),
                     ),
             )
@@ -775,12 +826,12 @@ impl Shell {
                         let updates = kind == Block::Updates;
                         let latest = self.shelves.iter().enumerate().find(|(_, s)| s.id == 26);
                         let mut strip = row().gap_3().flex_shrink_0();
-                        let mut title = kind.label().to_string();
+                        let mut title = i18n::metadata(kind.label()).to_string();
                         let mut index = None;
                         let items = if updates {
                             self.library.picks_for(picks::Block::New, &[])
                         } else if let Some((i, s)) = latest {
-                            title = s.name.clone();
+                            title = i18n::shelf_name(&s.name).to_owned();
                             index = Some(i);
                             s.titles
                                 .iter()
@@ -822,15 +873,21 @@ impl Shell {
                                 !loading,
                                 |b| {
                                     b.child(
-                                        btn(("all-home", usize::from(updates)), "Все  →", false)
-                                            .text_color(rgb(0x9ec5ff))
-                                            .on_click(cx.listener(move |s, _, _, cx| {
+                                        btn(
+                                            ("all-home", usize::from(updates)),
+                                            tr!("All  →", "Все  →"),
+                                            false,
+                                        )
+                                        .text_color(rgb(0x9ec5ff))
+                                        .on_click(
+                                            cx.listener(move |s, _, _, cx| {
                                                 if let Some(i) = index {
                                                     s.open_shelf(i, false, cx)
                                                 } else {
                                                     s.switch(Section::News, cx)
                                                 }
-                                            })),
+                                            }),
+                                        ),
                                     )
                                 },
                             ))
@@ -862,11 +919,17 @@ impl Shell {
                         col()
                             .gap_2()
                             .flex_shrink_0()
-                            .child(row().justify_between().child(heading("Коллекции")).child(
-                                btn("all-collections", "Все  →", false).on_click(
-                                    cx.listener(|s, _, _, cx| s.switch(Section::Collections, cx)),
-                                ),
-                            ))
+                            .child(
+                                row()
+                                    .justify_between()
+                                    .child(heading(tr!("Collections", "Коллекции")))
+                                    .child(
+                                        btn("all-collections", tr!("All  →", "Все  →"), false)
+                                            .on_click(cx.listener(|s, _, _, cx| {
+                                                s.switch(Section::Collections, cx)
+                                            })),
+                                    ),
+                            )
                             .child(cards)
                     }
                 };
@@ -874,19 +937,27 @@ impl Shell {
             home = home.child(block);
         }
         if !shown {
-            home = home.child(label(
-                "Здесь пока пусто. Выберите полки или найдите книгу в каталоге.",
-            ))
+            home = home.child(label(tr!(
+                "Nothing here yet. Choose shelves or find a book in the catalog.",
+                "Здесь пока пусто. Выберите полки или найдите книгу в каталоге."
+            )))
         }
-        home.child(row().flex_shrink_0().justify_center().child(
-            btn("refresh", "Обновить подборки", false).on_click(cx.listener(|s, _, _, cx| {
-                s.landing.lengths.clear();
-                s.landing.finished.clear();
-                s.shelves.clear();
-                s.home(1, cx);
-                cx.notify()
-            })),
-        ))
+        home.child(
+            row().flex_shrink_0().justify_center().child(
+                btn(
+                    "refresh",
+                    tr!("Refresh shelves", "Обновить подборки"),
+                    false,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.landing.lengths.clear();
+                    s.landing.finished.clear();
+                    s.shelves.clear();
+                    s.home(1, cx);
+                    cx.notify()
+                })),
+            ),
+        )
     }
 }
 #[cfg(test)]

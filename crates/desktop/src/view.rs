@@ -52,6 +52,7 @@ fn btn(id: impl Into<ElementId>, title: impl Into<SharedString>, active: bool) -
 }
 fn quantity(count: usize, forms: [&str; 3]) -> String {
     let form = match (count % 100, count % 10) {
+        _ if !i18n::russian() && count != 1 => forms[2],
         (11..=14, _) => forms[2],
         (_, 1) => forms[0],
         (_, 2..=4) => forms[1],
@@ -80,46 +81,62 @@ impl Shell {
             .bg(rgb(PANEL))
             .flex_shrink_0()
             .justify_end();
-        let close = btn("close-update", "Закрыть", false).on_click(cx.listener(|s, _, _, cx| {
-            s.update = Update::Idle;
-            cx.notify()
-        }));
+        let close = btn("close-update", tr!("Close", "Закрыть"), false).on_click(cx.listener(
+            |s, _, _, cx| {
+                s.update = Update::Idle;
+                cx.notify()
+            },
+        ));
         match &self.update {
             Update::Idle => {
                 bar = bar
                     .child(label(format!("RustyManga {}", updates::CURRENT)))
                     .child(
-                        btn("updates", "Проверить обновления", false)
-                            .h(px(24.))
-                            .text_size(px(13.))
-                            .on_click(cx.listener(|s, _, _, cx| s.check_update(true, cx))),
+                        btn(
+                            "updates",
+                            tr!("Check for updates", "Проверить обновления"),
+                            false,
+                        )
+                        .h(px(24.))
+                        .text_size(px(13.))
+                        .on_click(cx.listener(|s, _, _, cx| s.check_update(true, cx))),
                     );
             }
-            Update::Checking => bar = bar.child(label("Проверяем обновления…")),
+            Update::Checking => {
+                bar = bar.child(label(tr!("Checking for updates…", "Проверяем обновления…")))
+            }
             Update::Offer(v) => {
                 let later = v.clone();
                 let version = v.clone();
-                bar =
-                    bar.child(label(format!("Доступна версия {v}")))
-                        .child(btn("later", "Завтра", false).on_click(cx.listener(
+                bar = bar
+                    .child(label(format_ui!(
+                        "Version {v} available",
+                        "Доступна версия {v}"
+                    )))
+                    .child(
+                        btn("later", tr!("Tomorrow", "Завтра"), false).on_click(cx.listener(
                             move |s, _, _, cx| {
                                 s.runtime.spawn(updates::postpone(later.clone()));
                                 s.update = Update::Idle;
                                 cx.notify()
                             },
-                        )))
-                        .child(btn("download", "Обновить", true).on_click(
+                        )),
+                    )
+                    .child(
+                        btn("download", tr!("Update", "Обновить"), true).on_click(
                             cx.listener(move |s, _, _, cx| s.download(version.clone(), cx)),
-                        ));
+                        ),
+                    );
             }
             Update::Download(progress) => {
                 bar = bar.child(label(match progress {
-                    Connecting => "Подключение к GitHub…".into(),
-                    Verifying => "Проверяем подпись…".into(),
+                    Connecting => tr!("Connecting to GitHub…", "Подключение к GitHub…").into(),
+                    Verifying => tr!("Verifying signature…", "Проверяем подпись…").into(),
                     Downloading {
                         bytes,
                         bytes_per_second,
-                    } => format!(
+                    } => format_ui!(
+                        "Downloaded {:.1} MB · {:.1} MB/s",
                         "Загружено {:.1} МБ · {:.1} МБ/с",
                         *bytes as f64 / 1048576.,
                         *bytes_per_second as f64 / 1048576.
@@ -127,21 +144,26 @@ impl Shell {
                 }))
             }
             Update::Ready(_) => {
-                bar = bar.child(label("Обновление готово")).child(close).child(
-                    btn("restart", "Перезапустить", true).on_click(cx.listener(|s, _, _, cx| {
-                        if let Update::Ready(apply) = &mut s.update
-                            && let Some(apply) = apply.take()
-                        {
-                            match apply() {
-                                Ok(()) => cx.quit(),
-                                Err(e) => {
-                                    s.update = Update::Message(e);
-                                    cx.notify()
+                bar = bar
+                    .child(label(tr!("Update ready", "Обновление готово")))
+                    .child(close)
+                    .child(
+                        btn("restart", tr!("Restart", "Перезапустить"), true).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                if let Update::Ready(apply) = &mut s.update
+                                    && let Some(apply) = apply.take()
+                                {
+                                    match apply() {
+                                        Ok(()) => cx.quit(),
+                                        Err(e) => {
+                                            s.update = Update::Message(e);
+                                            cx.notify()
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    })),
-                )
+                            }),
+                        ),
+                    )
             }
             Update::Message(m) => bar = bar.child(label(m.clone()).min_w_0()).child(close),
         }
@@ -154,16 +176,20 @@ impl Shell {
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
             .gap_1();
-        let home =
-            btn("home", "К списку", self.active.is_none()).on_click(cx.listener(|s, _, w, cx| {
-                w.focus(&s.focus, cx);
-                s.active = None;
-                s.books.editor = None;
-                s.rebuild_list();
-                s.clear_page();
-                s.refresh_covers(cx);
-                cx.notify()
-            }));
+        let home = btn(
+            "home",
+            tr!("Back to list", "К списку"),
+            self.active.is_none(),
+        )
+        .on_click(cx.listener(|s, _, w, cx| {
+            w.focus(&s.focus, cx);
+            s.active = None;
+            s.books.editor = None;
+            s.rebuild_list();
+            s.clear_page();
+            s.refresh_covers(cx);
+            cx.notify()
+        }));
         for t in &self.tabs {
             let id = t.id;
             let title = if t.fixed {
@@ -171,7 +197,10 @@ impl Shell {
             } else {
                 t.seed.title.clone()
             };
-            let tip = format!("{title} · ПКМ или Shift F10");
+            let tip = format_ui!(
+                "{title} · Right-click or Shift+F10",
+                "{title} · ПКМ или Shift F10"
+            );
             let selected = self.active == Some(id);
             bar = bar.child(
                 row()
@@ -221,8 +250,11 @@ impl Shell {
                     .child(
                         btn(("close", id), "×", false)
                             .px_2()
-                            .aria_label("Закрыть вкладку")
-                            .tooltip(|w, cx| Tooltip::new("Закрыть вкладку · Ctrl+W").build(w, cx))
+                            .aria_label(tr!("Close tab", "Закрыть вкладку"))
+                            .tooltip(|w, cx| {
+                                Tooltip::new(tr!("Close tab · Ctrl+W", "Закрыть вкладку · Ctrl+W"))
+                                    .build(w, cx)
+                            })
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
                                 s.close(id, cx)
@@ -270,19 +302,24 @@ impl Shell {
         }
         let count = self.count();
         let heading = match self.section {
-            Section::Pins => "Закладки",
-            Section::Library => "Библиотека",
-            Section::News => "Новые главы",
+            Section::Pins => tr!("Bookmarks", "Закладки"),
+            Section::Library => tr!("Library", "Библиотека"),
+            Section::News => tr!("New chapters", "Новые главы"),
             Section::Picks => self.books.personal.heading(),
-            Section::Collections => "Коллекции ReManga",
-            Section::Shelf => self.shelf.as_ref().map_or("Подборка", |s| s.name.as_str()),
-            Section::Favorites => "Избранное",
-            Section::History => "Продолжить чтение",
-            Section::Catalog if self.credit.is_some() => "Все работы",
+            Section::Collections => tr!("ReManga collections", "Коллекции ReManga"),
+            Section::Shelf => self
+                .shelf
+                .as_ref()
+                .map_or(tr!("Collection", "Подборка"), |s| {
+                    i18n::shelf_name(&s.name)
+                }),
+            Section::Favorites => tr!("Favorites", "Избранное"),
+            Section::History => tr!("Continue reading", "Продолжить чтение"),
+            Section::Catalog if self.credit.is_some() => tr!("All works", "Все работы"),
             Section::Catalog if self.query.is_empty() && self.picker.applied.is_empty() => {
-                "Каталог"
+                tr!("Catalog", "Каталог")
             }
-            _ => "Результаты поиска",
+            _ => tr!("Search results", "Результаты поиска"),
         };
         let heading = self
             .landing
@@ -291,7 +328,7 @@ impl Shell {
             .filter(|_| self.section == Section::Catalog)
             .map_or_else(
                 || heading.to_string(),
-                |prior| format!("Ещё как «{}»", prior.seed.title),
+                |prior| format_ui!("More like “{}”", "Ещё как «{}»", prior.seed.title),
             );
         let mut status = row().justify_between().child(
             row()
@@ -299,7 +336,7 @@ impl Shell {
                     self.section == Section::Catalog && self.landing.similar.is_some(),
                     |b| {
                         b.child(
-                            btn("return-search", "← Назад", false)
+                            btn("return-search", tr!("← Back", "← Назад"), false)
                                 .on_click(cx.listener(|s, _, w, cx| s.leave_similar(w, cx))),
                         )
                     },
@@ -312,25 +349,29 @@ impl Shell {
                         .child(heading),
                 )
                 .when(self.section == Section::Catalog && self.pending > 0, |b| {
-                    b.child(label("Ищем…"))
+                    b.child(label(tr!("Searching…", "Ищем…")))
                 }),
         );
         if self.section == Section::Catalog && !self.failed.is_empty() {
-            status = status.child(label(format!("Недоступны · {}", self.failed.join(", "))))
+            status = status.child(label(format_ui!(
+                "Unavailable · {}",
+                "Недоступны · {}",
+                self.failed.join(", ")
+            )))
         }
         if self.section == Section::Shelf {
             if let Some(i) = self.landing.range {
                 if self.shelf_job.is_some() {
-                    status = status.child(label("Проверяем…"))
+                    status = status.child(label(tr!("Checking…", "Проверяем…")))
                 } else if self.more_lengths(i) {
                     status = status.child(
-                        btn("more-length", "Проверить ещё", false)
+                        btn("more-length", tr!("Check more", "Проверить ещё"), false)
                             .on_click(cx.listener(move |s, _, _, cx| s.by_length(i, true, cx))),
                     )
                 }
             }
             status = status.child(
-                btn("return", "К подборкам", false)
+                btn("return", tr!("Back to collections", "К подборкам"), false)
                     .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Home, cx))),
             )
         }
@@ -364,18 +405,18 @@ impl Shell {
             }
         } else if count == 0 {
             grid = grid.child(label(if self.section == Section::Catalog {
-                "Ничего не найдено. Проверьте название или попробуйте другой тег."
+                tr!("No results. Check the title or try another tag.", "Ничего не найдено. Проверьте название или попробуйте другой тег.")
             } else {
                 match self.section {
-                    Section::News => "Новых глав пока нет.",
-                    Section::Library => "Добавьте мангу в библиотеку из карточки.",
-                    Section::Picks => "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации.",
-                    Section::Pins => "Нажмите «Закладка» во время чтения.",
-                    Section::Shelf if self.landing.range.is_some() => "В этой группе нет совпадений. Попробуйте ещё или обновите подборки на главной.",
+                    Section::News => tr!("No new chapters yet.", "Новых глав пока нет."),
+                    Section::Library => tr!("Add manga to your library from a title page.", "Добавьте мангу в библиотеку из карточки."),
+                    Section::Picks => tr!("Read and save more titles to improve recommendations.", "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации."),
+                    Section::Pins => tr!("Select “Bookmark” while reading.", "Нажмите «Закладка» во время чтения."),
+                    Section::Shelf if self.landing.range.is_some() => tr!("No matches in this group. Try again or refresh the home shelves.", "В этой группе нет совпадений. Попробуйте ещё или обновите подборки на главной."),
                     Section::Collections | Section::Shelf => {
-                        "Нет доступных тайтлов. Проверьте фильтры или обновите обзор."
+                        tr!("No titles available. Check your filters or refresh Home.", "Нет доступных тайтлов. Проверьте фильтры или обновите обзор.")
                     }
-                    _ => "Откройте мангу из каталога, чтобы начать.",
+                    _ => tr!("Open a title from the catalog to get started.", "Откройте мангу из каталога, чтобы начать."),
                 }
             }))
         }
@@ -399,22 +440,23 @@ impl Shell {
             && !self.loading
         {
             footer = footer.child(
-                btn("more-collections", "Загрузить ещё", false)
+                btn("more-collections", tr!("Load more", "Загрузить ещё"), false)
                     .on_click(cx.listener(|s, _, _, cx| s.home(s.collection_page + 1, cx))),
             )
         }
         if self.offset > 0 {
-            footer = footer.child(btn("prev", "← Назад", false).on_click(cx.listener(
-                |s, _, _, cx| {
+            footer = footer.child(btn("prev", tr!("← Back", "← Назад"), false).on_click(
+                cx.listener(|s, _, _, cx| {
                     s.landing.catalog_scroll = ScrollHandle::new();
                     s.offset = s.offset.saturating_sub(s.per_page);
                     s.refresh_covers(cx);
                     cx.notify()
-                },
-            )))
+                }),
+            ))
         }
         if count > 0 {
-            footer = footer.child(label(format!(
+            footer = footer.child(label(format_ui!(
+                "{}–{} of {}",
                 "{}–{} из {}",
                 (self.offset + 1).min(count),
                 (self.offset + self.per_page).min(count),
@@ -424,8 +466,8 @@ impl Shell {
         if count > self.offset + self.per_page
             || (self.section == Section::Catalog && self.more && self.pending == 0)
         {
-            footer = footer.child(btn("next", "Далее →", false).on_click(cx.listener(
-                |s, _, _, cx| {
+            footer = footer.child(btn("next", tr!("Next →", "Далее →"), false).on_click(
+                cx.listener(|s, _, _, cx| {
                     if s.count() >= s.offset + s.per_page {
                         s.landing.catalog_scroll = ScrollHandle::new();
                         s.offset += s.per_page;
@@ -440,14 +482,17 @@ impl Shell {
                         s.refresh_covers(cx);
                         cx.notify()
                     }
-                },
-            )))
+                }),
+            ))
         }
         content.child(grid).child(footer)
     }
     fn chapters(&self, t: &Tab, cx: &mut Cx) -> Div {
         let Some(book) = t.book.clone() else {
-            return col().flex_1().p_4().child(label("Загружаем главы…"));
+            return col()
+                .flex_1()
+                .p_4()
+                .child(label(tr!("Loading chapters…", "Загружаем главы…")));
         };
         let tab_id = t.id;
         let current = t.chapter;
@@ -478,9 +523,16 @@ impl Shell {
                             .filter(|e| count > 1 || failed || e.translation.locked)
                             .cloned();
                         let note = if count > 1 {
-                            quantity(count, ["перевод", "перевода", "переводов"])
+                            quantity(
+                                count,
+                                [
+                                    tr!("translation", "перевод"),
+                                    tr!("translations", "перевода"),
+                                    tr!("translations", "переводов"),
+                                ],
+                            )
                         } else if !ch.accessible() {
-                            "Платно".into()
+                            tr!("Paid", "Платно").into()
                         } else {
                             ch.editions[0].label()
                         };
@@ -505,10 +557,12 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .max_w(relative(0.46))
-                                    .child(format!("Глава {number}")),
+                                    .child(format_ui!("Chapter {number}", "Глава {number}")),
                             )
                             .when(i == current, |b| {
-                                b.when_some(progress, |b, n| b.child(label(format!("с. {n}"))))
+                                b.when_some(progress, |b, n| {
+                                    b.child(label(format_ui!("p. {n}", "с. {n}")))
+                                })
                             })
                             .when(anchor.is_none(), |b| {
                                 b.child(label(note.clone()).min_w_0().flex_1().text_right())
@@ -520,7 +574,7 @@ impl Shell {
                                         .ml_auto()
                                         .text_right()
                                         .id(("versions", i))
-                                        .aria_label("Выбрать перевод")
+                                        .aria_label(tr!("Choose translation", "Выбрать перевод"))
                                         .cursor_pointer()
                                         .py_2()
                                         .text_color(rgb(0xaccaff))
@@ -537,7 +591,8 @@ impl Shell {
                                 )
                             })
                             .when_some(jump, |b, target| {
-                                let tip = format!(
+                                let tip = format_ui!(
+                                    "Open chapter in browser · {}",
                                     "Открыть главу в браузере · {}",
                                     target.page.host_str().unwrap_or_default()
                                 );
@@ -581,33 +636,45 @@ impl Shell {
             .child(
                 row()
                     .justify_between()
-                    .child(label(quantity(len, ["глава", "главы", "глав"])))
+                    .child(label(quantity(
+                        len,
+                        [
+                            tr!("chapter", "глава"),
+                            tr!("chapters", "главы"),
+                            tr!("chapters", "глав"),
+                        ],
+                    )))
                     .when(len > 0, |b| {
-                        b.child(btn("first", "К началу", false).on_click(cx.listener(
-                            |s, _, _, cx| {
+                        b.child(btn("first", tr!("First", "К началу"), false).on_click(
+                            cx.listener(|s, _, _, cx| {
                                 if let Some(t) = s.tab() {
                                     t.scroll.scroll_to_item(0, ScrollStrategy::Center);
                                     cx.notify()
                                 }
-                            },
-                        )))
+                            }),
+                        ))
                     })
                     .when(len > 0, |b| {
-                        b.child(btn("last", "К концу", false).on_click(cx.listener(
-                            move |s, _, _, cx| {
-                                if let Some(t) = s.tab() {
-                                    t.scroll.scroll_to_item(len - 1, ScrollStrategy::Center);
-                                    cx.notify()
-                                }
-                            },
-                        )))
+                        b.child(
+                            btn("last", tr!("Last", "К концу"), false).on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    if let Some(t) = s.tab() {
+                                        t.scroll.scroll_to_item(len - 1, ScrollStrategy::Center);
+                                        cx.notify()
+                                    }
+                                },
+                            )),
+                        )
                     }),
             )
             .child(list)
     }
     fn book(&self, t: &Tab, width: f32, cx: &mut Cx) -> Div {
         let mut header = row()
-            .child(btn("back", "← Назад", false).on_click(cx.listener(|s, _, _, cx| s.back(cx))))
+            .child(
+                btn("back", tr!("← Back", "← Назад"), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.back(cx))),
+            )
             .child(
                 row()
                     .flex_1()
@@ -633,20 +700,24 @@ impl Shell {
             header = header
                 .when(t.archive.is_none(), |b| {
                     b.child(
-                        btn("toggle", "Главы", self.sidebar && width >= 800.).on_click(
-                            cx.listener(|s, _, w, cx| {
-                                if w.viewport_size().width < px(800.) {
-                                    s.back(cx)
-                                } else {
-                                    s.sidebar = !s.sidebar;
-                                    cx.notify()
-                                }
-                            }),
-                        ),
+                        btn(
+                            "toggle",
+                            tr!("Chapters", "Главы"),
+                            self.sidebar && width >= 800.,
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            if w.viewport_size().width < px(800.) {
+                                s.back(cx)
+                            } else {
+                                s.sidebar = !s.sidebar;
+                                cx.notify()
+                            }
+                        })),
                     )
                 })
                 .child(
-                    label(format!(
+                    label(format_ui!(
+                        "Ch. {}    {} / {}",
                         "Гл. {}    {} / {}",
                         book.chapters[t.chapter].number,
                         t.page + 1,
@@ -659,9 +730,9 @@ impl Shell {
                         btn(
                             "pin",
                             if pinned {
-                                "✓ Закладка"
+                                tr!("✓ Bookmarked", "✓ Закладка")
                             } else {
-                                "Закладка"
+                                tr!("Bookmark", "Закладка")
                             },
                             pinned,
                         )
@@ -669,19 +740,24 @@ impl Shell {
                     )
                 })
                 .child(
-                    btn("settings", "Чтение  ▾", self.controls.menu)
-                        .bg(rgb(RAISED))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.controls.menu = !s.controls.menu;
-                            s.wake(cx);
-                            cx.notify()
-                        })),
+                    btn(
+                        "settings",
+                        tr!("Reader  ▾", "Чтение  ▾"),
+                        self.controls.menu,
+                    )
+                    .bg(rgb(RAISED))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.controls.menu = !s.controls.menu;
+                        s.wake(cx);
+                        cx.notify()
+                    })),
                 );
         }
         if t.reading.is_none() {
-            header = header
-                .child(label("О произведении"))
-                .child(label("Главы и переводы").w(px(if width < 890. { 233. } else { 301. })))
+            header = header.child(label(tr!("About", "О произведении"))).child(
+                label(tr!("Chapters and translations", "Главы и переводы"))
+                    .w(px(if width < 890. { 233. } else { 301. })),
+            )
         }
         let overlay = self.immersive();
         let mut content = col().relative().flex_1().gap_2();
@@ -716,7 +792,14 @@ impl Shell {
                 .max_h(px(112.))
                 .overflow_y_scroll()
                 .flex_shrink_0()
-                .child(label(format!("Глава {}", book.chapters[n].number)).flex_shrink_0());
+                .child(
+                    label(format_ui!(
+                        "Chapter {}",
+                        "Глава {}",
+                        book.chapters[n].number
+                    ))
+                    .flex_shrink_0(),
+                );
             for (i, version) in book.chapters[n].choices() {
                 let use_profile = version.translation.locked
                     || original.chapters[*failed].editions.iter().any(|v| {
@@ -725,7 +808,7 @@ impl Shell {
                             && v.translation.external_id == version.translation.external_id
                     });
                 let name = if version.translation.locked {
-                    format!("{} · платно", version.label())
+                    format_ui!("{} · paid", "{} · платно", version.label())
                 } else {
                     version.label()
                 };
@@ -734,11 +817,17 @@ impl Shell {
                     let site = source(&version.chapter.manga_id.source);
                     let (label, tip) = if card.is_some() {
                         (
-                            format!("{site} · карточка ↗"),
-                            format!("Открыть список глав · {site}"),
+                            format_ui!("{site} · title page ↗", "{site} · карточка ↗"),
+                            format_ui!(
+                                "Open chapter list · {site}",
+                                "Открыть список глав · {site}"
+                            ),
                         )
                     } else {
-                        (format!("{site} ↗"), format!("Открыть в браузере · {name}"))
+                        (
+                            format!("{site} ↗"),
+                            format_ui!("Open in browser · {name}", "Открыть в браузере · {name}"),
+                        )
                     };
                     let url = card.unwrap_or(target.page);
                     line = line.child(
@@ -749,9 +838,9 @@ impl Shell {
                     );
                 }
                 let caption = if version.chapter.manga_id.source.as_str() == "mangabuff" {
-                    "Проверить вход · MangaBuff".to_owned()
+                    tr!("Check sign-in · MangaBuff", "Проверить вход · MangaBuff").to_owned()
                 } else {
-                    format!("В приложении · {name}")
+                    format_ui!("Read in app · {name}", "В приложении · {name}")
                 };
                 line = line.child(
                     btn(("profile", i), caption, false)
@@ -766,7 +855,10 @@ impl Shell {
             content = content.child(line)
         }
         if t.busy {
-            content = content.child(label("Ищем доступный перевод…"))
+            content = content.child(label(tr!(
+                "Finding an available translation…",
+                "Ищем доступный перевод…"
+            )))
         }
         if let (Some(r), Some(book)) = (&t.reading, &t.book) {
             let continuous = self.library.continuous;
@@ -783,14 +875,17 @@ impl Shell {
                 .dimensions(t.page)
                 .map(|(original, _)| (w * self.dpi * 100. / original as f32).round() as u32);
             let scale = if self.library.zoom == 0 && !native {
-                "Авто".to_owned()
+                tr!("Auto", "Авто").to_owned()
             } else {
                 percent.map_or_else(|| "…".to_owned(), |p| format!("{p}%"))
             };
             let reset_tip = self.dimensions(t.page).zip(percent).map_or_else(
-                || "Вписать по ширине · Ctrl 0".to_owned(),
+                || tr!("Fit width · Ctrl+0", "Вписать по ширине · Ctrl 0").to_owned(),
                 |((width, height), p)| {
-                    format!("Оригинал {width} × {height} пкс · показ {p}% · вписать Ctrl 0")
+                    format_ui!(
+                        "Original {width} × {height} px · shown at {p}% · fit with Ctrl+0",
+                        "Оригинал {width} × {height} пкс · показ {p}% · вписать Ctrl 0"
+                    )
                 },
             );
 
@@ -909,7 +1004,7 @@ impl Shell {
                         .bg(rgb(PANEL));
                     if let Some(error) = self.errors.get(&i) {
                         skeleton = skeleton.child(label(error.clone())).child(
-                            btn("retry", "Повторить", true).on_click(cx.listener(
+                            btn("retry", tr!("Retry", "Повторить"), true).on_click(cx.listener(
                                 move |s, _, _, cx| {
                                     cx.stop_propagation();
                                     s.errors.remove(&i);
@@ -919,7 +1014,11 @@ impl Shell {
                         )
                     } else {
                         skeleton = skeleton
-                            .child(label(format!("Загрузка страницы {}…", i + 1)))
+                            .child(label(format_ui!(
+                                "Loading page {}…",
+                                "Загрузка страницы {}…",
+                                i + 1
+                            )))
                             .child(div().w_full().h(px(165.)).rounded_lg().bg(rgb(RAISED)))
                             .child(
                                 row()
@@ -943,13 +1042,16 @@ impl Shell {
             }
             if self.auto.is_some() && !self.conceal() {
                 page = page.child(
-                    label("↕   Автопрокрутка   ·   СКМ для остановки")
-                        .absolute()
-                        .top_2()
-                        .left_2()
-                        .bg(rgb(PANEL))
-                        .p_2()
-                        .rounded_lg(),
+                    label(tr!(
+                        "↕   Auto-scroll   ·   Middle-click to stop",
+                        "↕   Автопрокрутка   ·   СКМ для остановки"
+                    ))
+                    .absolute()
+                    .top_2()
+                    .left_2()
+                    .bg(rgb(PANEL))
+                    .p_2()
+                    .rounded_lg(),
                 )
             }
             let at_end = t.archive.is_none()
@@ -989,7 +1091,7 @@ impl Shell {
                             .object_fit(ObjectFit::Contain),
                     );
                 }
-                page = page.child(tip.child(label(format!("Страница {}", i + 1))));
+                page = page.child(tip.child(label(format_ui!("Page {}", "Страница {}", i + 1))));
             }
             let view = row()
                 .relative()
@@ -1062,12 +1164,12 @@ impl Shell {
                         "start",
                         if started {
                             if small {
-                                "Продолжить".to_string()
+                                tr!("Continue", "Продолжить").to_string()
                             } else {
-                                format!("Продолжить · {}", ch.number)
+                                format_ui!("Continue · {}", "Продолжить · {}", ch.number)
                             }
                         } else {
-                            "Начать".into()
+                            tr!("Start", "Начать").into()
                         },
                         true,
                     )
@@ -1077,12 +1179,14 @@ impl Shell {
             } else {
                 let seed = t.seed.clone();
                 let id = t.id;
-                info = info.child(btn("reload", "Загрузить снова", true).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        s.tabs.retain(|tab| tab.id != id);
-                        s.open(seed.clone(), cx)
-                    },
-                )))
+                info = info.child(
+                    btn("reload", tr!("Reload", "Загрузить снова"), true).on_click(cx.listener(
+                        move |s, _, _, cx| {
+                            s.tabs.retain(|tab| tab.id != id);
+                            s.open(seed.clone(), cx)
+                        },
+                    )),
+                )
             }
         }
         let favorite = self.library.find(&t.seed.id).is_some_and(|m| m.favorite);
@@ -1091,9 +1195,9 @@ impl Shell {
                 btn(
                     "favorite",
                     if favorite {
-                        "★  В избранном"
+                        tr!("★  In favorites", "★  В избранном")
                     } else {
-                        "В избранное"
+                        tr!("Add to favorites", "В избранное")
                     },
                     false,
                 )
@@ -1114,9 +1218,13 @@ impl Shell {
                 t.seed.id.external_id.trim_start_matches('/')
             );
             info = info.child(
-                btn("web", "На сайте ↗", false)
+                btn("web", tr!("Website ↗", "На сайте ↗"), false)
                     .tooltip(|w, cx| {
-                        Tooltip::new("Вход и подтверждение возраста на сайте").build(w, cx)
+                        Tooltip::new(tr!(
+                            "Sign in and verify your age on the website",
+                            "Вход и подтверждение возраста на сайте"
+                        ))
+                        .build(w, cx)
                     })
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
@@ -1157,16 +1265,25 @@ impl Shell {
         {
             let next = book.chapters.len().saturating_sub(t.chapter + 1);
             let mut spot = col().rounded_xl().bg(rgb(0x1e2b43)).p_3().gap_1().child(
-                div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                div().font_weight(FontWeight::SEMIBOLD).child(format_ui!(
+                    "Chapter {}  ·  Page {}",
                     "Глава {}  ·  Стр. {}",
                     ch.number,
                     t.page + 1
                 )),
             );
             if next > 0 {
-                spot = spot.child(label(format!(
+                spot = spot.child(label(format_ui!(
+                    "Unread · {}",
                     "В запасе {}",
-                    quantity(next, ["глава", "главы", "глав"])
+                    quantity(
+                        next,
+                        [
+                            tr!("chapter", "глава"),
+                            tr!("chapters", "главы"),
+                            tr!("chapters", "глав")
+                        ]
+                    )
                 )))
             }
             info = info.child(spot)
@@ -1201,11 +1318,11 @@ impl Shell {
                             btn(
                                 "description",
                                 if expanded {
-                                    "Свернуть"
+                                    tr!("Show less", "Свернуть")
                                 } else if started {
-                                    "Показать описание"
+                                    tr!("Show description", "Показать описание")
                                 } else {
-                                    "Читать полностью"
+                                    tr!("Read more", "Читать полностью")
                                 },
                                 false,
                             )
@@ -1233,7 +1350,7 @@ impl Shell {
                     row()
                         .flex_wrap()
                         .child(
-                            btn("similar", "Похожее →", false)
+                            btn("similar", tr!("Similar →", "Похожее →"), false)
                                 .bg(rgb(0x233555))
                                 .text_color(rgb(0xbbd8ff))
                                 .on_click(cx.listener(move |s, _, w, cx| {
@@ -1245,7 +1362,7 @@ impl Shell {
             }
         }
         if t.discovering {
-            info = info.child(label("Сверяем переводы…"))
+            info = info.child(label(tr!("Checking translations…", "Сверяем переводы…")))
         }
         if let Some(book) = &t.book
             && !book.source_counts.is_empty()
@@ -1274,11 +1391,15 @@ impl Shell {
                 sites = sites.child(
                     btn(
                         "retry-chapters",
-                        format!("Повторить · {}", book.unavailable.len()),
+                        format_ui!("Retry · {}", "Повторить · {}", book.unavailable.len()),
                         false,
                     )
                     .tooltip(move |w, cx| {
-                        Tooltip::new(format!("Не ответили · {message}")).build(w, cx)
+                        Tooltip::new(format_ui!(
+                            "No response · {message}",
+                            "Не ответили · {message}"
+                        ))
+                        .build(w, cx)
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.retry_chapters(id, cx))),
                 );
@@ -1299,10 +1420,10 @@ impl Shell {
                 }) {
                     let site = details.id.source.clone();
                     let credit = c.clone();
-                    let hint = format!("Все работы · {}", credit.name);
+                    let hint = format_ui!("All works · {}", "Все работы · {}", credit.name);
                     links = links.child(
                         row()
-                            .child(label(credit.role.label()).flex_shrink_0())
+                            .child(label(i18n::metadata(credit.role.label())).flex_shrink_0())
                             .child(
                                 row()
                                     .id(("credit", i))
@@ -1330,9 +1451,9 @@ impl Shell {
                         btn(
                             "more-credits",
                             if t.all_credits {
-                                "Свернуть".into()
+                                tr!("Show less", "Свернуть").into()
                             } else {
-                                format!("Ещё  +{}", details.credits.len() - 4)
+                                format_ui!("More  +{}", "Ещё  +{}", details.credits.len() - 4)
                             },
                             false,
                         )
@@ -1349,12 +1470,12 @@ impl Shell {
             for (slot, (kind, title, names)) in [
                 (
                     FacetKind::Genre,
-                    "Жанры",
+                    tr!("Genres", "Жанры"),
                     details.genres.iter().map(|g| &g.name).collect::<Vec<_>>(),
                 ),
                 (
                     FacetKind::Tag,
-                    "Теги",
+                    tr!("Tags", "Теги"),
                     details.tags.iter().map(|t| &t.name).collect::<Vec<_>>(),
                 ),
             ]
@@ -1415,9 +1536,9 @@ impl Shell {
                         btn(
                             ("more-terms", slot),
                             if expanded {
-                                "Свернуть".into()
+                                tr!("Show less", "Свернуть").into()
                             } else {
-                                format!("Ещё +{}", terms.len() - limit)
+                                format_ui!("More +{}", "Ещё +{}", terms.len() - limit)
                             },
                             false,
                         )
@@ -1615,8 +1736,11 @@ impl Render for Shell {
                 self.save_error.load(std::sync::atomic::Ordering::Relaxed),
                 |b| {
                     b.child(
-                        label("Не удалось сохранить библиотеку. Проверьте папку RustyManga.")
-                            .text_color(rgb(0xffbc90)),
+                        label(tr!(
+                            "Couldn’t save your library. Check the RustyManga folder.",
+                            "Не удалось сохранить библиотеку. Проверьте папку RustyManga."
+                        ))
+                        .text_color(rgb(0xffbc90)),
                     )
                 },
             )

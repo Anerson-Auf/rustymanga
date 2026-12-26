@@ -12,22 +12,39 @@ impl Shell {
             .flex_wrap()
             .gap_1()
             .child(
-                btn("archive", "Открыть CBZ, ZIP, CBR", true)
-                    .on_click(cx.listener(|s, _, _, cx| s.choose_local(false, cx))),
+                btn(
+                    "archive",
+                    tr!("Open CBZ, ZIP, CBR", "Открыть CBZ, ZIP, CBR"),
+                    true,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.choose_local(false, cx))),
             )
             .child(
-                btn("directory", "Папка с картинками", false)
-                    .on_click(cx.listener(|s, _, _, cx| s.choose_local(true, cx))),
+                btn(
+                    "directory",
+                    tr!("Image folder", "Папка с картинками"),
+                    false,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.choose_local(true, cx))),
             )
             .child(
                 btn(
                     "disk",
-                    format!("{} МБ из {} ГБ", d.used() >> 20, d.limit_gib),
+                    format_ui!(
+                        "{} MB of {} GB",
+                        "{} МБ из {} ГБ",
+                        d.used() >> 20,
+                        d.limit_gib
+                    ),
                     false,
                 )
                 .bg(rgb(RAISED))
                 .tooltip(|w, cx| {
-                    Tooltip::new("Изменить лимит диска · 1 / 2 / 5 / 10 ГБ").build(w, cx)
+                    Tooltip::new(tr!(
+                        "Change disk limit · 1 / 2 / 5 / 10 GB",
+                        "Изменить лимит диска · 1 / 2 / 5 / 10 ГБ"
+                    ))
+                    .build(w, cx)
                 })
                 .on_click(cx.listener(|s, _, _, cx| {
                     let d = &mut s.library.collection.downloads;
@@ -47,9 +64,9 @@ impl Shell {
                 btn(
                     "auto",
                     if d.auto == 0 {
-                        "Автозагрузка выкл.".into()
+                        tr!("Auto-download off", "Автозагрузка выкл.").into()
                     } else {
-                        format!("Вперёд на {} гл.", d.auto)
+                        format_ui!("Download ahead · {} ch.", "Вперёд на {} гл.", d.auto)
                     },
                     d.auto > 0,
                 )
@@ -64,21 +81,24 @@ impl Shell {
                 })),
             )
             .child(
-                btn("erase", "Удалять прочитанные", d.delete_read).on_click(cx.listener(
-                    |s, _, _, cx| {
-                        let d = &mut s.library.collection.downloads;
-                        d.delete_read = !d.delete_read;
-                        s.persist(cx)
-                    },
-                )),
+                btn(
+                    "erase",
+                    tr!("Delete after reading", "Удалять прочитанные"),
+                    d.delete_read,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    let d = &mut s.library.collection.downloads;
+                    d.delete_read = !d.delete_read;
+                    s.persist(cx)
+                })),
             )
             .child(
                 btn(
                     "pause",
                     if paused {
-                        "Продолжить"
+                        tr!("Continue", "Продолжить")
                     } else {
-                        "Пауза после главы"
+                        tr!("Pause after chapter", "Пауза после главы")
                     },
                     false,
                 )
@@ -89,77 +109,84 @@ impl Shell {
                     cx.notify()
                 })),
             )
-            .child(label(format!("В очереди · {}", self.offline.queue.len())));
+            .child(label(format_ui!(
+                "Queued · {}",
+                "В очереди · {}",
+                self.offline.queue.len()
+            )));
         let mut rows = col().id("downloads").overflow_y_scroll().flex_1().gap_2();
         if d.saved.is_empty() {
-            rows = rows.child(label(
-                "Выберите «Скачать» в карточке или откройте локальный архив.",
-            ))
+            rows = rows.child(label(tr!(
+                "Select “Download” on a title page or open a local archive.",
+                "Выберите «Скачать» в карточке или откройте локальный архив."
+            )))
         }
         for (i, download) in d.saved.iter().enumerate().skip(page).take(20) {
             let file = download.clone();
             let id = file.id.clone();
             let confirm = self.offline.confirm.as_ref() == Some(&id);
-            rows =
-                rows.child(
-                    row()
-                        .flex_shrink_0()
-                        .rounded_lg()
-                        .p_2()
-                        .bg(rgb(PANEL))
-                        .child(
-                            col()
-                                .flex_1()
-                                .child(div().truncate().child(format!(
-                                    "{}   ·   Гл. {}",
-                                    file.seed.title, file.number
-                                )))
-                                .child(label(format!(
-                                    "{}  ·  {:.1} МБ",
-                                    file.team
-                                        .team
-                                        .as_deref()
-                                        .unwrap_or(file.team.source.as_str()),
-                                    file.bytes as f64 / 1048576.
-                                ))),
+            rows = rows.child(
+                row()
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .p_2()
+                    .bg(rgb(PANEL))
+                    .child(
+                        col()
+                            .flex_1()
+                            .child(div().truncate().child(format_ui!(
+                                "{}   ·   Ch. {}",
+                                "{}   ·   Гл. {}",
+                                file.seed.title,
+                                file.number
+                            )))
+                            .child(label(format_ui!(
+                                "{}  ·  {:.1} MB",
+                                "{}  ·  {:.1} МБ",
+                                file.team
+                                    .team
+                                    .as_deref()
+                                    .unwrap_or(file.team.source.as_str()),
+                                file.bytes as f64 / 1048576.
+                            ))),
+                    )
+                    .child(
+                        btn(("read-local", i), tr!("Read", "Читать"), false)
+                            .text_color(rgb(0xa7caff))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open_saved(file.clone(), cx)),
+                            ),
+                    )
+                    .child(
+                        btn(
+                            ("erase-local", i),
+                            if confirm {
+                                tr!("Confirm deletion?", "Точно удалить?")
+                            } else {
+                                tr!("Delete", "Удалить")
+                            },
+                            confirm,
                         )
-                        .child(
-                            btn(("read-local", i), "Читать", false)
-                                .text_color(rgb(0xa7caff))
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.open_saved(file.clone(), cx)),
-                                ),
-                        )
-                        .child(
-                            btn(
-                                ("erase-local", i),
-                                if confirm {
-                                    "Точно удалить?"
-                                } else {
-                                    "Удалить"
-                                },
-                                confirm,
-                            )
-                            .on_click(cx.listener(
-                                move |s, _, _, cx| {
-                                    if confirm {
-                                        s.remove_download(&id, cx)
-                                    } else {
-                                        s.offline.confirm = Some(id.clone());
-                                        cx.notify()
-                                    }
-                                },
-                            )),
-                        )
-                        .when(confirm, |b| {
-                            b.child(btn(("cancel-local", i), "Отмена", false).on_click(
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if confirm {
+                                s.remove_download(&id, cx)
+                            } else {
+                                s.offline.confirm = Some(id.clone());
+                                cx.notify()
+                            }
+                        })),
+                    )
+                    .when(confirm, |b| {
+                        b.child(
+                            btn(("cancel-local", i), tr!("Cancel", "Отмена"), false).on_click(
                                 cx.listener(|s, _, _, cx| {
                                     s.offline.confirm = None;
                                     cx.notify()
                                 }),
-                            ))
-                        }),
-                );
+                            ),
+                        )
+                    }),
+            );
         }
         col()
             .flex_1()
@@ -172,20 +199,20 @@ impl Shell {
                 row()
                     .justify_end()
                     .when(page > 0, |b| {
-                        b.child(btn("prev-downloads", "Назад", false).on_click(cx.listener(
-                            move |s, _, _, cx| {
+                        b.child(btn("prev-downloads", tr!("Back", "Назад"), false).on_click(
+                            cx.listener(move |s, _, _, cx| {
                                 s.offline.start = page.saturating_sub(20);
                                 cx.notify()
-                            },
-                        )))
+                            }),
+                        ))
                     })
                     .when(page + 20 < d.saved.len(), |b| {
-                        b.child(btn("next-downloads", "Далее", false).on_click(cx.listener(
-                            move |s, _, _, cx| {
+                        b.child(btn("next-downloads", tr!("Next", "Далее"), false).on_click(
+                            cx.listener(move |s, _, _, cx| {
                                 s.offline.start = page + 20;
                                 cx.notify()
-                            },
-                        )))
+                            }),
+                        ))
                     }),
             )
     }
@@ -199,7 +226,7 @@ impl Shell {
         let bar = bar.child(
             btn(
                 "choose-download",
-                "Скачать",
+                tr!("Download", "Скачать"),
                 self.offline.select.is_some_and(|p| p.0 == id),
             )
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -217,21 +244,27 @@ impl Shell {
         bar.child(
             btn(
                 "one-download",
-                format!("Гл. {}", book.chapters[index].number),
+                format_ui!("Ch. {}", "Гл. {}", book.chapters[index].number),
                 false,
             )
             .bg(rgb(RAISED))
             .on_click(cx.listener(move |s, _, _, cx| s.enqueue(index, index, cx))),
         )
         .child(
-            btn("download-all", "Все доступные", false)
+            btn("download-all", tr!("All available", "Все доступные"), false)
                 .bg(rgb(RAISED))
                 .on_click(cx.listener(move |s, _, _, cx| s.enqueue(0, usize::MAX, cx))),
         )
         .child(label(if self.offline.select == Some((id, usize::MAX)) {
-            "Или выберите первую главу в списке"
+            tr!(
+                "Or select the first chapter in the list",
+                "Или выберите первую главу в списке"
+            )
         } else {
-            "Выберите последнюю главу в списке"
+            tr!(
+                "Select the last chapter in the list",
+                "Выберите последнюю главу в списке"
+            )
         }))
     }
 }

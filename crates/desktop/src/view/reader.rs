@@ -265,123 +265,137 @@ impl Shell {
     ) -> Stateful<Div> {
         let opts = &self.controls.options;
         let native = self.library.native_size && self.library.zoom == 0;
-        let mut panel = col()
-            .id("reader-menu")
-            .absolute()
-            .top(px(if self.immersive() { 132. } else { 4. }))
-            .bottom(px(if self.immersive() { 22. } else { 4. }))
-            .right_1()
-            .w(px(294.))
-            .p_3()
-            .overflow_y_scroll()
-            .bg(rgb(PANEL))
-            .rounded_xl()
-            .shadow_lg()
-            .gap_3()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                cx.stop_propagation();
-                s.controls.menu = false;
-                s.controls.shortcuts = None;
-                s.wake(cx);
-                cx.notify()
-            }))
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        label("Чтение")
-                            .text_color(rgb(TXT))
-                            .font_weight(FontWeight::BOLD),
-                    )
-                    .child(
-                        btn("done", "Скрыть  ×", false).on_click(cx.listener(|s, _, _, cx| {
-                            s.controls.menu = false;
-                            s.controls.shortcuts = None;
-                            cx.notify()
-                        })),
-                    ),
-            )
-            .child(
-                row()
-                    .gap_1()
-                    .child(
-                        btn("zoom-out", "−", false)
-                            .aria_label("Уменьшить")
-                            .tooltip(|w, cx| Tooltip::new("Уменьшить · Ctrl −").build(w, cx))
-                            .on_click(cx.listener(|s, _, _, cx| s.zoom(-1, cx))),
-                    )
-                    .child(
-                        btn("reset", scale, !native)
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                            .on_click(cx.listener(|s, _, _, cx| s.zoom(0, cx))),
-                    )
-                    .child(
-                        btn("zoom-in", "+", false)
-                            .aria_label("Увеличить")
-                            .tooltip(|w, cx| Tooltip::new("Увеличить · Ctrl +").build(w, cx))
-                            .on_click(cx.listener(|s, _, _, cx| s.zoom(1, cx))),
-                    )
-                    .child(
-                        btn("native", "1:1", native)
-                            .on_click(cx.listener(|s, _, _, cx| s.native_zoom(cx))),
-                    ),
-            )
-            .child(
-                row()
-                    .gap_1()
-                    .child(
-                        btn(
-                            "single",
-                            "Страница",
-                            !self.library.continuous && !opts.double,
+        let mut panel =
+            col()
+                .id("reader-menu")
+                .absolute()
+                .top(px(if self.immersive() { 132. } else { 4. }))
+                .bottom(px(if self.immersive() { 22. } else { 4. }))
+                .right_1()
+                .w(px(294.))
+                .p_3()
+                .overflow_y_scroll()
+                .bg(rgb(PANEL))
+                .rounded_xl()
+                .shadow_lg()
+                .gap_3()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.controls.menu = false;
+                    s.controls.shortcuts = None;
+                    s.wake(cx);
+                    cx.notify()
+                }))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            label(tr!("Reader", "Чтение"))
+                                .text_color(rgb(TXT))
+                                .font_weight(FontWeight::BOLD),
                         )
-                        .px_2()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.controls.options.double = false;
-                            if s.library.continuous {
-                                s.toggle_mode(cx)
-                            } else {
-                                s.save_options(cx)
-                            }
-                        })),
-                    )
-                    .child(
-                        btn(
-                            "double",
-                            "Разворот",
-                            !self.library.continuous && opts.double,
+                        .child(btn("done", tr!("Hide  ×", "Скрыть  ×"), false).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.controls.menu = false;
+                                s.controls.shortcuts = None;
+                                cx.notify()
+                            }),
+                        )),
+                )
+                .child(
+                    row()
+                        .gap_1()
+                        .child(
+                            btn("zoom-out", "−", false)
+                                .aria_label(tr!("Zoom out", "Уменьшить"))
+                                .tooltip(|w, cx| {
+                                    Tooltip::new(tr!("Zoom out · Ctrl −", "Уменьшить · Ctrl −"))
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(|s, _, _, cx| s.zoom(-1, cx))),
                         )
-                        .px_2()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.controls.options.double = true;
-                            s.library.zoom = 0;
-                            s.library.native_size = false;
-                            if s.library.continuous {
-                                s.toggle_mode(cx)
-                            } else {
-                                s.save_options(cx)
-                            }
-                        })),
-                    )
-                    .child(
-                        btn("strip", "Лента", self.library.continuous)
+                        .child(
+                            btn("reset", scale, !native)
+                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                                .on_click(cx.listener(|s, _, _, cx| s.zoom(0, cx))),
+                        )
+                        .child(
+                            btn("zoom-in", "+", false)
+                                .aria_label(tr!("Zoom in", "Увеличить"))
+                                .tooltip(|w, cx| {
+                                    Tooltip::new(tr!("Zoom in · Ctrl +", "Увеличить · Ctrl +"))
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(|s, _, _, cx| s.zoom(1, cx))),
+                        )
+                        .child(
+                            btn("native", "1:1", native)
+                                .on_click(cx.listener(|s, _, _, cx| s.native_zoom(cx))),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap_1()
+                        .child(
+                            btn(
+                                "single",
+                                tr!("Page", "Страница"),
+                                !self.library.continuous && !opts.double,
+                            )
                             .px_2()
                             .on_click(cx.listener(|s, _, _, cx| {
-                                if !s.library.continuous {
+                                s.controls.options.double = false;
+                                if s.library.continuous {
                                     s.toggle_mode(cx)
+                                } else {
+                                    s.save_options(cx)
                                 }
                             })),
-                    ),
-            )
-            .when(!self.library.continuous && opts.double, |b| {
-                b.child(label("Справа налево · от 740 px · Авто"))
-            })
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(
-                        btn("page-gap", format!("Зазор {} px", self.page_gap()), false)
+                        )
+                        .child(
+                            btn(
+                                "double",
+                                tr!("Spread", "Разворот"),
+                                !self.library.continuous && opts.double,
+                            )
+                            .px_2()
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.controls.options.double = true;
+                                s.library.zoom = 0;
+                                s.library.native_size = false;
+                                if s.library.continuous {
+                                    s.toggle_mode(cx)
+                                } else {
+                                    s.save_options(cx)
+                                }
+                            })),
+                        )
+                        .child(
+                            btn("strip", tr!("Continuous", "Лента"), self.library.continuous)
+                                .px_2()
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if !s.library.continuous {
+                                        s.toggle_mode(cx)
+                                    }
+                                })),
+                        ),
+                )
+                .when(!self.library.continuous && opts.double, |b| {
+                    b.child(label(tr!(
+                        "Right to left · 740 px and up · Auto",
+                        "Справа налево · от 740 px · Авто"
+                    )))
+                })
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child(
+                            btn(
+                                "page-gap",
+                                format_ui!("Gap {} px", "Зазор {} px", self.page_gap()),
+                                false,
+                            )
                             .bg(rgb(RAISED))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 let o = &mut s.controls.options;
@@ -393,9 +407,13 @@ impl Shell {
                                 };
                                 s.save_options(cx)
                             })),
-                    )
-                    .child(
-                        btn("speed", format!("Скорость {}%", opts.speed), false)
+                        )
+                        .child(
+                            btn(
+                                "speed",
+                                format_ui!("Speed {}%", "Скорость {}%", opts.speed),
+                                false,
+                            )
                             .bg(rgb(RAISED))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 let o = &mut s.controls.options;
@@ -407,39 +425,48 @@ impl Shell {
                                 };
                                 s.save_options(cx)
                             })),
-                    )
-                    .child(btn("smooth", "Плавно", opts.smooth).on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.controls.options.smooth = !s.controls.options.smooth;
-                            s.save_options(cx)
-                        },
-                    )))
-                    .child(
-                        btn(
-                            "night",
-                            match opts.night {
-                                1 => "Ночь · мягко",
-                                2 => "Ночь · темнее",
-                                _ => "Ночной фильтр",
-                            },
-                            opts.night > 0,
                         )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            let night = &mut s.controls.options.night;
-                            *night = match *night {
-                                0 => 1,
-                                1 => 2,
-                                _ => 0,
-                            };
-                            s.save_options(cx);
-                            cx.notify()
-                        })),
-                    )
-                    .child(
-                        btn("hide-chrome", "Автоскрытие", opts.auto_hide)
+                        .child(
+                            btn("smooth", tr!("Smooth", "Плавно"), opts.smooth).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.controls.options.smooth = !s.controls.options.smooth;
+                                    s.save_options(cx)
+                                }),
+                            ),
+                        )
+                        .child(
+                            btn(
+                                "night",
+                                match opts.night {
+                                    1 => tr!("Night · soft", "Ночь · мягко"),
+                                    2 => tr!("Night · darker", "Ночь · темнее"),
+                                    _ => tr!("Night filter", "Ночной фильтр"),
+                                },
+                                opts.night > 0,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                let night = &mut s.controls.options.night;
+                                *night = match *night {
+                                    0 => 1,
+                                    1 => 2,
+                                    _ => 0,
+                                };
+                                s.save_options(cx);
+                                cx.notify()
+                            })),
+                        )
+                        .child(
+                            btn(
+                                "hide-chrome",
+                                tr!("Auto-hide", "Автоскрытие"),
+                                opts.auto_hide,
+                            )
                             .tooltip(|w, cx| {
-                                Tooltip::new("Подведите мышь к краю, чтобы вернуть панели")
-                                    .build(w, cx)
+                                Tooltip::new(tr!(
+                                    "Move the pointer to the edge to show controls",
+                                    "Подведите мышь к краю, чтобы вернуть панели"
+                                ))
+                                .build(w, cx)
                             })
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.controls.options.auto_hide = !s.controls.options.auto_hide;
@@ -448,9 +475,13 @@ impl Shell {
                                 cx.notify();
                                 s.save_options(cx)
                             })),
-                    )
-                    .child(
-                        btn("fullscreen", "На весь экран   F11", false)
+                        )
+                        .child(
+                            btn(
+                                "fullscreen",
+                                tr!("Full screen   F11", "На весь экран   F11"),
+                                false,
+                            )
                             .bg(rgb(RAISED))
                             .on_click(cx.listener(|s, _, w, cx| {
                                 w.toggle_fullscreen();
@@ -458,9 +489,9 @@ impl Shell {
                                 s.wake(cx);
                                 cx.notify()
                             })),
-                    ),
-            )
-            .child(label("Перевод").flex_shrink_0());
+                        ),
+                )
+                .child(label(tr!("Translation", "Перевод")).flex_shrink_0());
         if let (Some(book), Some(reading)) = (&t.book, &t.reading) {
             for (i, version) in book.chapters[t.chapter].choices() {
                 let index = t.chapter;
@@ -468,7 +499,11 @@ impl Shell {
                 let text = format!(
                     "{}{}",
                     version.label(),
-                    if locked { " · закрыто" } else { "" }
+                    if locked {
+                        tr!(" · locked", " · закрыто")
+                    } else {
+                        ""
+                    }
                 );
                 let tip = text.clone();
                 panel = panel.child(
@@ -482,13 +517,18 @@ impl Shell {
                 );
             }
         }
-        panel = panel.child(label("Горячие клавиши").flex_shrink_0());
-        for (i, name) in ["Закладка", "Лента / страницы", "Настройки", "Список глав"]
-            .into_iter()
-            .enumerate()
+        panel = panel.child(label(tr!("Keyboard shortcuts", "Горячие клавиши")).flex_shrink_0());
+        for (i, name) in [
+            tr!("Bookmark", "Закладка"),
+            tr!("Continuous / pages", "Лента / страницы"),
+            tr!("Settings", "Настройки"),
+            tr!("Chapter list", "Список глав"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let key = if self.controls.shortcuts == Some(i) {
-                "Нажмите…".to_string()
+                tr!("Press a key…", "Нажмите…").to_string()
             } else {
                 self.library.collection.keys[i].to_uppercase()
             };
@@ -673,14 +713,23 @@ impl Shell {
             if compact {
                 format!("↶  {}", previous + 1)
             } else {
-                format!("↶  Вернуться · стр. {}", previous + 1)
+                format_ui!("↶  Return · p. {}", "↶  Вернуться · стр. {}", previous + 1)
             },
             false,
         )
         .when(compact, |b| b.px_1())
-        .aria_label(format!("Вернуться на страницу {}", previous + 1))
+        .aria_label(format_ui!(
+            "Return to page {}",
+            "Вернуться на страницу {}",
+            previous + 1
+        ))
         .tooltip(move |w, cx| {
-            Tooltip::new(format!("Вернуться на страницу {}", previous + 1)).build(w, cx)
+            Tooltip::new(format_ui!(
+                "Return to page {}",
+                "Вернуться на страницу {}",
+                previous + 1
+            ))
+            .build(w, cx)
         })
         .bg(rgb(RAISED))
         .on_click(cx.listener(|s, _, _, cx| {
@@ -705,7 +754,7 @@ impl Shell {
             line = line.child(
                 btn(
                     "next-chapter",
-                    format!("Дальше · Глава {}  →", next.number),
+                    format_ui!("Next · Chapter {}  →", "Дальше · Глава {}  →", next.number),
                     true,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -721,9 +770,9 @@ impl Shell {
                     btn(
                         "notify-next",
                         if watch {
-                            "✓  Слежу"
+                            tr!("✓  Following", "✓  Слежу")
                         } else {
-                            "Уведомить о продолжении"
+                            tr!("Notify me of new chapters", "Уведомить о продолжении")
                         },
                         !watch,
                     )
@@ -735,24 +784,30 @@ impl Shell {
                     })),
                 )
                 .child(
-                    btn("read-others", "К начатым", false)
-                        .on_click(cx.listener(|s, _, _, cx| s.switch(Section::History, cx))),
+                    btn(
+                        "read-others",
+                        tr!("Back to reading list", "К начатым"),
+                        false,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.switch(Section::History, cx))),
                 );
         }
         if let Some(entry) = book.chapters.get(index)
             && entry.editions.len() > 1
         {
             let anchor = entry.editions[0].clone();
-            line = line.child(btn("swap-version", "Перевод", false).on_click(cx.listener(
-                move |s, e: &ClickEvent, _, cx| {
-                    s.menu = Some(tabs::Menu::Versions(
-                        id,
-                        Box::new(anchor.clone()),
-                        e.position(),
-                    ));
-                    cx.notify()
-                },
-            )))
+            line = line.child(
+                btn("swap-version", tr!("Translation", "Перевод"), false).on_click(cx.listener(
+                    move |s, e: &ClickEvent, _, cx| {
+                        s.menu = Some(tabs::Menu::Versions(
+                            id,
+                            Box::new(anchor.clone()),
+                            e.position(),
+                        ));
+                        cx.notify()
+                    },
+                )),
+            )
         }
         line
     }
@@ -815,7 +870,7 @@ impl Shell {
             .w_full()
             .flex_shrink_0()
             .cursor_pointer()
-            .aria_label("Перейти на страницу")
+            .aria_label(tr!("Go to page", "Перейти на страницу"))
             .child(
                 div()
                     .rounded_full()

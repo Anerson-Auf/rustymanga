@@ -222,9 +222,16 @@ impl Shell {
             }));
         if !self.closed.is_empty() && matches!(menu, Menu::Commands | Menu::Tab(..)) {
             panel = panel.child(
-                btn("restore", "Вернуть вкладку   Ctrl+Shift+T", false)
-                    .justify_start()
-                    .on_click(cx.listener(|s, _, _, cx| s.reopen_closed(cx))),
+                btn(
+                    "restore",
+                    tr!(
+                        "Reopen tab   Ctrl+Shift+T",
+                        "Вернуть вкладку   Ctrl+Shift+T"
+                    ),
+                    false,
+                )
+                .justify_start()
+                .on_click(cx.listener(|s, _, _, cx| s.reopen_closed(cx))),
             );
         }
         match menu {
@@ -238,9 +245,13 @@ impl Shell {
                 };
                 let entry = &book.chapters[index];
                 panel = panel.child(
-                    label(format!("Глава {} · Переводы", entry.number))
-                        .px_2()
-                        .py_1(),
+                    label(format_ui!(
+                        "Chapter {} · Translations",
+                        "Глава {} · Переводы",
+                        entry.number
+                    ))
+                    .px_2()
+                    .py_1(),
                 );
                 let mut sites = std::collections::HashSet::new();
                 for (j, version) in entry.editions.iter().enumerate() {
@@ -249,14 +260,21 @@ impl Shell {
                     let chosen = t.preferred.as_ref() == Some(&version.identity());
                     let name = version.team_label().unwrap_or_else(|| {
                         if version.translation.external_id.is_empty() {
-                            "Читать".into()
+                            tr!("Read", "Читать").into()
                         } else {
-                            format!("Версия {}", version.translation.external_id)
+                            format_ui!("Version {}", "Версия {}", version.translation.external_id)
                         }
                     });
                     let edition = version.clone();
-                    let caption =
-                        format!("{}{}", source(&site), if locked { " · платно" } else { "" });
+                    let caption = format!(
+                        "{}{}",
+                        source(&site),
+                        if locked {
+                            tr!(" · paid", " · платно")
+                        } else {
+                            ""
+                        }
+                    );
                     let tip = format!("{name} · {caption}");
                     panel = panel.child(
                         col()
@@ -290,7 +308,7 @@ impl Shell {
                         panel = panel.child(
                             btn(
                                 ("sign-in-here", j),
-                                format!("Войти · {}", source(&site)),
+                                format_ui!("Sign in · {}", "Войти · {}", source(&site)),
                                 false,
                             )
                             .on_click(cx.listener(
@@ -305,17 +323,24 @@ impl Shell {
             }
             Menu::Home(_) => panel = self.home_settings(panel, cx),
             Menu::Commands => {
-                panel = panel.child(label("Быстрый переход   ·   Ctrl K").mx_2().my_1());
+                panel = panel.child(
+                    label(tr!(
+                        "Quick access   ·   Ctrl+K",
+                        "Быстрый переход   ·   Ctrl K"
+                    ))
+                    .mx_2()
+                    .my_1(),
+                );
                 for (i, (name, section)) in [
-                    ("Главная", Section::Home),
-                    ("Каталог", Section::Catalog),
-                    ("Библиотека", Section::Library),
-                    ("Новые главы", Section::News),
-                    ("Для вас", Section::Picks),
-                    ("История", Section::History),
-                    ("Закладки", Section::Pins),
-                    ("Загрузки", Section::Downloads),
-                    ("Источники", Section::Sources),
+                    (tr!("Home", "Главная"), Section::Home),
+                    (tr!("Catalog", "Каталог"), Section::Catalog),
+                    (tr!("Library", "Библиотека"), Section::Library),
+                    (tr!("New chapters", "Новые главы"), Section::News),
+                    (tr!("For you", "Для вас"), Section::Picks),
+                    (tr!("History", "История"), Section::History),
+                    (tr!("Bookmarks", "Закладки"), Section::Pins),
+                    (tr!("Downloads", "Загрузки"), Section::Downloads),
+                    (tr!("Sources", "Источники"), Section::Sources),
                 ]
                 .into_iter()
                 .enumerate()
@@ -328,12 +353,16 @@ impl Shell {
                     ))
                 }
                 panel = panel.child(
-                    btn("open-archive", "Открыть архив…", false)
-                        .justify_start()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.menu = None;
-                            s.choose_local(false, cx)
-                        })),
+                    btn(
+                        "open-archive",
+                        tr!("Open archive…", "Открыть архив…"),
+                        false,
+                    )
+                    .justify_start()
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        s.choose_local(false, cx)
+                    })),
                 )
             }
             Menu::Tab(id, _) => {
@@ -345,9 +374,9 @@ impl Shell {
                             btn(
                                 "fix",
                                 if t.fixed {
-                                    "Открепить"
+                                    tr!("Unpin", "Открепить")
                                 } else {
-                                    "Закрепить"
+                                    tr!("Pin", "Закрепить")
                                 },
                                 false,
                             )
@@ -364,9 +393,14 @@ impl Shell {
                             )),
                         )
                         .child(
-                            btn("close-others", "Закрыть другие незакреплённые", false)
-                                .justify_start()
-                                .on_click(cx.listener(move |s, _, _, cx| {
+                            btn(
+                                "close-others",
+                                tr!("Close other unpinned tabs", "Закрыть другие незакреплённые"),
+                                false,
+                            )
+                            .justify_start()
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
                                     s.menu = None;
                                     for i in (0..s.tabs.len()).rev() {
                                         if !s.tabs[i].fixed && s.tabs[i].id != id {
@@ -374,10 +408,11 @@ impl Shell {
                                         }
                                     }
                                     s.activate(id, cx)
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            btn("close-tab", "Закрыть вкладку", false)
+                            btn("close-tab", tr!("Close tab", "Закрыть вкладку"), false)
                                 .justify_start()
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.menu = None;
@@ -394,29 +429,31 @@ impl Shell {
                 panel = panel
                     .child(label(item.title.clone()).mx_2())
                     .child(
-                        btn("open-work", "Открыть во вкладке", false)
+                        btn("open-work", tr!("Open in tab", "Открыть во вкладке"), false)
                             .justify_start()
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.menu = None;
                                 s.open(open.clone(), cx)
                             })),
                     )
-                    .child(btn("plan-work", "В планы", false).justify_start().on_click(
-                        cx.listener(move |s, _, _, cx| {
-                            s.menu = None;
-                            s.library.work_mut(&item).status =
-                                application::library::Status::Planned;
-                            s.rebuild_list();
-                            s.persist(cx)
-                        }),
-                    ))
+                    .child(
+                        btn("plan-work", tr!("Plan to read", "В планы"), false)
+                            .justify_start()
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.menu = None;
+                                s.library.work_mut(&item).status =
+                                    application::library::Status::Planned;
+                                s.rebuild_list();
+                                s.persist(cx)
+                            })),
+                    )
                     .child(
                         btn(
                             "watch-work",
                             if subscribed {
-                                "Перестать следить"
+                                tr!("Unfollow", "Перестать следить")
                             } else {
-                                "Следить за главами"
+                                tr!("Follow chapters", "Следить за главами")
                             },
                             false,
                         )
