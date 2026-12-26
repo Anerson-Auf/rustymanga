@@ -113,7 +113,7 @@
     <string name="downloads_empty">"Скачайте главы в карточке манги для чтения без сети."</string>
     <string name="drag_to_select_a_panel">"Выделите фрагмент пальцем"</string>
     <string name="dropped">"Брошено"</string>
-    <string name="edges_turn_center_opens_menu">"Края и меню в центре"</string>
+    <string name="edges_turn_center_opens_menu">"Края и центр"</string>
     <string name="empty_search">"Ничего не найдено. Измените запрос или фильтры."</string>
     <string name="end_of_this_title">"Конец произведения"</string>
     <string name="excluded">"Исключено"</string>
@@ -132,6 +132,7 @@
     <string name="first_chapter">"Первая глава"</string>
     <string name="fit_spreads">"Подгонять развороты"</string>
     <string name="follow">"Подписаться"</string>
+    <string name="follow_app">"Как в приложении"</string>
     <string name="follow_new_chapters">"Следить за главами"</string>
     <string name="following">"Подписки"</string>
     <string name="following_new_chapters">"Вы подписаны на новые главы"</string>
@@ -142,8 +143,8 @@
     <string name="genre">"Жанр"</string>
     <string name="genres">"Жанры"</string>
     <string name="gesture_controls">"Жесты чтения"</string>
-    <string name="gesture_help">"По умолчанию края листают страницы, центр открывает меню. Жесты можно изменить в параметрах манги."</string>
-    <string name="gestures_only">"Только жесты"</string>
+    <string name="gesture_help">"Края листают страницы, центр открывает меню."</string>
+    <string name="gestures_only">"Только свайпы"</string>
     <string name="google_help">"Google открывается в браузере. Для чтения в приложении привяжите Gmail в настройках MangaBuff и войдите здесь по почте с паролем MangaBuff."</string>
     <string name="guest">"Гость"</string>
     <string name="hide_completed_titles">"Скрыть прочитанное"</string>
@@ -155,6 +156,7 @@
     <string name="home">"Главная"</string>
     <string name="hours_minutes">"%1$s ч %2$s мин"</string>
     <string name="included">"Включено"</string>
+    <string name="inherited_gestures">"Как в приложении · %1$s"</string>
     <string name="install">"Установить"</string>
     <string name="install_help">"Разрешите установку из RustyManga в настройках Android. Затем подтвердите обновление."</string>
     <string name="installer_failed">"Установщик не открылся. Повторите загрузку."</string>
@@ -329,6 +331,7 @@
     <string name="strip_mode_help">"Прокручивайте страницы главы сверху вниз."</string>
     <string name="subscriptions_empty">"Здесь появятся свежие главы и переводы ваших подписок."</string>
     <string name="sun">"Вс"</string>
+    <string name="swipe_help">"Листайте свайпом. Для меню удерживайте палец на странице."</string>
     <string name="sync">"Синхронизация"</string>
     <string name="sync_error">"Обмен прерван. Повторите подключение."</string>
     <string name="sync_help">"ПК недоступен. Проверьте Wi-Fi и откройте RustyManga на ПК."</string>
@@ -340,6 +343,7 @@
     <string name="system_default">"Как в системе"</string>
     <string name="tag">"Тег"</string>
     <string name="tags">"Теги"</string>
+    <string name="tap_help">"Коснитесь страницы в любом месте, чтобы перейти дальше."</string>
     <string name="tap_to_advance">"Касание вперёд"</string>
     <string name="this_chapter_only">"Только эту главу"</string>
     <string name="thu">"Чт"</string>

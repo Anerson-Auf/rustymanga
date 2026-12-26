@@ -78,8 +78,7 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
             Toggle(tr(R.string.right_to_left), opt.rtl) { opt = opt.copy(rtl = it) }
             Toggle(tr(R.string.crop_white_margins), opt.trim) { opt = opt.copy(trim = it) }
             Toggle(tr(R.string.fit_spreads), opt.smart) { opt = opt.copy(smart = it) }
-            val zones = listOf(tr(R.string.tap_to_advance), tr(R.string.edges_turn_center_opens_menu), tr(R.string.gestures_only))
-            Picker(zones.first(), zones[opt.zones], zones.drop(1), Modifier.fillMaxWidth()) { opt = opt.copy(zones = zones.indexOf(it).coerceAtLeast(0)) }
+            GesturePicker(opt.gestures, m.defaultGestures) { opt = opt.copy(gestures = it) }
             Caption(tr(R.string.download_upcoming_chapters_on_wi_fi), lines = 2)
             Picker(tr(R.string.manually), opt.auto.takeIf { it > 0 }?.toString(), listOf("5","10"), Modifier.fillMaxWidth()) {
                 opt = opt.copy(auto = it?.toInt() ?: 0)

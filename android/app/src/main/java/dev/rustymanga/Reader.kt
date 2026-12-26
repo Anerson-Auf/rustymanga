@@ -26,6 +26,7 @@ import kotlin.math.*
 fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (Boolean) -> Unit) {
     val urls = r.pages.urls
     val options = m.options
+    val gestureMode = options.gestures ?: m.defaultGestures
     var frame by remember { mutableStateOf(false) }
     var config by remember { mutableStateOf(false) }
     if (frame) FrameDialog(m,r) { frame = false }
@@ -68,7 +69,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val height = constraints.maxHeight
         val width = constraints.maxWidth
-        val gestures = Modifier.pointerInput(r.pages, mode, options) {
+        val gestures = Modifier.pointerInput(r.pages, mode, options, gestureMode) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 var dragged = false
@@ -101,8 +102,8 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 when {
                     multi -> Unit
                     !dragged && lastTime - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> menu(!show)
-                    !dragged && options.zones == 0 -> move(1)
-                    !dragged && options.zones == 1 -> {
+                    !dragged && gestureMode == GestureMode.Tap -> move(1)
+                    !dragged && gestureMode == GestureMode.Edges -> {
                         val x = down.position.x / size.width
                         if (x in .33f.. .67f) menu(!show)
                         else move(if ((x > .5f) xor options.rtl) 1 else -1)

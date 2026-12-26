@@ -12,6 +12,8 @@ Use **Settings → Updates** to check for a new APK. RustyManga verifies its ver
 
 ## Library and reading
 
+Choose **Settings → Reading gestures** to turn pages with the edges, tap anywhere to advance, or use swipes only. Press and hold for controls in any mode. The **Reader** tab in a title’s settings lets you override gestures or select **Use app default**.
+
 Under **Settings → Default reading mode**, choose **Auto**, **Pages** or **Scroll**. Auto scrolls through manhwa and shows other titles one page at a time. A title’s own reader setting takes priority. Choose **Use default mode** on its **Reader** tab to follow the app setting again.
 
 - **Home** shows recently read titles. Swipe between them, tap the cover for details or tap **Continue** to return to the saved page.

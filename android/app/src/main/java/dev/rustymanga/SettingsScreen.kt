@@ -54,13 +54,7 @@ internal fun SettingsScreen(m: MangaModel, onSites: () -> Unit, onSync: () -> Un
                     m.library.toggle("spoilers", it)
                 }
                 Separator()
-                var gestures by rememberSaveable { mutableStateOf(false) }
-                PreferenceRow(Glyph.Touch, tr(R.string.gesture_controls),
-                    Modifier.clickable { gestures = !gestures }) {
-                    Icon(if (gestures) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Muted)
-                }
-                if (gestures) Text(tr(R.string.gesture_help), Modifier.padding(start = 50.dp, end = 16.dp, bottom = 14.dp),
-                    fontSize = 14.sp, lineHeight = 19.sp, color = Muted)
+                GesturePicker(m.defaultGestures) { it?.let(m::chooseGestures) }
             }
             SettingsGroup(tr(R.string.app_preferences)) {
                 LanguageRow()
@@ -187,6 +181,53 @@ private fun PreferenceSwitch(glyph: Glyph, label: String, checked: Boolean, chan
         val track by animateColorAsState(if (checked) Accent else Color(0xff474c5a), tween(140))
         Box(Modifier.size(42.dp, 26.dp).background(track, CircleShape).padding(3.dp)) {
             Box(Modifier.offset(x = travel.dp).size(20.dp).background(Color.White, CircleShape))
+        }
+    }
+}
+
+@Composable
+internal fun GesturePicker(selected: GestureMode?, appDefault: GestureMode? = null, choose: (GestureMode?) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val perTitle = appDefault != null
+    val inset = if (perTitle) 10.dp else 50.dp
+    Row(Modifier.fillMaxWidth().clip(Shape).background(if (perTitle) Bg else Color.Transparent)
+        .clickable(role = Role.Button) { expanded = !expanded }
+        .heightIn(min = 51.dp).padding(horizontal = if (perTitle) 10.dp else 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (!perTitle) {
+            Symbol(Glyph.Touch, Muted)
+            Spacer(Modifier.width(13.dp))
+        }
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(tr(R.string.gesture_controls), fontSize = 15.sp, lineHeight = 20.sp)
+            if (!expanded) {
+                val label = selected?.let { tr(it.label) }
+                    ?: tr(R.string.inherited_gestures, tr(requireNotNull(appDefault).label))
+                Text(label, fontSize = 13.sp, lineHeight = 18.sp, color = Link)
+            }
+        }
+        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Muted)
+    }
+    if (expanded) {
+        BackHandler { expanded = false }
+        Column(Modifier.selectableGroup().background(Bg.copy(alpha = .4f))) {
+            val choices = if (perTitle) listOf(null) + GestureMode.entries else GestureMode.entries
+            choices.forEach { option ->
+                val active = option == selected
+                Row(Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) {
+                    expanded = false
+                    choose(option)
+                }.heightIn(min = 54.dp).padding(start = inset, end = 14.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(tr(option?.label ?: R.string.follow_app), fontSize = 15.sp, lineHeight = 19.sp,
+                            color = if (active) Link else TextMain, fontWeight = FontWeight.Medium)
+                        Text(tr(option?.hint ?: requireNotNull(appDefault).label),
+                            color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                    if (active) Icon(Icons.Default.Check, null, tint = Link)
+                }
+            }
         }
     }
 }

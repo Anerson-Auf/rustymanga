@@ -34,9 +34,24 @@ fun mergeTitles(items: List<Title>): List<List<Title>> {
     return groups
 }
 
+enum class GestureMode(val code: Int, val label: Int, val hint: Int) {
+    Edges(1, R.string.edges_turn_center_opens_menu, R.string.gesture_help),
+    Tap(0, R.string.tap_to_advance, R.string.tap_help),
+    Swipe(2, R.string.gestures_only, R.string.swipe_help);
+
+    companion object {
+        fun from(code: Int) = entries.find { it.code == code }
+
+        fun overrideFor(data: JSONObject): GestureMode? {
+            if (data.has("gestures")) return from(data.optInt("gestures", -1))
+            return from(data.optInt("zones", -1))?.takeUnless { it == Edges }
+        }
+    }
+}
+
 data class Options(
     val rtl: Boolean = false, val trim: Boolean = false, val smart: Boolean = true,
-    val zones: Int = 1, val site: String = "", val team: String = "",
+    val gestures: GestureMode? = null, val site: String = "", val team: String = "",
     val stars: Int = 0, val note: String = "", val tags: List<String> = emptyList(),
     val auto: Int = 0
 ) {
@@ -64,13 +79,18 @@ class Library(context: Context) {
     val read = context.getSharedPreferences("read", Context.MODE_PRIVATE)
     fun enabled(key: String, default: Boolean = false) = prefs.getBoolean(key, default)
     fun toggle(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+    var defaultGestures: GestureMode
+        get() = GestureMode.from(prefs.getInt("defaultGestures", -1)) ?: GestureMode.Edges
+        set(value) { prefs.edit().putInt("defaultGestures", value.code).apply() }
+
     fun options(key: String) = if (!prefs.contains("work:$key")) Options() else prefs.objectAt("work:$key").run {
-        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), optInt("zones", 1),
+        Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), GestureMode.overrideFor(this),
             optString("site"), optString("team"), optInt("stars"), optString("note"),
             optJSONArray("tags")?.strings().orEmpty(), optInt("auto"))
     }
     fun save(key: String, o: Options) = prefs.put("work:$key", JSONObject().apply {
-        put("rtl", o.rtl); put("trim", o.trim); put("smart", o.smart); put("zones", o.zones)
+        put("rtl", o.rtl); put("trim", o.trim); put("smart", o.smart)
+        o.gestures?.let { put("gestures", it.code) }
         put("site", o.site); put("team", o.team); put("stars", o.stars); put("note", o.note)
         put("tags", JSONArray(o.tags)); put("auto", o.auto)
     })

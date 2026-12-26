@@ -113,7 +113,7 @@
     <string name="downloads_empty">"Download chapters from a title page to read offline."</string>
     <string name="drag_to_select_a_panel">"Drag to select a panel"</string>
     <string name="dropped">"Dropped"</string>
-    <string name="edges_turn_center_opens_menu">"Edges turn, center opens menu"</string>
+    <string name="edges_turn_center_opens_menu">"Edges and center"</string>
     <string name="empty_search">"No results. Try a different search or change your filters."</string>
     <string name="end_of_this_title">"End of this title"</string>
     <string name="excluded">"Excluded"</string>
@@ -132,6 +132,7 @@
     <string name="first_chapter">"First chapter"</string>
     <string name="fit_spreads">"Fit spreads"</string>
     <string name="follow">"Follow"</string>
+    <string name="follow_app">"Use app default"</string>
     <string name="follow_new_chapters">"Follow new chapters"</string>
     <string name="following">"Following"</string>
     <string name="following_new_chapters">"Following new chapters"</string>
@@ -142,8 +143,8 @@
     <string name="genre">"Genre"</string>
     <string name="genres">"Genres"</string>
     <string name="gesture_controls">"Reading gestures"</string>
-    <string name="gesture_help">"By default, tap either edge to turn pages and the center to show controls. Change gestures in the settings for each title."</string>
-    <string name="gestures_only">"Gestures only"</string>
+    <string name="gesture_help">"Tap an edge to turn pages or the center for controls."</string>
+    <string name="gestures_only">"Swipe only"</string>
     <string name="google_help">"Google opens in your browser. To read in the app, link Gmail in MangaBuff settings, then sign in here with your email and MangaBuff password."</string>
     <string name="guest">"Guest"</string>
     <string name="hide_completed_titles">"Hide completed titles"</string>
@@ -155,6 +156,7 @@
     <string name="home">"Home"</string>
     <string name="hours_minutes">"%1$s h %2$s min"</string>
     <string name="included">"Included"</string>
+    <string name="inherited_gestures">"App default · %1$s"</string>
     <string name="install">"Install"</string>
     <string name="install_help">"Allow installs from RustyManga in Android settings, then confirm the update."</string>
     <string name="installer_failed">"Installer did not open. Download the file again."</string>
@@ -329,6 +331,7 @@
     <string name="strip_mode_help">"Scroll through the chapter in one continuous strip."</string>
     <string name="subscriptions_empty">"New chapters and translations from your subscriptions will appear here."</string>
     <string name="sun">"Sun"</string>
+    <string name="swipe_help">"Swipe to turn pages. Press and hold for controls."</string>
     <string name="sync">"Sync"</string>
     <string name="sync_error">"Sync interrupted. Try connecting again."</string>
     <string name="sync_help">"PC unavailable. Check Wi-Fi and open RustyManga on your PC."</string>
@@ -340,6 +343,7 @@
     <string name="system_default">"System default"</string>
     <string name="tag">"Tag"</string>
     <string name="tags">"Tags"</string>
+    <string name="tap_help">"Tap anywhere on the page to advance."</string>
     <string name="tap_to_advance">"Tap to advance"</string>
     <string name="this_chapter_only">"This chapter only"</string>
     <string name="thu">"Thu"</string>

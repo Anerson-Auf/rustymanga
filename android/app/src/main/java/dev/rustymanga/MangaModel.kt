@@ -52,6 +52,12 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     }
     val library get() = mangaApp.library
     var options by mutableStateOf(Options())
+    var defaultGestures by mutableStateOf(library.defaultGestures)
+        private set
+    fun chooseGestures(mode: GestureMode) {
+        library.defaultGestures = mode
+        defaultGestures = mode
+    }
     var hideRead by mutableStateOf(false)
     var spoilers by mutableStateOf(false)
     var economy by mutableStateOf(false)
