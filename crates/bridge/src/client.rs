@@ -2,6 +2,16 @@ use super::*;
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(windows)]
+#[path = "lan.rs"]
+mod lan;
+
+#[cfg(windows)]
+pub fn host_ip() -> io::Result<std::net::Ipv4Addr> {
+    lan::physical_ipv4()
+}
+
+#[cfg(not(windows))]
 pub fn host_ip() -> io::Result<std::net::Ipv4Addr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
     socket.connect("192.0.2.1:9")?;
