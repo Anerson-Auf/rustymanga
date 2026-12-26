@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="226" height="44" viewBox="0 0 226 44">
+  <title>Download RustyManga</title>
+  <rect width="226" height="44" rx="12" fill="#205bea"/>
+  <path d="M25 12v13m-6-6 6 6 6-6m-15 7v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"
+        fill="none" stroke="white" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="128" y="27" text-anchor="middle" font-family="Arial, sans-serif" font-weight="bold" font-size="15" fill="white">Download RustyManga</text>
+</svg>
