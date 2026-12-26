@@ -87,7 +87,7 @@ impl Shell {
                         s.regroup();
                     } else {
                         s.failed.push(if matches!(page, Err(true)) {
-                            format!("{name} · лимит запросов")
+                            format_ui!("{name} · rate limit reached", "{name} · лимит запросов")
                         } else {
                             name
                         })
@@ -350,7 +350,13 @@ impl Shell {
         t.discovering = partial;
         t.chapter = index;
         if book.chapters.is_empty() {
-            t.error = Some("Главы недоступны. Повторите загрузку.".into())
+            t.error = Some(
+                tr!(
+                    "Chapters unavailable. Try loading them again.",
+                    "Главы недоступны. Повторите загрузку."
+                )
+                .into(),
+            )
         }
         t.book = Some(book);
     }
@@ -426,7 +432,8 @@ impl Shell {
             source.referer()
         };
         self.verified.remove(&site);
-        self.account_status = Some(format!(
+        self.account_status = Some(format_ui!(
+            "{} · sign in on the website. Close the window if it stays open.",
             "{} · войдите на сайте. Если окно осталось открытым, закройте его.",
             view::source(&site)
         ));
@@ -453,10 +460,15 @@ impl Shell {
                             s.persist(cx)
                         }
                         s.verified.insert(site.clone());
-                        format!("{} · вход подтверждён", view::source(&site))
+                        format_ui!(
+                            "{} · signed in",
+                            "{} · вход подтверждён",
+                            view::source(&site)
+                        )
                     }
                     Ok(_) => {
-                        format!(
+                        format_ui!(
+                            "{} · sign-in not confirmed. Check access with “Read in app”.",
                             "{} · вход не подтверждён. Проверьте доступ через «В приложении».",
                             view::source(&site)
                         )
@@ -525,7 +537,7 @@ impl Shell {
                 }
                 let candidates = entry.profile_order(pref.as_ref(), manual, &accounts);
                 let mut missing = None;
-                let mut error = "Войдите на сайт или выберите другой перевод".to_owned();
+                let mut error = tr!("Sign in on the website or choose another translation", "Войдите на сайт или выберите другой перевод").to_owned();
                 for &i in &candidates {
                     let version = &entry.editions[i];
                     let site = &version.chapter.manga_id.source;
@@ -564,8 +576,7 @@ impl Shell {
                         }
                         Ok(session::Outcome::NotFound(status)) => {
                             missing.get_or_insert_with(|| {
-                                format!(
-                                    "{} не открыл главу {} ({status}). Проверьте доступ на сайте.",
+                                format_ui!("{} couldn’t open chapter {} ({status}). Check access on the website.", "{} не открыл главу {} ({status}). Проверьте доступ на сайте.",
                                     view::source(site),
                                     entry.number
                                 )
@@ -573,7 +584,7 @@ impl Shell {
                         }
                         Ok(_) => {
                             error =
-                                "Сайт не выдал страницы. Проверьте вход и доступ к главе.".into()
+                                tr!("No pages received. Check your sign-in and chapter access.", "Сайт не выдал страницы. Проверьте вход и доступ к главе.").into()
                         }
                         Err(e) => error = e,
                     }

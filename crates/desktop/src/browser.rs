@@ -85,10 +85,22 @@ pub fn native_host() -> bool {
             .block_on(async { tokio::time::timeout(Duration::from_secs(8), relay(&bytes)).await? })
     });
     let message = match result {
-        Ok(1) => "Глава открыта в RustyManga.",
-        Ok(2) => "Откройте этот тайтл в RustyManga и дождитесь списка глав. Проверьте перевод.",
-        Ok(_) => "Проверьте главу и адреса изображений. Этот формат пока не поддерживается.",
-        Err(_) => "Запустите установленную RustyManga и повторите отправку.",
+        Ok(1) => tr!(
+            "Chapter opened in RustyManga.",
+            "Глава открыта в RustyManga."
+        ),
+        Ok(2) => tr!(
+            "Open this title in RustyManga, wait for the chapters to load and check the translation.",
+            "Откройте этот тайтл в RustyManga и дождитесь списка глав. Проверьте перевод."
+        ),
+        Ok(_) => tr!(
+            "Check the chapter and image URLs. This format isn’t supported yet.",
+            "Проверьте главу и адреса изображений. Этот формат пока не поддерживается."
+        ),
+        Err(_) => tr!(
+            "Start the installed RustyManga app and try sending again.",
+            "Запустите установленную RustyManga и повторите отправку."
+        ),
     };
     let reply = json!({"ok":matches!(result,Ok(1)),"message":message}).to_string();
     let mut out = io::stdout().lock();

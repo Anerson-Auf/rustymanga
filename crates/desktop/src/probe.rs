@@ -37,7 +37,11 @@ impl Shell {
         };
         let seed = SearchResult {
             id: id.clone(),
-            title: "Замер памяти · 300 перелистываний".into(),
+            title: tr!(
+                "Memory test · 300 page turns",
+                "Замер памяти · 300 перелистываний"
+            )
+            .into(),
             original_title: None,
             english_title: None,
             cover_url: None,

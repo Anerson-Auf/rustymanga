@@ -40,12 +40,20 @@ pub fn com_source(
         let (profile, proxy, slot) = (profile.clone(), route.clone(), slot.clone());
         async move {
             if !profile.is_dir() || !catalog_path(&url) {
-                return Err("Откройте Com-X через «Войти»".into());
+                return Err(tr!(
+                    "Use “Sign in” to open Com-X",
+                    "Откройте Com-X через «Войти»"
+                )
+                .into());
             }
             let _permit = slot.acquire().await?;
             match open(profile, url.into(), None, Mode::Catalog, proxy).await? {
                 Outcome::Catalog(body) => Ok(body),
-                _ => Err("Каталог Com-X не открылся".into()),
+                _ => Err(tr!(
+                    "Couldn’t open the Com-X catalog",
+                    "Каталог Com-X не открылся"
+                )
+                .into()),
             }
         }
     })
@@ -82,7 +90,11 @@ pub async fn open(
         .name("reader-session".into())
         .spawn(move || {
             let result = win::show(profile, url, chapter, mode, proxy, &tx).map_err(|_| {
-                "Не удалось открыть WebView2. Проверьте установку Edge WebView2.".to_owned()
+                tr!(
+                    "Couldn’t open WebView2. Check your Edge WebView2 installation.",
+                    "Не удалось открыть WebView2. Проверьте установку Edge WebView2."
+                )
+                .to_owned()
             });
             let _ = tx.send(result);
         })
@@ -90,15 +102,26 @@ pub async fn open(
     #[cfg(not(windows))]
     {
         let _ = (profile, url, chapter, mode, proxy);
-        let _ = tx.send(Err("Встроенный вход доступен в Windows".to_string()));
+        let _ = tx.send(Err(tr!(
+            "In-app sign-in is available on Windows",
+            "Встроенный вход доступен в Windows"
+        )
+        .to_string()));
     }
     if mode != Mode::Interactive {
         return tokio::time::timeout(std::time::Duration::from_secs(12), rx)
             .await
-            .map_err(|_| "Сайт не ответил вовремя. Повторите попытку.".to_owned())?
-            .map_err(|_| "Окно входа закрыто".to_owned())?;
+            .map_err(|_| {
+                tr!(
+                    "The website took too long to respond. Try again.",
+                    "Сайт не ответил вовремя. Повторите попытку."
+                )
+                .to_owned()
+            })?
+            .map_err(|_| tr!("Sign-in window closed", "Окно входа закрыто").to_owned())?;
     }
-    rx.await.map_err(|_| "Окно входа закрыто".to_owned())?
+    rx.await
+        .map_err(|_| tr!("Sign-in window closed", "Окно входа закрыто").to_owned())?
 }
 
 #[cfg(windows)]
@@ -179,7 +202,7 @@ mod win {
             let host = Host(CreateWindowExW(
                 Default::default(),
                 class,
-                w!("RustyManga · Вход на сайт"),
+                tr!(w!("RustyManga · Sign in"), w!("RustyManga · Вход на сайт")),
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -325,11 +348,14 @@ mod win {
                 )?;
             }
             let hint = if reading {
-                "Откройте выбранную главу"
+                tr!("Open the selected chapter", "Откройте выбранную главу")
             } else if buff_login {
-                "После входа окно закроется"
+                tr!(
+                    "This window will close after sign-in",
+                    "После входа окно закроется"
+                )
             } else {
-                "Войдите на сайте"
+                tr!("Sign in on the website", "Войдите на сайте")
             };
             web.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
@@ -559,7 +585,10 @@ mod tests {
         assert!(hits.has_next);
         let more = site.search("Бэтмен", 2).await?;
         assert!(!more.results.is_empty());
-        let item = hits.results.first().ok_or("нет карточек")?;
+        let item = hits
+            .results
+            .first()
+            .ok_or(tr!("No titles", "нет карточек"))?;
         assert_ne!(item.id, more.results[0].id);
         let slug = &item.id.external_id;
         assert!(catalog_path(&url::Url::parse(site.referer())?.join(slug)?));

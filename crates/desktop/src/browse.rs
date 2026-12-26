@@ -219,7 +219,13 @@ impl Shell {
             .position(|c| c.number == mark.number && c.volume == mark.volume)
         else {
             if !t.discovering {
-                t.error = Some("Глава из закладки сейчас недоступна".into());
+                t.error = Some(
+                    tr!(
+                        "The bookmarked chapter is currently unavailable",
+                        "Глава из закладки сейчас недоступна"
+                    )
+                    .into(),
+                );
                 t.jump = None
             }
             return;

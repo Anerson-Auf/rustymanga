@@ -31,11 +31,15 @@ impl Shell {
             .cloned()
             .collect::<Vec<_>>();
         if watched.is_empty() {
-            self.feed_status = "Выберите «Следить» в карточке".into();
+            self.feed_status = tr!(
+                "Select “Follow” on a title page",
+                "Выберите «Следить» в карточке"
+            )
+            .into();
             cx.notify();
             return;
         }
-        self.feed_status = format!("Подписок · {}", watched.len());
+        self.feed_status = format_ui!("Following · {}", "Подписок · {}", watched.len());
         let registry = self.registry.clone();
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let task = self.runtime.spawn(async move {
@@ -91,10 +95,15 @@ impl Shell {
             }
             let _ = weak.update(cx, |s, cx| {
                 s.feed_job = None;
-                s.feed_status = format!("Проверено · {checked}   Новых глав · {count}");
+                s.feed_status = format_ui!(
+                    "Checked · {checked}   New chapters · {count}",
+                    "Проверено · {checked}   Новых глав · {count}"
+                );
                 if failed > 0 {
-                    s.feed_status
-                        .push_str(&format!("   Неполные данные · {failed}"))
+                    s.feed_status.push_str(&format_ui!(
+                        "   Incomplete · {failed}",
+                        "   Неполные данные · {failed}"
+                    ))
                 }
                 #[cfg(windows)]
                 if count > 0

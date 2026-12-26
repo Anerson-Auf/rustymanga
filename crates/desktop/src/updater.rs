@@ -37,7 +37,9 @@ impl Shell {
                 this.update = match result {
                     Ok(Ok(Some(v))) => Update::Offer(v),
                     _ if !manual => Update::Idle,
-                    Ok(Ok(None)) => Update::Message("Установлена последняя версия".into()),
+                    Ok(Ok(None)) => Update::Message(
+                        tr!("You’re up to date", "Установлена последняя версия").into(),
+                    ),
                     Ok(Err(e)) => Update::Message(e),
                     Err(e) => Update::Message(e.to_string()),
                 };

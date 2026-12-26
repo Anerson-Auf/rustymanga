@@ -106,7 +106,13 @@ impl Shell {
         } else if let Some(url) = sources::network::proxy_url(&raw) {
             routes.insert(site.into(), url);
         } else {
-            self.account_status = Some("Укажите HTTP(S)-адрес без логина и пароля".into());
+            self.account_status = Some(
+                tr!(
+                    "Enter an HTTP(S) URL without a username or password",
+                    "Укажите HTTP(S)-адрес без логина и пароля"
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -122,10 +128,17 @@ impl Shell {
             self.registry = registry;
             self.images = images;
             c.health.remove(&SourceId::new(site));
-            format!("{site} · сохранено для новых запросов")
+            format_ui!(
+                "{site} · saved for new requests",
+                "{site} · сохранено для новых запросов"
+            )
         } else {
             c.routes = routes;
-            "Не удалось сохранить настройки сети".into()
+            tr!(
+                "Couldn’t save network settings",
+                "Не удалось сохранить настройки сети"
+            )
+            .into()
         });
         cx.notify()
     }
@@ -146,9 +159,9 @@ impl Shell {
                     |s, result, cx| {
                         s.connection.message = if let Ok(Ok(path)) = result {
                             cx.reveal_path(&path);
-                            "Экспорт готов".into()
+                            tr!("Export complete", "Экспорт готов").into()
                         } else {
-                            "Не удалось создать копию".into()
+                            tr!("Couldn’t create a backup", "Не удалось создать копию").into()
                         }
                     },
                 ),
@@ -159,7 +172,7 @@ impl Shell {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Добавить из JSON RustyManga".into()),
+            prompt: Some(tr!("Import from RustyManga JSON", "Добавить из JSON RustyManga").into()),
         });
         cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(mut paths))) = picker.await
@@ -181,9 +194,16 @@ impl Shell {
                             s.connection.message = if let Ok(Ok(copy)) = result {
                                 let added = s.library.merge_portable(copy);
                                 s.persist(cx);
-                                format!("Новых книг · {added}. Существующий прогресс сохранён.")
+                                format_ui!(
+                                    "Books added · {added}. Existing progress kept.",
+                                    "Новых книг · {added}. Существующий прогресс сохранён."
+                                )
                             } else {
-                                "Нужен JSON RustyManga до 32 МБ".into()
+                                tr!(
+                                    "Select a RustyManga JSON file up to 32 MB",
+                                    "Нужен JSON RustyManga до 32 МБ"
+                                )
+                                .into()
                             };
                         },
                     ))
@@ -207,10 +227,15 @@ impl Shell {
                         tokio::time::timeout(Duration::from_secs(12), site.search("Наруто", 1))
                             .await;
                     let status = match result {
-                        Ok(Ok(page)) if !page.results.is_empty() => "Каталог работает",
-                        Ok(Ok(_)) => "Пустая выдача",
-                        Ok(Err(_)) => "Ошибка запроса или разбора",
-                        Err(_) => "Таймаут",
+                        Ok(Ok(page)) if !page.results.is_empty() => {
+                            tr!("Catalog available", "Каталог работает")
+                        }
+                        Ok(Ok(_)) => tr!("No results", "Пустая выдача"),
+                        Ok(Err(_)) => tr!(
+                            "Couldn’t load or read the response",
+                            "Ошибка запроса или разбора"
+                        ),
+                        Err(_) => tr!("Timed out", "Таймаут"),
                     };
                     report.insert(site.id(), status.into());
                     tokio::time::sleep(Duration::from_millis(700)).await;

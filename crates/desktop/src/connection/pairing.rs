@@ -90,8 +90,11 @@ impl Shell {
 
     pub fn open_pairing(&mut self, show: bool, cx: &mut Cx) {
         if self.save.is_none() {
-            self.connection.pairing.status =
-                "Сначала восстановите доступ к локальной библиотеке".into();
+            self.connection.pairing.status = tr!(
+                "Restore access to your local library first",
+                "Сначала восстановите доступ к локальной библиотеке"
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -138,9 +141,17 @@ impl Shell {
             Ok((listener, changed)) => {
                 self.connection.pairing.listener = Some(listener);
                 self.connection.pairing.status = if changed {
-                    "Адрес ПК изменился. Отсканируйте QR заново.".into()
+                    tr!(
+                        "Your PC address changed. Scan the QR code again.",
+                        "Адрес ПК изменился. Отсканируйте QR заново."
+                    )
+                    .into()
                 } else {
-                    "Подключите телефон к тому же роутеру, что и ПК.".into()
+                    tr!(
+                        "Connect your phone and PC to the same router.",
+                        "Подключите телефон к тому же роутеру, что и ПК."
+                    )
+                    .into()
                 };
                 self.listen_phone(cx);
                 if show {
@@ -148,8 +159,11 @@ impl Shell {
                 }
             }
             Err(_) => {
-                self.connection.pairing.status =
-                    "Нет локального адреса. Проверьте Ethernet или Wi-Fi и повторите.".into()
+                self.connection.pairing.status = tr!(
+                    "No local address. Check Ethernet or Wi-Fi and try again.",
+                    "Нет локального адреса. Проверьте Ethernet или Wi-Fi и повторите."
+                )
+                .into()
             }
         }
         cx.notify();
@@ -197,12 +211,14 @@ impl Shell {
                             merged.merge(&Snapshot::from_library(&s.library), &initial, false);
                             s.apply_exchange(&merged, cx);
                             s.hide_pairing();
-                            s.connection.pairing.status = "Синхронизировано с телефоном".into();
+                            s.connection.pairing.status =
+                                tr!("Synced with phone", "Синхронизировано с телефоном").into();
                             if s.connection.pairing.account {
                                 s.account_sync(cx);
                             }
                         } else {
-                            s.connection.pairing.status = "Соединение прервано".into();
+                            s.connection.pairing.status =
+                                tr!("Connection interrupted", "Соединение прервано").into();
                         }
                         s.listen_phone(cx);
                     },
@@ -224,9 +240,9 @@ impl Shell {
         }
         let mode = if account { Mode::Account } else { Mode::Direct };
         p.status = if Link::remove(&p.dir, mode).is_ok() {
-            "Отключено".into()
+            tr!("Disconnected", "Отключено").into()
         } else {
-            "Не удалось удалить ключ".into()
+            tr!("Couldn’t delete the key", "Не удалось удалить ключ").into()
         };
         cx.notify();
     }
@@ -236,7 +252,7 @@ impl Shell {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выберите account.rmkey".into()),
+            prompt: Some(tr!("Choose account.rmkey", "Выберите account.rmkey").into()),
         });
         cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(mut paths))) = selection.await
@@ -257,7 +273,11 @@ impl Shell {
                         p.account = true;
                         s.account_sync(cx);
                     } else {
-                        p.status = "Нужен файл доступа account.rmkey".into();
+                        p.status = tr!(
+                            "An account.rmkey access file is required",
+                            "Нужен файл доступа account.rmkey"
+                        )
+                        .into();
                     }
                     cx.notify();
                 });
@@ -310,7 +330,8 @@ impl Shell {
         let dir = self.connection.pairing.dir.clone();
         let initial = Snapshot::from_library(&self.library);
         let local = initial.clone();
-        self.connection.pairing.status = "Подключаемся к серверу…".into();
+        self.connection.pairing.status =
+            tr!("Connecting to server…", "Подключаемся к серверу…").into();
         self.connection.pairing.sync = Some(self.run(
             cx,
             async move {
@@ -328,13 +349,20 @@ impl Shell {
                     merged.merge(&Snapshot::from_library(&s.library), &initial, true);
                     s.apply_exchange(&merged, cx);
                     s.connection.pairing.status = if acknowledged {
-                        "Синхронизировано с сервером".into()
+                        tr!("Synced with server", "Синхронизировано с сервером").into()
                     } else {
-                        "Не удалось сохранить состояние обмена".into()
+                        tr!(
+                            "Couldn’t save sync state",
+                            "Не удалось сохранить состояние обмена"
+                        )
+                        .into()
                     };
                 } else {
-                    s.connection.pairing.status =
-                        "Сервер недоступен. Изменения сохранены на устройстве.".into();
+                    s.connection.pairing.status = tr!(
+                        "Server unavailable. Changes saved on this device.",
+                        "Сервер недоступен. Изменения сохранены на устройстве."
+                    )
+                    .into();
                 }
             },
         ));

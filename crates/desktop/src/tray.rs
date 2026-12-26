@@ -60,8 +60,13 @@ fn menu(hwnd: HWND) {
             restore(hwnd);
             return;
         }
-        AppendMenuW(menu, MF_STRING, 1, w!("Открыть RustyManga"));
-        AppendMenuW(menu, MF_STRING, 2, w!("Выйти"));
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            1,
+            tr!(w!("Open RustyManga"), w!("Открыть RustyManga")),
+        );
+        AppendMenuW(menu, MF_STRING, 2, tr!(w!("Exit"), w!("Выйти")));
         let mut p = POINT::default();
         GetCursorPos(&mut p);
         SetForegroundWindow(hwnd);
@@ -191,10 +196,16 @@ impl Tray {
         let mut msg = data(hwnd);
         msg.uFlags = NIF_INFO;
         msg.dwInfoFlags = NIIF_INFO;
-        copy(&mut msg.szInfoTitle, "RustyManga · Новые главы");
+        copy(
+            &mut msg.szInfoTitle,
+            tr!("RustyManga · New chapters", "RustyManga · Новые главы"),
+        );
         copy(
             &mut msg.szInfo,
-            &format!("Доступно новых глав: {count}. Подробности во вкладке «Новое»."),
+            &format_ui!(
+                "New chapters available · {count}. See the New tab for details.",
+                "Доступно новых глав: {count}. Подробности во вкладке «Новое»."
+            ),
         );
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &msg);

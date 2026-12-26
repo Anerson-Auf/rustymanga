@@ -30,7 +30,13 @@ async fn save(
 ) -> Result<Download, String> {
     let r = resolve(&reg, &q.entry, q.pref.as_ref(), None)
         .await
-        .map_err(|_| format!("Глава {} недоступна для загрузки", q.entry.number))?;
+        .map_err(|_| {
+            format_ui!(
+                "Chapter {} can’t be downloaded",
+                "Глава {} недоступна для загрузки",
+                q.entry.number
+            )
+        })?;
     let team = q.entry.editions[r.edition].identity();
     let mut record = Download {
         id: uuid::Uuid::new_v4().to_string(),
@@ -53,7 +59,13 @@ async fn save(
                 Some(image::ImageFormat::Png) => "png",
                 Some(image::ImageFormat::WebP) => "webp",
                 Some(image::ImageFormat::Gif) => "gif",
-                _ => return Err("Неподдерживаемый формат изображения".to_owned()),
+                _ => {
+                    return Err(tr!(
+                        "Unsupported image format",
+                        "Неподдерживаемый формат изображения"
+                    )
+                    .to_owned());
+                }
             };
             zip.add(bytes, ext).map_err(|e| e.to_string())?;
             Ok(zip)
@@ -117,9 +129,9 @@ impl Shell {
         }
         self.offline.select = None;
         self.offline.message = if added == 0 {
-            "Нет новых доступных глав".into()
+            tr!("No new chapters available", "Нет новых доступных глав").into()
         } else {
-            format!("В очереди · {}", self.offline.queue.len())
+            format_ui!("Queued · {}", "В очереди · {}", self.offline.queue.len())
         };
         self.run_queue(cx);
         cx.notify()
@@ -131,14 +143,19 @@ impl Shell {
         let d = &self.library.collection.downloads;
         let budget = (d.limit_gib.clamp(1, 64) << 30).saturating_sub(d.used());
         if budget == 0 {
-            self.offline.message = "Лимит загрузок исчерпан".into();
+            self.offline.message = tr!("Download limit reached", "Лимит загрузок исчерпан").into();
             self.offline.paused = true;
             return;
         }
         let Some(q) = self.offline.queue.pop_front() else {
             return;
         };
-        self.offline.message = format!("Сохраняем · {} · гл. {}", q.seed.title, q.entry.number);
+        self.offline.message = format_ui!(
+            "Saving · {} · Ch. {}",
+            "Сохраняем · {} · гл. {}",
+            q.seed.title,
+            q.entry.number
+        );
         self.offline.active = Some((
             q.seed.id.clone(),
             q.entry.number.clone(),
@@ -156,8 +173,12 @@ impl Shell {
             s.offline.job = None;
             match res {
                 Ok(file) => {
-                    s.offline.message =
-                        format!("Сохранено · {} · гл. {}", file.seed.title, file.number);
+                    s.offline.message = format_ui!(
+                        "Saved · {} · Ch. {}",
+                        "Сохранено · {} · гл. {}",
+                        file.seed.title,
+                        file.number
+                    );
                     s.library.collection.downloads.saved.insert(0, file);
                     s.persist(cx)
                 }
@@ -177,7 +198,8 @@ impl Shell {
             if let Err(err) = std::fs::remove_file(path)
                 && err.kind() != std::io::ErrorKind::NotFound
             {
-                self.offline.message = "Не удалось удалить архив".into();
+                self.offline.message =
+                    tr!("Couldn’t delete the archive", "Не удалось удалить архив").into();
                 cx.notify();
                 return;
             }
@@ -192,7 +214,7 @@ impl Shell {
             files: !folder,
             directories: folder,
             multiple: false,
-            prompt: Some("Открыть".into()),
+            prompt: Some(tr!("Open", "Открыть").into()),
         });
         cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(mut paths))) = selection.await
@@ -220,7 +242,7 @@ impl Shell {
                     .to_string_lossy()
                     .to_string()
             },
-            |d| format!("{} · Гл. {}", d.seed.title, d.number),
+            |d| format_ui!("{} · Ch. {}", "{} · Гл. {}", d.seed.title, d.number),
         );
         let number = record
             .as_ref()
@@ -233,14 +255,17 @@ impl Shell {
             self.activate(t.id, cx);
             return;
         }
-        self.offline.message = "Открываем страницы…".into();
+        self.offline.message = tr!("Opening pages…", "Открываем страницы…").into();
         self.offline.open_job = Some(self.run(
             cx,
             async move { tokio::task::spawn_blocking(move || Archive::open(path)).await },
             move |s, result, cx| {
                 let Ok(Ok(archive)) = result else {
-                    s.offline.message =
-                        "Не удалось прочитать архив или папку. Проверьте формат и доступ.".into();
+                    s.offline.message = tr!(
+                        "Couldn’t read this folder or archive. Check the format and permissions.",
+                        "Не удалось прочитать архив или папку. Проверьте формат и доступ."
+                    )
+                    .into();
                     return;
                 };
                 s.offline.message.clear();
@@ -262,7 +287,7 @@ impl Shell {
                         volume: None,
                         number,
                         translations: vec![Translation {
-                            team: Some("На диске".to_string()),
+                            team: Some(tr!("On disk", "На диске").to_string()),
                             locked: false,
                             external_id: String::new(),
                         }],

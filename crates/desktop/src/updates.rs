@@ -37,7 +37,7 @@ pub fn directory() -> Result<PathBuf, String> {
         .filter(|p| {
             cfg!(all(windows, target_arch = "x86_64")) && p.join("update-key.der").is_file()
         })
-        .ok_or_else(|| "Запустите установленную версию".into())
+        .ok_or_else(|| tr!("Run the installed app", "Запустите установленную версию").into())
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -46,11 +46,12 @@ fn now() -> u64 {
         .as_secs()
 }
 fn state() -> Result<PathBuf, String> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Папка приложения недоступна")?)
-            .join("RustyManga")
-            .join("Updates"),
+    Ok(PathBuf::from(
+        std::env::var_os("LOCALAPPDATA")
+            .ok_or(tr!("App folder unavailable", "Папка приложения недоступна"))?,
     )
+    .join("RustyManga")
+    .join("Updates"))
 }
 pub async fn postpone(version: String) -> Result<(), String> {
     let dir = state()?;
@@ -65,8 +66,11 @@ fn asset(v: &Version) -> String {
     format!("RustyManga-{v}-windows-x64-update.bin")
 }
 fn newer(tag: &str) -> Result<Option<Version>, String> {
-    let v = Version::parse(tag.strip_prefix('v').ok_or("Нет данных о версии")?)
-        .map_err(|_| "Нет данных о версии")?;
+    let v = Version::parse(tag.strip_prefix('v').ok_or(tr!(
+        "Version information unavailable",
+        "Нет данных о версии"
+    ))?)
+    .map_err(|_| tr!("Version information unavailable", "Нет данных о версии"))?;
     Ok((v.pre.is_empty()
         && v.build.is_empty()
         && v > Version::parse(CURRENT).expect("package version"))
@@ -103,7 +107,12 @@ async fn download(
             .stderr(Stdio::null())
             .stdout(file.try_clone().map_err(|e| e.to_string())?)
             .spawn()
-            .map_err(|_| "Для приватных релизов нужен GitHub CLI и вход через gh auth login")?;
+            .map_err(|_| {
+                tr!(
+                    "Private releases require GitHub CLI. Sign in with gh auth login.",
+                    "Для приватных релизов нужен GitHub CLI и вход через gh auth login"
+                )
+            })?;
         let start = Instant::now();
         loop {
             let bytes = file.metadata().map_or(0, |m| m.len());
@@ -121,11 +130,15 @@ async fn download(
             {
                 let _ = task.kill();
                 let _ = task.wait();
-                return Err("Загрузка прервана".to_owned());
+                return Err(tr!("Download interrupted", "Загрузка прервана").to_owned());
             }
             if let Some(status) = task.try_wait().map_err(|e| e.to_string())? {
                 if !status.success() {
-                    return Err("Нет доступа к релизу. Проверьте gh auth status".to_owned());
+                    return Err(tr!(
+                        "Can’t access the release. Check gh auth status",
+                        "Нет доступа к релизу. Проверьте gh auth status"
+                    )
+                    .to_owned());
                 }
                 break;
             }
@@ -136,12 +149,12 @@ async fn download(
             .and_then(|_| file.take((max + 1) as u64).read_to_end(&mut bytes))
             .map_err(|e| e.to_string())?;
         if bytes.is_empty() || bytes.len() > max {
-            return Err("Неверный размер обновления".to_string());
+            return Err(tr!("Incorrect update size", "Неверный размер обновления").to_string());
         }
         Ok(bytes)
     })
     .await
-    .map_err(|_| "Загрузка прервана")?
+    .map_err(|_| tr!("Download interrupted", "Загрузка прервана"))?
 }
 pub async fn check(manual: bool) -> Result<Option<String>, String> {
     directory()?;
@@ -149,22 +162,33 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    let metadata: Value = serde_json::from_slice(&bytes).map_err(|_| "Нет данных о версии")?;
+    let metadata: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| tr!("Version information unavailable", "Нет данных о версии"))?;
     if metadata["draft"] != false || metadata["prerelease"] != false {
         return Ok(None);
     }
-    let Some(v) = newer(metadata["tag_name"].as_str().ok_or("Нет данных о версии")?)?
+    let Some(v) = newer(metadata["tag_name"].as_str().ok_or(tr!(
+        "Version information unavailable",
+        "Нет данных о версии"
+    ))?)?
     else {
         return Ok(None);
     };
-    let assets = metadata["assets"].as_array().ok_or("Нет данных о версии")?;
+    let assets = metadata["assets"].as_array().ok_or(tr!(
+        "Version information unavailable",
+        "Нет данных о версии"
+    ))?;
     let name = asset(&v);
     for expected in [name.clone(), format!("{name}.sig")] {
         if !assets
             .iter()
             .any(|a| a["name"].as_str() == Some(expected.as_str()) && a["state"] == "uploaded")
         {
-            return Err("Обновление ещё не подписано".into());
+            return Err(tr!(
+                "This update hasn’t been signed yet",
+                "Обновление ещё не подписано"
+            )
+            .into());
         }
     }
     if !manual
@@ -179,7 +203,7 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
 }
 fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
     if key != KEY {
-        return Err("Не совпадает ключ обновлений".into());
+        return Err(tr!("Update key mismatch", "Не совпадает ключ обновлений").into());
     }
     let hash = digest::digest(&digest::SHA256, data);
     let hex: String = hash
@@ -190,7 +214,7 @@ fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String
     let payload = format!("RustyManga/windows-x64/app/{v}/{hex}");
     signature::UnparsedPublicKey::new(&signature::RSA_PKCS1_2048_8192_SHA256, key)
         .verify(payload.as_bytes(), sig)
-        .map_err(|_| "Неверная подпись обновления".into())
+        .map_err(|_| tr!("Invalid update signature", "Неверная подпись обновления").into())
 }
 pub async fn prepare(
     version: String,
@@ -207,11 +231,15 @@ pub async fn prepare(
         .await
         .map_err(|e| e.to_string())?;
     if key.len() > 4096 {
-        return Err("Неверная подпись обновления".into());
+        return Err(tr!("Invalid update signature", "Неверная подпись обновления").into());
     }
-    let v = newer(&format!("v{version}"))?.ok_or("Нет данных о версии")?;
+    let v = newer(&format!("v{version}"))?.ok_or(tr!(
+        "Version information unavailable",
+        "Нет данных о версии"
+    ))?;
     let bytes = download(&format!("{API}/tags/v{v}"), 2 << 20, None).await?;
-    let metadata: Value = serde_json::from_slice(&bytes).map_err(|_| "Нет описания релиза")?;
+    let metadata: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| tr!("Release details unavailable", "Нет описания релиза"))?;
     let find = |name: &str| -> Result<String, String> {
         let row = metadata["assets"]
             .as_array()
@@ -219,10 +247,15 @@ pub async fn prepare(
                 a.iter()
                     .find(|x| x["name"] == name && x["state"] == "uploaded")
             })
-            .ok_or("Обновление ещё не подписано")?;
+            .ok_or(tr!(
+                "This update hasn’t been signed yet",
+                "Обновление ещё не подписано"
+            ))?;
         Ok(format!(
             "{API}/assets/{}",
-            row["id"].as_u64().ok_or("Нет ID файла")?
+            row["id"]
+                .as_u64()
+                .ok_or(tr!("Missing file ID", "Нет ID файла"))?
         ))
     };
     let name = asset(&v);
@@ -230,16 +263,16 @@ pub async fn prepare(
     let data = download(&find(&name)?, LIMIT, Some(&progress)).await?;
     progress
         .send(UpdateProgress::Verifying)
-        .map_err(|_| "Загрузка отменена")?;
+        .map_err(|_| tr!("Download canceled", "Загрузка отменена"))?;
     tokio::task::spawn_blocking(move || {
         verify(&v, &key, &data, &sig)?;
         #[cfg(windows)]
         return windows::stage(dir, v, &data, &sig).map_err(|e| e.to_string());
         #[cfg(not(windows))]
-        Err::<ApplyUpdate, String>("Только Windows".into())
+        Err::<ApplyUpdate, String>(tr!("Windows only", "Только Windows").into())
     })
     .await
-    .map_err(|_| "Проверка прервана")?
+    .map_err(|_| tr!("Verification interrupted", "Проверка прервана"))?
 }
 
 #[cfg(test)]
