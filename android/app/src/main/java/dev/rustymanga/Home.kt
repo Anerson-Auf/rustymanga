@@ -121,7 +121,8 @@ fun Home(m: MangaModel) {
                     Heading(if (home) orders[m.sort] else "Результаты")
                 }
                 items(merged, key = { it.first().key }) { group ->
-                    val item = group.firstOrNull { lib.work(it.key) != null } ?: group.first()
+                    val item = group.firstOrNull { lib.work(it.key)?.title?.key == it.key && !it.cover.isNullOrBlank() }
+                        ?: group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
                     Column {
                         Tile(item) { m.book(item) }
                         if (group.size > 1) Caption("Источники · ${group.size}  ›", Modifier.clickable { matches = group }.padding(vertical = 4.dp))

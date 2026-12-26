@@ -99,11 +99,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         options = settings
         continuous = edit.continuous ?: defaultMode(item)
         write {
-            library.save(key, settings)
             val state = core.editWork(item, edit)
+            val chosen = state.work(item.key)?.title?.key ?: key
+            if (chosen != key) library.movePreferences(key, chosen)
+            library.save(chosen, settings)
             val updated = if (book == null) state else core.inspectBook(book.volume, tags)
-            if (edit.watch && book != null) baseline(library, key, book.rows)
-            if (!edit.watch) library.changes.edit().remove(key).remove("changed:$key").apply()
+            if (edit.watch && book != null) baseline(library, chosen, book.rows)
+            if (!edit.watch) library.changes.edit().remove(chosen).remove("changed:$chosen").apply()
             schedule(mangaApp, updated)
             updated
         }
@@ -213,7 +215,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 shelf = withContext(Dispatchers.IO) {
-                    core.shelf()
+                    val current = core.shelf()
+                    val missing = current.works.filter { it.title.cover.isNullOrBlank() }.map { it.title.key }.toSet()
+                    if (missing.isEmpty()) current else {
+                        val known = (library.known().map { it.first } + current.history.map { it.title } + mangaApp.vault.list().map { it.title })
+                            .filter { it.key in missing && !it.cover.isNullOrBlank() }.distinctBy { it.key }
+                        if (known.isEmpty()) current else core.restoreCards(known)
+                    }
                 }
                 continuous = shelf!!.continuous
                 withContext(Dispatchers.IO) { library.prefs.all }

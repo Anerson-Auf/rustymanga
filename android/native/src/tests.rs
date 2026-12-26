@@ -122,3 +122,86 @@ fn credit_keeps_site_role_and_id() {
         assert_eq!(credit.id, 55);
     }
 }
+
+#[test]
+fn card_survives_pc_import_alias_read_and_restart() {
+    use library_bridge::{Endpoint, Mode, Snapshot, receive};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().to_str().unwrap().to_string();
+    let mut pc = title();
+    pc.name = "Пастух-архимаг".into();
+    pc.cover = Some("https://img.cdnlibs.org/cover.jpg".into());
+    let mut alt = title();
+    alt.site = "remanga".into();
+    alt.name = "Пастух-волшебник".into();
+    let mut lib = Library::default();
+    let work = lib.work_mut(&pc.item());
+    work.status = application::library::Status::Reading;
+    work.aliases.push(alt.item().id.clone());
+    work.last_read = 123;
+    lib.record(Bookmark {
+        id: alt.item().id,
+        title: alt.name.clone(),
+        cover: None,
+        kind: None,
+        number: "7".into(),
+        volume: None,
+        page: 5,
+        preferred: None,
+        favorite: true,
+    });
+    let remote = Snapshot::from_library(&lib);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let std::net::SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let endpoint = Endpoint::new(addr, Mode::Direct).unwrap();
+    let code = endpoint.encode();
+    let peer = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let channel = endpoint.accept(listener.accept().unwrap().0).unwrap();
+            receive(channel, remote.clone(), false, |_| Ok(())).unwrap();
+        }
+    });
+    let app = Mobile::new(path.clone()).unwrap();
+    assert!(app.synchronize(Some(code), false).unwrap().direct_ok);
+    let imported = app.shelf().unwrap();
+    assert_eq!(imported.history[0].title.name, pc.name);
+    assert_eq!(imported.history[0].title.cover, pc.cover);
+    assert_eq!(imported.history[0].title.referer, "https://mangalib.me/");
+    assert_eq!(imported.history[0].page, 5);
+    alt.cover = Some("https://api.remanga.org/cover.jpg".into());
+    app.edit_work(
+        alt.clone(),
+        library::WorkEdit {
+            status: "Читаю".into(),
+            folders: vec![],
+            watch: false,
+            continuous: None,
+        },
+    )
+    .unwrap();
+    let volume = app.local_volume(
+        alt.clone(),
+        vec![library::LocalChapter {
+            number: "8".into(),
+            volume: None,
+            site: pc.site.clone(),
+            team: None,
+        }],
+    );
+    app.progress(volume, 0, 0, 9, 0.2, false).unwrap();
+    assert!(app.synchronize(None, false).unwrap().direct_ok);
+    peer.join().unwrap();
+    drop(app);
+    let app = Mobile::new(path).unwrap();
+    let shelf = app.shelf().unwrap();
+    assert_eq!(shelf.works.len(), 1);
+    assert_eq!(shelf.history.len(), 1);
+    assert_eq!(shelf.works[0].title.name, alt.name);
+    assert_eq!(shelf.history[0].title.cover, alt.cover);
+    assert_eq!(shelf.history[0].title.referer, "https://remanga.org/");
+    assert_eq!(shelf.history[0].page, 9);
+    assert!(shelf.history[0].favorite);
+    assert_eq!(shelf.works[0].aliases, ["mangalib:rust"]);
+}

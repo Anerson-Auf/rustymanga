@@ -178,8 +178,12 @@ fun Caption(text: String, modifier: Modifier = Modifier, lines: Int = 1) {
 @Composable
 fun Cover(item: Title, modifier: Modifier) {
     val context = LocalContext.current
-    val request = remember(item.cover, item.referer) {
-        ImageRequest.Builder(context).data(item.cover)
+    val request = remember(item.key, item.cover, item.referer) {
+        val url = item.cover?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (it.startsWith("//")) "https:$it" else it
+        }
+        ImageRequest.Builder(context).data(url)
+            .apply { if (url != null) diskCacheKey("cover:${item.site}:${item.referer}:$url") }
             .apply { if (item.referer.isNotBlank()) setHeader("Referer", item.referer) }
             .error(R.drawable.fox).fallback(R.drawable.fox).build()
     }
