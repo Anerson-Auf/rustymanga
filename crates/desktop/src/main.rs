@@ -13,6 +13,8 @@ use gpui_kit::{
 use image_engine::{ImageEngine, PageSource, Priority};
 use std::{collections::HashMap, sync::Arc};
 use tokio::{runtime::Runtime, task::AbortHandle};
+#[macro_use]
+mod i18n;
 mod actions;
 mod browse;
 #[cfg(windows)]
@@ -103,6 +105,8 @@ enum Section {
     Sources,
 }
 struct Shell {
+    language: i18n::Language,
+    language_error: bool,
     runtime: Arc<Runtime>,
     connection: connection::Connection,
     registry: Arc<SourceRegistry>,
@@ -175,6 +179,15 @@ struct Shell {
     last_turn: std::time::Instant,
 }
 fn main() {
+    let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_local_dir()
+                .expect("Local data directory")
+                .join("RustyManga")
+        });
+    let language = i18n::Language::load(&base);
+    language.activate();
     #[cfg(windows)]
     if browser::native_host() {
         return;
@@ -192,13 +205,6 @@ fn main() {
             .build()
             .unwrap(),
     );
-    let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::data_local_dir()
-                .expect("Local data directory")
-                .join("RustyManga")
-        });
     let (mut store, lib) = match application::storage::Store::open(&base) {
         Ok((db, state)) => (Some(db), Ok(state)),
         Err(err) => (None, Err(err)),
@@ -222,6 +228,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            gpui_kit::component::set_locale(tr!("en", "ru"));
             Theme::change(ThemeMode::Dark, None, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -246,8 +253,10 @@ fn main() {
                 #[cfg(windows)]
                 window_icon::install(window);
                 window.set_window_title("RustyManga");
-                let input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("Поиск по названию"));
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(tr!("Search by title", "Поиск по названию"))
+                });
                 cx.new(|cx: &mut Cx| {
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
@@ -261,6 +270,8 @@ fn main() {
                     let connection = connection::Connection::new(base.clone(), window, cx);
                     let (registry, images) = connection.clients().expect("HTTP clients");
                     let mut shell = Shell {
+                        language,
+                        language_error: false,
                         runtime,
                         registry,
                         images,
@@ -282,19 +293,28 @@ fn main() {
                             dir: base.join("Downloads"),
                             ..Default::default()
                         },
-                        folder_input: cx
-                            .new(|cx| InputState::new(window, cx).placeholder("Новая папка")),
+                        folder_input: cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .placeholder(tr!("New folder", "Новая папка"))
+                        }),
                         #[cfg(windows)]
                         tray: tray::Tray::new(window),
                         feed_job: None,
-                        feed_status: "Выберите «Следить» в карточке".into(),
+                        feed_status: tr!(
+                            "Select “Follow” on a title page",
+                            "Выберите «Следить» в карточке"
+                        )
+                        .into(),
                         profiles: base.join("Profiles"),
                         account_job: None,
                         account_status: None,
                         verified: Default::default(),
                         picker: Default::default(),
                         term_input: cx.new(|cx| {
-                            InputState::new(window, cx).placeholder("Поиск по жанрам и тегам")
+                            InputState::new(window, cx).placeholder(tr!(
+                                "Search genres and tags",
+                                "Поиск по жанрам и тегам"
+                            ))
                         }),
                         shelves: vec![],
                         collections: vec![],

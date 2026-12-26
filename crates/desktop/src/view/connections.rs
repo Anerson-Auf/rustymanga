@@ -1,6 +1,68 @@
 use super::*;
 use crate::connection::SITES;
 impl Shell {
+    fn choose_language(&mut self, language: i18n::Language, window: &mut Window, cx: &mut Cx) {
+        self.language_error = language.save(&self.connection.path).is_err();
+        if !self.language_error {
+            self.language = language;
+            language.activate();
+            gpui_kit::component::set_locale(tr!("en", "ru"));
+            for (field, hint) in [
+                (&self.input, tr!("Search by title", "Поиск по названию")),
+                (&self.folder_input, tr!("New folder", "Новая папка")),
+                (
+                    &self.term_input,
+                    tr!("Search genres and tags", "Поиск по жанрам и тегам"),
+                ),
+                (
+                    &self.editions.input,
+                    tr!("Title URL", "Ссылка на произведение"),
+                ),
+            ] {
+                field.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+            }
+            self.connection.health.clear();
+            self.connection.message.clear();
+        }
+        cx.notify();
+    }
+
+    fn language_picker(&self, cx: &mut Cx) -> Div {
+        use i18n::Language::*;
+        let mut line = row()
+            .flex_wrap()
+            .flex_shrink_0()
+            .p_2()
+            .rounded_lg()
+            .bg(rgb(PANEL))
+            .child(label(tr!("Language", "Язык")).px_2());
+        for (i, (choice, name)) in [
+            (System, tr!("System default", "Как в системе")),
+            (English, "English"),
+            (Russian, "Русский"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let active = self.language == choice;
+            let title = if active {
+                format!("✓ {name}")
+            } else {
+                name.into()
+            };
+            line = line.child(
+                btn(("language", i), title, active)
+                    .on_click(cx.listener(move |s, _, w, cx| s.choose_language(choice, w, cx))),
+            );
+        }
+        line.when(self.language_error, |line| {
+            line.child(
+                label(tr!("Couldn’t save language", "Не удалось сохранить язык"))
+                    .text_color(rgb(0xffba78)),
+            )
+        })
+    }
+
     pub(super) fn sites(&self, cx: &mut Cx) -> Stateful<Div> {
         let c = &self.connection;
         let mut page = col()
@@ -15,15 +77,15 @@ impl Shell {
                     div()
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(20.))
-                        .child("Источники"),
+                        .child(tr!("Settings and sources", "Настройки и источники")),
                 )
                 .child(
                     btn(
                         "health",
                         if c.monitor.is_some() {
-                            "Проверяем…"
+                            tr!("Checking…", "Проверяем…")
                         } else {
-                            "Проверить каталоги"
+                            tr!("Check catalogs", "Проверить каталоги")
                         },
                         false,
                     )
@@ -31,21 +93,26 @@ impl Shell {
                     .on_click(cx.listener(|s, _, _, cx| s.probe_sites(cx))),
                 ),
         );
+        page = page.child(self.language_picker(cx));
         let pairing = &c.pairing;
         let mut controls = row().flex_wrap();
         if pairing.address().is_some() {
             controls = controls
                 .child(
-                    btn("phone-code", "QR для телефона", true)
+                    btn("phone-code", tr!("Phone QR code", "QR для телефона"), true)
                         .on_click(cx.listener(|s, _, _, cx| s.open_pairing(true, cx))),
                 )
                 .child(
-                    btn("phone-off", "Отключить телефон", false)
-                        .on_click(cx.listener(|s, _, _, cx| s.forget_link(false, cx))),
+                    btn(
+                        "phone-off",
+                        tr!("Disconnect phone", "Отключить телефон"),
+                        false,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.forget_link(false, cx))),
                 );
         } else {
             controls = controls.child(
-                btn("phone-start", "Подключить по QR", true)
+                btn("phone-start", tr!("Pair via QR", "Подключить по QR"), true)
                     .on_click(cx.listener(|s, _, _, cx| s.open_pairing(true, cx))),
             );
         }
@@ -55,9 +122,9 @@ impl Shell {
                     btn(
                         "account-sync",
                         if pairing.busy() {
-                            "Синхронизация…"
+                            tr!("Syncing…", "Синхронизация…")
                         } else {
-                            "Синхронизировать"
+                            tr!("Sync now", "Синхронизировать")
                         },
                         false,
                     )
@@ -65,18 +132,22 @@ impl Shell {
                     .on_click(cx.listener(|s, _, _, cx| s.account_sync(cx))),
                 )
                 .child(
-                    btn("account-qr", "QR аккаунта", false)
+                    btn("account-qr", tr!("Account QR code", "QR аккаунта"), false)
                         .on_click(cx.listener(|s, _, _, cx| s.show_pairing(true, cx))),
                 )
                 .child(
-                    btn("account-off", "Выйти", false)
+                    btn("account-off", tr!("Exit", "Выйти"), false)
                         .on_click(cx.listener(|s, _, _, cx| s.forget_link(true, cx))),
                 );
         } else {
             controls = controls.child(
-                btn("account-load", "Открыть ключ аккаунта", false)
-                    .bg(rgb(RAISED))
-                    .on_click(cx.listener(|s, _, _, cx| s.choose_account(cx))),
+                btn(
+                    "account-load",
+                    tr!("Open account key", "Открыть ключ аккаунта"),
+                    false,
+                )
+                .bg(rgb(RAISED))
+                .on_click(cx.listener(|s, _, _, cx| s.choose_account(cx))),
             );
         }
         let mut sync = col()
@@ -88,11 +159,14 @@ impl Shell {
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
-                    .child("Синхронизация библиотеки"),
+                    .child(tr!("Library sync", "Синхронизация библиотеки")),
             )
             .child(controls);
         if let Some(address) = pairing.address() {
-            sync = sync.child(label(format!("Адрес ПК · {address}")));
+            sync = sync.child(label(format_ui!(
+                "PC address · {address}",
+                "Адрес ПК · {address}"
+            )));
         }
         if !pairing.status.is_empty() {
             sync = sync.child(label(pairing.status.clone()));
@@ -105,14 +179,19 @@ impl Shell {
                     .child(
                         col()
                             .gap_2()
-                            .child("Настройки → Синхронизация")
-                            .child(label("QR открывает доступ к библиотеке. Не делитесь им."))
-                            .child(btn("hide-qr", "Скрыть QR", false).bg(rgb(RAISED)).on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.hide_pairing();
-                                    cx.notify();
-                                }),
-                            )),
+                            .child(tr!("Settings → Sync", "Настройки → Синхронизация"))
+                            .child(label(tr!(
+                                "This QR code gives access to your library. Keep it private.",
+                                "QR открывает доступ к библиотеке. Не делитесь им."
+                            )))
+                            .child(
+                                btn("hide-qr", tr!("Hide QR", "Скрыть QR"), false)
+                                    .bg(rgb(RAISED))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.hide_pairing();
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             );
         }
@@ -126,6 +205,7 @@ impl Shell {
             } else {
                 name
             });
+            let network = i18n::message(&network);
             let status = c
                 .health
                 .get(&id)
@@ -146,9 +226,9 @@ impl Shell {
                         btn(
                             ("sign", i),
                             if verified {
-                                "✓ Вход подтверждён"
+                                tr!("✓ Signed in", "✓ Вход подтверждён")
                             } else {
-                                "Войти"
+                                tr!("Sign in", "Войти")
                             },
                             false,
                         )
@@ -158,9 +238,9 @@ impl Shell {
                         btn(
                             ("route", i),
                             if c.routes.contains_key(name) {
-                                "Прокси ✓"
+                                tr!("Proxy ✓", "Прокси ✓")
                             } else {
-                                "Сеть"
+                                tr!("Network", "Сеть")
                             },
                             selected,
                         )
@@ -183,14 +263,15 @@ impl Shell {
                         .flex_shrink_0()
                         .bg(rgb(PANEL))
                         .rounded_lg()
-                        .child(label(
-                            "Прокси для сайта и входа · пустое поле вернёт системные настройки",
-                        ))
+                        .child(label(tr!(
+                            "Proxy for the site and sign-in · leave blank to use system settings",
+                            "Прокси для сайта и входа · пустое поле вернёт системные настройки"
+                        )))
                         .child(
                             row()
                                 .child(div().flex_1().min_w_0().child(Input::new(&c.proxy)))
                                 .child(
-                                    btn("save-proxy", "Сохранить", true)
+                                    btn("save-proxy", tr!("Save", "Сохранить"), true)
                                         .on_click(cx.listener(|s, _, _, cx| s.save_proxy(cx))),
                                 ),
                         )
@@ -199,27 +280,32 @@ impl Shell {
             }
         }
         page.child(
-            label("JSON RustyManga · импорт добавляет недостающие книги и закладки")
-                .flex_shrink_0(),
+            label(tr!(
+                "RustyManga JSON · import adds missing books and bookmarks",
+                "JSON RustyManga · импорт добавляет недостающие книги и закладки"
+            ))
+            .flex_shrink_0(),
         )
         .child(
             row()
                 .flex_shrink_0()
                 .flex_wrap()
                 .child(
-                    btn("export", "Экспорт", false)
+                    btn("export", tr!("Export", "Экспорт"), false)
                         .bg(rgb(RAISED))
                         .on_click(cx.listener(|s, _, _, cx| s.export_data(cx))),
                 )
                 .child(
-                    btn("import", "Импорт", false)
+                    btn("import", tr!("Import", "Импорт"), false)
                         .bg(rgb(RAISED))
                         .on_click(cx.listener(|s, _, _, cx| s.import_data(cx))),
                 )
                 .child(
-                    btn("backups", "Резервные копии ↗", false).on_click(cx.listener(
-                        |s, _, _, cx| cx.reveal_path(&s.connection.path.join("library.sqlite3")),
-                    )),
+                    btn("backups", tr!("Backups ↗", "Резервные копии ↗"), false).on_click(
+                        cx.listener(|s, _, _, cx| {
+                            cx.reveal_path(&s.connection.path.join("library.sqlite3"))
+                        }),
+                    ),
                 ),
         )
         .child(label(self.connection.message.clone()).flex_shrink_0())

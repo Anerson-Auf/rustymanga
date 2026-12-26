@@ -7,7 +7,7 @@ pub(crate) struct Sources {
     seen: HashSet<MangaId>,
     grouped: HashMap<MangaId, Vec<MangaId>>,
     pub tab: Option<usize>,
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     job: Option<Job>,
     message: String,
     candidate: Option<(MangaId, String)>,
@@ -19,7 +19,9 @@ impl Sources {
             seen: HashSet::new(),
             grouped: HashMap::new(),
             tab: None,
-            input: cx.new(|cx| InputState::new(window, cx).placeholder("Ссылка на произведение")),
+            input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr!("Title URL", "Ссылка на произведение"))
+            }),
             job: None,
             message: String::new(),
             candidate: None,
@@ -211,14 +213,18 @@ impl Shell {
         self.editions.candidate = None;
         self.editions.job = None;
         let Some(id) = manga_link(&raw) else {
-            self.editions.message = "Нужна HTTPS-ссылка на карточку одного из шести сайтов".into();
+            self.editions.message = tr!(
+                "Enter the HTTPS URL of a title on one of the six sites",
+                "Нужна HTTPS-ссылка на карточку одного из шести сайтов"
+            )
+            .into();
             cx.notify();
             return;
         };
         let Some(site) = self.registry.get(&id.source) else {
             return;
         };
-        self.editions.message = "Проверяем карточку…".into();
+        self.editions.message = tr!("Checking title…", "Проверяем карточку…").into();
         self.editions.job = Some(self.run(
             cx,
             async move {
@@ -230,7 +236,11 @@ impl Shell {
                 s.editions.message = if result.is_some() {
                     String::new()
                 } else {
-                    "Не удалось открыть карточку. Проверьте ссылку и доступ.".into()
+                    tr!(
+                        "Couldn’t open the title. Check the URL and access.",
+                        "Не удалось открыть карточку. Проверьте ссылку и доступ."
+                    )
+                    .into()
                 };
                 s.editions.candidate = result;
             },
@@ -290,9 +300,9 @@ impl Shell {
                 btn(
                     "editions",
                     if open {
-                        "Скрыть источники"
+                        tr!("Hide sources", "Скрыть источники")
                     } else {
-                        "Управление источниками"
+                        tr!("Manage sources", "Управление источниками")
                     },
                     open,
                 )
@@ -351,12 +361,14 @@ impl Shell {
                 .map(|b| b.coverage(&mid))
                 .unwrap_or_default();
             let text = match (coverage.first, coverage.last) {
-                (Some(a), Some(b)) => format!(
+                (Some(a), Some(b)) => format_ui!(
+                    "Ch. {a}–{b} · {} of {} available",
                     "Гл. {a}–{b} · открыто {} из {}",
-                    coverage.available, coverage.total
+                    coverage.available,
+                    coverage.total
                 ),
-                _ if t.discovering => "Загружаем…".to_string(),
-                _ => "Нет данных о главах".to_string(),
+                _ if t.discovering => tr!("Loading…", "Загружаем…").to_string(),
+                _ => tr!("No chapter information", "Нет данных о главах").to_string(),
             };
             let primary = seed.id.source == mid.source;
             let name = source(&mid.source);
@@ -380,7 +392,11 @@ impl Shell {
                                     active,
                                 )
                                 .tooltip(|w, cx| {
-                                    Tooltip::new("Использовать в первую очередь").build(w, cx)
+                                    Tooltip::new(tr!(
+                                        "Prefer this source",
+                                        "Использовать в первую очередь"
+                                    ))
+                                    .build(w, cx)
                                 })
                                 .on_click(cx.listener(
                                     move |s, _, _, cx| {
@@ -389,20 +405,22 @@ impl Shell {
                                 )),
                             )
                             .when(!primary, |r| {
-                                r.child(btn(("detach", i), "Отделить", false).on_click(
-                                    cx.listener(move |s, _, _, cx| {
-                                        if s.library.detach(&seed, &mid) {
-                                            s.refresh_editions(cx)
-                                        }
-                                    }),
-                                ))
+                                r.child(
+                                    btn(("detach", i), tr!("Unlink", "Отделить"), false).on_click(
+                                        cx.listener(move |s, _, _, cx| {
+                                            if s.library.detach(&seed, &mid) {
+                                                s.refresh_editions(cx)
+                                            }
+                                        }),
+                                    ),
+                                )
                             }),
                     )
                     .child(label(text)),
             );
         }
         let mut prefs = row().flex_wrap().gap_1().child(
-            btn("default-sources", "Авто", selected.is_none())
+            btn("default-sources", tr!("Auto", "Авто"), selected.is_none())
                 .on_click(cx.listener(|s, _, _, cx| s.choose_priority(None, cx))),
         );
         for (i, team) in teams.into_iter().enumerate() {
@@ -424,7 +442,10 @@ impl Shell {
             );
         }
         box_ = box_
-            .child(label("Сначала выбранный сайт или команда"))
+            .child(label(tr!(
+                "Try the selected site or team first",
+                "Сначала выбранный сайт или команда"
+            )))
             .child(prefs)
             .child(
                 row()
@@ -435,7 +456,7 @@ impl Shell {
                             .child(Input::new(&self.editions.input)),
                     )
                     .child(
-                        btn("lookup", "Проверить", false)
+                        btn("lookup", tr!("Check", "Проверить"), false)
                             .bg(rgb(RAISED))
                             .on_click(cx.listener(|s, _, _, cx| s.verify_link(cx))),
                     ),
@@ -457,26 +478,29 @@ impl Shell {
                         .child(format!("{} · {title}", source(&mid.source))),
                 )
                 .child(
-                    btn("attach", "Это та же манга · связать", true)
-                        .max_w_full()
-                        .truncate()
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            if manga_link(&s.editions.input.read(cx).value()).as_ref() != Some(&mid)
-                            {
-                                s.verify_link(cx);
-                                return;
+                    btn(
+                        "attach",
+                        tr!("Same manga · link editions", "Это та же манга · связать"),
+                        true,
+                    )
+                    .max_w_full()
+                    .truncate()
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if manga_link(&s.editions.input.read(cx).value()).as_ref() != Some(&mid) {
+                            s.verify_link(cx);
+                            return;
+                        }
+                        match s.library.attach(&seed, &mid) {
+                            Ok(()) => {
+                                w.focus(&s.focus, cx);
+                                s.refresh_editions(cx)
                             }
-                            match s.library.attach(&seed, &mid) {
-                                Ok(()) => {
-                                    w.focus(&s.focus, cx);
-                                    s.refresh_editions(cx)
-                                }
-                                Err(e) => {
-                                    s.editions.message = e.into();
-                                    cx.notify()
-                                }
+                            Err(e) => {
+                                s.editions.message = e.into();
+                                cx.notify()
                             }
-                        })),
+                        }
+                    })),
                 );
         }
         box_
