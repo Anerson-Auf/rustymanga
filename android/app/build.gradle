@@ -53,14 +53,22 @@ def verifierResources = configurations.create('verifierResources') {
     canBeConsumed = false
     transitive = false
 }
-def trustConfig = tasks.register('trustConfig', Sync) {
+def trustConfig = tasks.register('trustConfig') {
     def rules = file('src/main/remanga.xml')
+    def target = layout.buildDirectory.file('generated/trustConfig/res/xml/network_security_config.xml')
     inputs.file(rules)
-    from({ zipTree(verifierResources.singleFile) }) {
-        include 'res/xml/network_security_config.xml'
-        filter { line -> line.replace('</network-security-config>', rules.getText('UTF-8') + '</network-security-config>') }
+    inputs.files(verifierResources)
+    outputs.file(target)
+    doLast {
+        def config = zipTree(verifierResources.singleFile).matching {
+            include 'res/xml/network_security_config.xml'
+        }.singleFile.getText('UTF-8')
+        def end = '</network-security-config>'
+        if (!config.contains(end)) throw new GradleException('Missing verifier network security rules')
+        def out = target.get().asFile
+        out.parentFile.mkdirs()
+        out.setText(config.replace(end, rules.getText('UTF-8') + end), 'UTF-8')
     }
-    into layout.buildDirectory.dir('generated/trustConfig')
 }
 android.sourceSets.main.res.srcDir('build/generated/trustConfig/res')
 tasks.named('preBuild').configure { dependsOn trustConfig }
