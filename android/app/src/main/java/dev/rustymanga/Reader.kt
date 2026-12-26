@@ -146,6 +146,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                     val page = if (mode) i else r.page
                     PageImage(urls[page], r.pages.referer, page, height, width, r.privatePage, options, mode) { total ->
                         if (!restored && page == restore.first) scope.launch {
+                            withFrameNanos { }
                             state.scrollToItem(if (mode) page else 0, (total * restore.second).roundToInt().coerceIn(0,total-1))
                             restored = true
                         }
