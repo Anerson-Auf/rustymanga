@@ -1,4 +1,5 @@
 mod identity;
+pub mod picks;
 use crate::reader::{Book, Library, known_kind};
 use domain::{MangaId, SearchResult};
 pub use identity::EditionPlan;
@@ -124,6 +125,7 @@ pub struct Collection {
     pub keys: [String; 4],
     pub tray: bool,
     pub dense: bool,
+    pub picks: picks::Preferences,
     pub backdrop: bool,
     pub downloads: crate::archive::Downloads,
 }
@@ -143,6 +145,7 @@ impl Default for Collection {
             keys: default_keys(),
             tray: false,
             dense: false,
+            picks: Default::default(),
             backdrop: false,
             downloads: Default::default(),
         }

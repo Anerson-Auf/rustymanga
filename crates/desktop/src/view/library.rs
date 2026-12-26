@@ -8,6 +8,7 @@ pub(crate) struct Shelves {
     pub folder: Option<String>,
     pub rows: Vec<SearchResult>,
     pub category: usize,
+    pub personal: super::personal::Feed,
     pub reason: String,
     pub candidates: Vec<SearchResult>,
     pub pick_job: Option<Job>,
@@ -19,6 +20,10 @@ impl Shell {
     pub fn request_picks(&mut self, cx: &mut Cx) {
         self.books.candidates.clear();
         self.books.pick_job = None;
+        if self.books.personal.enabled {
+            self.request_feed(cx);
+            return;
+        }
         if self.books.category > 2 {
             return;
         }
@@ -71,6 +76,10 @@ impl Shell {
     pub fn rebuild_list(&mut self) {
         let ui = &mut self.books;
         if self.section == Section::Picks {
+            if ui.personal.enabled {
+                ui.personal.build(&self.library, &mut ui.rows);
+                return;
+            }
             let (mut reason, rows) = self.library.suggest(
                 ui.category,
                 self.shelves
@@ -139,6 +148,14 @@ impl Shell {
             .overflow_x_scroll();
         match self.section {
             Section::Picks => {
+                let active = self.books.personal.enabled;
+                bar = bar.child(btn("feed", "Моя лента", active).on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.books.personal.enabled = true;
+                        s.books.personal.detail = None;
+                        s.refresh_list(cx);
+                    },
+                )));
                 for (i, name) in [
                     "По интересам",
                     "Похожие",
@@ -150,12 +167,42 @@ impl Shell {
                 .into_iter()
                 .enumerate()
                 {
-                    bar = bar.child(btn(("pick", i), name, self.books.category == i).on_click(
-                        cx.listener(move |s, _, _, cx| {
-                            s.books.category = i;
-                            s.refresh_list(cx)
-                        }),
-                    ));
+                    bar = bar.child(
+                        btn(("pick", i), name, !active && self.books.category == i).on_click(
+                            cx.listener(move |s, _, _, cx| {
+                                s.books.personal.enabled = false;
+                                s.books.personal.editing = false;
+                                s.books.category = i;
+                                s.refresh_list(cx)
+                            }),
+                        ),
+                    );
+                }
+                if active {
+                    let edit = self.books.personal.editing;
+                    let top = row().child(bar.flex_1()).child(
+                        btn(
+                            "custom",
+                            if edit {
+                                "Готово"
+                            } else {
+                                "Настроить"
+                            },
+                            edit,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.books.personal.editing = !edit;
+                            s.books.personal.detail = None;
+                            s.offset = 0;
+                            if edit {
+                                s.request_picks(cx);
+                            }
+                            s.rebuild_list();
+                            s.refresh_covers(cx);
+                            cx.notify()
+                        })),
+                    );
+                    return content.child(top);
                 }
                 return content.child(bar).child(label(self.books.reason.clone()));
             }

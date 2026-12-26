@@ -138,6 +138,7 @@ impl Shell {
                 .take(PER_PAGE)
                 .map(|(_, _, t)| t.clone())
                 .collect(),
+            Section::Picks if self.books.personal.overview() => self.books.personal.visible_cards(),
             Section::News | Section::Library | Section::Picks => self
                 .books
                 .rows
@@ -190,6 +191,8 @@ impl Shell {
         self.section = section;
         self.books.editor = None;
         if section == Section::Picks {
+            self.books.personal.detail = None;
+            self.books.personal.editing = false;
             self.request_picks(cx)
         }
         self.rebuild_list();

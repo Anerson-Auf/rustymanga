@@ -288,6 +288,38 @@ mod tests {
     }
 
     #[test]
+    fn personal_sections_respect_progress_subscriptions_and_hidden_types() {
+        use crate::library::picks::Block::*;
+        let mut lib = edition("a", "first", "17", 10);
+        let seed = lib.history[0].item();
+        let other = edition("b", "second", "18", 30).history[0].item();
+        let w = lib.work_mut(&seed);
+        w.unread = 20;
+        w.fresh.push("18".into());
+        for section in [Resume, Later, New, Stock] {
+            assert_eq!(lib.picks_for(section, &[])[0].id, seed.id);
+        }
+        let external = [
+            (Teams, seed.clone()),
+            (Authors, other.clone()),
+            (Authors, other.clone()),
+        ];
+        assert_eq!(lib.picks_for(Authors, &external).len(), 1);
+        assert!(lib.picks_for(Teams, &external).is_empty());
+        lib.attach(&seed, &other.id).unwrap();
+        assert!(lib.picks_for(Authors, &external).is_empty());
+        let w = lib.work_mut(&seed);
+        w.status = Status::Finished;
+        w.watch = false;
+        for section in [Resume, Later, New, Stock] {
+            assert!(lib.picks_for(section, &[]).is_empty());
+        }
+        lib.work_mut(&seed).status = Status::Reading;
+        lib.filters.hidden.push("Манхва".into());
+        assert!(lib.picks_for(Resume, &[]).is_empty());
+    }
+
+    #[test]
     fn source_decisions_survive_restart_and_search() {
         let mut library = edition("a", "first", "17", 10);
         let seed = library.history[0].item();

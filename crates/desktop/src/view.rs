@@ -4,6 +4,7 @@ mod discovery;
 pub(crate) mod editions;
 pub(crate) mod library;
 mod offline;
+pub(crate) mod personal;
 pub(crate) mod reader;
 pub(crate) mod tabs;
 
@@ -338,12 +339,15 @@ impl Shell {
             return content.child(self.downloads(cx));
         }
         content = self.library_tools(content, cx);
+        if self.section == Section::Picks && self.books.personal.overview() {
+            return content.child(self.personal_feed(width, cx));
+        }
         let count = self.count();
         let heading = match self.section {
             Section::Pins => "Закладки",
             Section::Library => "Библиотека",
             Section::News => "Новые главы",
-            Section::Picks => "Для вас",
+            Section::Picks => self.books.personal.heading(),
             Section::Collections => "Коллекции ReManga",
             Section::Shelf => self.shelf.as_ref().map_or("Подборка", |s| s.name.as_str()),
             Section::Favorites => "Избранное",

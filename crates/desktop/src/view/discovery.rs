@@ -59,15 +59,40 @@ impl Shell {
                     credit.name,
                     source(site)
                 );
-                content =
-                    content.child(
-                        row()
-                            .justify_between()
-                            .child(label(title).text_color(rgb(TXT)))
-                            .child(btn("clear-credit", "Весь каталог  ×", false).on_click(
+                content = content.child(
+                    row()
+                        .justify_between()
+                        .child(label(title).text_color(rgb(TXT)).flex_1())
+                        .when(credit.role != domain::manga::Role::Publisher, |r| {
+                            let (site, credit) = (site.clone(), credit.clone());
+                            let followed = self.library.collection.picks.follows(&site, &credit);
+                            r.child(
+                                btn(
+                                    "follow",
+                                    if followed {
+                                        "✓ В ленте"
+                                    } else {
+                                        "+ В «Для вас»"
+                                    },
+                                    followed,
+                                )
+                                .on_click(cx.listener(
+                                    move |s, _, _, cx| {
+                                        s.library
+                                            .collection
+                                            .picks
+                                            .follow(site.clone(), credit.clone());
+                                        s.persist(cx)
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
+                            btn("clear-credit", "Весь каталог  ×", false).on_click(
                                 cx.listener(|s, _, _, cx| s.search(String::new(), 1, cx)),
-                            )),
-                    );
+                            ),
+                        ),
+                );
             }
             let mut order = row().id("sort").overflow_x_scroll().flex_shrink_0().gap_1();
             for (i, (sort, text)) in [
@@ -278,7 +303,9 @@ impl Shell {
         width: f32,
         cx: &mut Cx,
     ) -> Stateful<Div> {
-        let pin = if self.section == Section::Pins {
+        let pin = if self.section == Section::Picks && self.books.personal.resume() {
+            self.library.find(&item.id).cloned()
+        } else if self.section == Section::Pins {
             self.mark(i).cloned()
         } else {
             None
