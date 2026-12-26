@@ -25,6 +25,7 @@ import uniffi.rustymanga_mobile.*
 @Composable
 fun Home(m: MangaModel) {
     var filters by remember { mutableStateOf(false) }
+    var sync by rememberSaveable { mutableStateOf(false) }
     var accounts by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var pins by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +146,7 @@ fun Home(m: MangaModel) {
         }
     }
     if (filters) Filters(m) { filters = false }
+    if (sync) LinkDialog(m.links) { sync = false }
     if (accounts) AlertDialog(
         onDismissRequest = { accounts = false }, title = { Text("Вход на сайтах") },
         text = {
@@ -169,11 +171,12 @@ fun Home(m: MangaModel) {
     if (settings) AlertDialog(
         onDismissRequest = { settings = false },
         title = { Text("Настройки") }, text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Вертикальная лента", Modifier.weight(1f))
                     Switch(m.continuous, { m.continuous = it; m.saveMode() })
                 }
+                TextButton({ settings = false; sync = true }) { Text("Синхронизация") }
                 TextButton({ settings = false; m.updates.check(true) }) { Text("Обновления · ${m.updates.installed.versionName}") }
                 TextButton({ settings = false; accounts = true }) { Text("Вход на сайтах") }
                 Caption("Касание страницы листает вперёд. Смахните вправо, чтобы вернуться. Для меню удерживайте страницу или коснитесь кнопки в углу.", lines = 8)

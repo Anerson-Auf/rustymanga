@@ -84,7 +84,7 @@ impl Mobile {
             continuous: lib.continuous,
         }
     }
-    fn change(&self, op: impl FnOnce(&mut Library)) -> Result<Shelf, Failure> {
+    pub(crate) fn change(&self, op: impl FnOnce(&mut Library)) -> Result<Shelf, Failure> {
         let mut state = self.library.lock().map_err(|_| Failure::Storage)?;
         let mut next = state.1.clone();
         op(&mut next);

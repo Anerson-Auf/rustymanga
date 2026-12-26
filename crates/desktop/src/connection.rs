@@ -1,4 +1,5 @@
 use super::*;
+mod pairing;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 pub const SITES: [&str; 6] = [
     "mangalib",
@@ -9,6 +10,7 @@ pub const SITES: [&str; 6] = [
     "com-x.life",
 ];
 pub struct Connection {
+    pub pairing: pairing::Pairing,
     pub routes: BTreeMap<String, String>,
     pub selected: usize,
     pub proxy: Entity<InputState>,
@@ -49,6 +51,7 @@ impl Connection {
             proxy.update(cx, |s, cx| s.set_value(value.clone(), window, cx))
         }
         Self {
+            pairing: pairing::Pairing::new(base.join("links")),
             path: base,
             routes,
             proxy,

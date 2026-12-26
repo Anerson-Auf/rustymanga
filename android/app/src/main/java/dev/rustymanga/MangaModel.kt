@@ -27,7 +27,9 @@ data class SitePage(val url: String, val selection: Selection? = null, val row: 
 
 class MangaModel(app: Application) : AndroidViewModel(app) {
     val updates = AppUpdates(app, viewModelScope)
-    private lateinit var core: Mobile
+    val mangaApp = getApplication<MangaApp>()
+    private val core get() = mangaApp.core
+    val links = LibraryLinks(mangaApp, viewModelScope) { updated -> shelf = updated }
     private var searchJob: Job? = null
     private var bookJob: Job? = null
     private var pageJob: Job? = null
@@ -74,10 +76,10 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 shelf = withContext(Dispatchers.IO) {
-                    core = Mobile(getApplication<Application>().filesDir.absolutePath)
                     core.shelf()
                 }
                 continuous = shelf!!.continuous
+                links.start()
                 search()
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -200,6 +202,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         opening = null
         failedSelection = null
         failedRow = null
+        if (reading != null) links.afterReading()
         reading = null
     }
 

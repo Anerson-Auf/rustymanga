@@ -11,6 +11,7 @@ members = ["bindings"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+library-bridge = { path = "../../crates/bridge" }
 application = { path = "../../crates/application" }
 domain = { path = "../../crates/domain" }
 sources = { path = "../../crates/sources" }

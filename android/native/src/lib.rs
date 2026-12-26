@@ -31,6 +31,7 @@ use std::{
 };
 
 mod library;
+mod sync;
 #[cfg(test)]
 mod tests;
 
@@ -139,6 +140,8 @@ pub struct Results {
 }
 #[derive(uniffi::Object)]
 pub struct Mobile {
+    root: std::path::PathBuf,
+    sync_lock: Mutex<()>,
     registry: Arc<SourceRegistry>,
     library: Mutex<(Store, Library)>,
 }
@@ -147,6 +150,8 @@ impl Mobile {
     #[uniffi::constructor]
     pub fn new(directory: String) -> Result<Arc<Self>, Failure> {
         Ok(Arc::new(Self {
+            root: Path::new(&directory).join("links"),
+            sync_lock: Mutex::new(()),
             registry: Arc::new(sources::registry().map_err(|_| Failure::Network)?),
             library: Mutex::new(Store::open(Path::new(&directory)).map_err(|_| Failure::Storage)?),
         }))

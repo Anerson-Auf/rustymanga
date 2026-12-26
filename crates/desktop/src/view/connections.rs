@@ -31,6 +31,89 @@ impl Shell {
                     .on_click(cx.listener(|s, _, _, cx| s.probe_sites(cx))),
                 ),
         );
+        let pairing = &c.pairing;
+        let mut controls = row().flex_wrap();
+        if pairing.listening() {
+            controls = controls
+                .child(
+                    btn("phone-code", "QR для телефона", true)
+                        .on_click(cx.listener(|s, _, _, cx| s.show_pairing(false, cx))),
+                )
+                .child(
+                    btn("phone-off", "Отключить телефон", false)
+                        .on_click(cx.listener(|s, _, _, cx| s.forget_link(false, cx))),
+                );
+        } else {
+            controls = controls.child(
+                btn("phone-start", "Подключить по QR", true)
+                    .on_click(cx.listener(|s, _, _, cx| s.open_pairing(true, cx))),
+            );
+        }
+        if pairing.account {
+            controls = controls
+                .child(
+                    btn(
+                        "account-sync",
+                        if pairing.busy() {
+                            "Синхронизация…"
+                        } else {
+                            "Синхронизировать"
+                        },
+                        false,
+                    )
+                    .bg(rgb(RAISED))
+                    .on_click(cx.listener(|s, _, _, cx| s.account_sync(cx))),
+                )
+                .child(
+                    btn("account-qr", "QR аккаунта", false)
+                        .on_click(cx.listener(|s, _, _, cx| s.show_pairing(true, cx))),
+                )
+                .child(
+                    btn("account-off", "Выйти", false)
+                        .on_click(cx.listener(|s, _, _, cx| s.forget_link(true, cx))),
+                );
+        } else {
+            controls = controls.child(
+                btn("account-load", "Открыть ключ аккаунта", false)
+                    .bg(rgb(RAISED))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose_account(cx))),
+            );
+        }
+        let mut sync = col()
+            .flex_shrink_0()
+            .gap_2()
+            .rounded_lg()
+            .bg(rgb(PANEL))
+            .p_3()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Синхронизация библиотеки"),
+            )
+            .child(controls);
+        if !pairing.status.is_empty() {
+            sync = sync.child(label(pairing.status.clone()));
+        }
+        if let Some(code) = &pairing.code {
+            sync = sync.child(
+                row()
+                    .flex_wrap()
+                    .child(img(code.clone()).size(px(246.)).flex_shrink_0())
+                    .child(
+                        col()
+                            .gap_2()
+                            .child("Настройки → Синхронизация")
+                            .child(label("QR открывает доступ к библиотеке. Не делитесь им."))
+                            .child(btn("hide-qr", "Скрыть QR", false).bg(rgb(RAISED)).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.hide_pairing();
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            );
+        }
+        page = page.child(sync);
         for (i, name) in SITES.into_iter().enumerate() {
             let id = SourceId::new(name);
             let verified = self.verified.contains(&id);
