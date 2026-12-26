@@ -247,18 +247,13 @@ impl Shell {
                     let site = version.chapter.manga_id.source.clone();
                     let locked = version.translation.locked;
                     let chosen = t.preferred.as_ref() == Some(&version.identity());
-                    let name = version
-                        .translation
-                        .team
-                        .clone()
-                        .filter(|t| !t.trim().is_empty())
-                        .unwrap_or_else(|| {
-                            if version.translation.external_id.is_empty() {
-                                "Читать".into()
-                            } else {
-                                format!("Версия {}", version.translation.external_id)
-                            }
-                        });
+                    let name = version.team_label().unwrap_or_else(|| {
+                        if version.translation.external_id.is_empty() {
+                            "Читать".into()
+                        } else {
+                            format!("Версия {}", version.translation.external_id)
+                        }
+                    });
                     let edition = version.clone();
                     let caption =
                         format!("{}{}", source(&site), if locked { " · платно" } else { "" });

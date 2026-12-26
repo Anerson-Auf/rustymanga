@@ -252,14 +252,25 @@ impl Edition {
             team: self.translation.team.clone(),
         }
     }
+    // Keep source values intact for matching saved preferences.
+    pub fn team_label(&self) -> Option<String> {
+        self.translation
+            .team
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                name.replace("&#39;", "'")
+                    .replace("&apos;", "'")
+                    .replace("&quot;", "\"")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&")
+            })
+    }
     pub fn label(&self) -> String {
         let source = self.chapter.manga_id.source.as_str();
-        if let Some(name) = self
-            .translation
-            .team
-            .as_ref()
-            .filter(|n| !n.trim().is_empty())
-        {
+        if let Some(name) = self.team_label() {
             format!("{name} · {source}")
         } else if !self.translation.external_id.is_empty() {
             format!("{source} #{}", self.translation.external_id)
@@ -612,6 +623,16 @@ mod tests {
                 locked,
             }],
         }
+    }
+    #[test]
+    fn team_label_preserves_original_preference() {
+        let mut chapter = row("remanga", "17", "1", false);
+        let raw = "The Dead Man&#39;s Diary &amp; Co";
+        chapter.translations[0].team = Some(raw.into());
+        let chapters = merge(vec![chapter]);
+        let version = &chapters[0].editions[0];
+        assert_eq!(version.label(), "The Dead Man's Diary & Co · remanga");
+        assert_eq!(version.identity().team.as_deref(), Some(raw));
     }
     #[test]
     fn coverage_counts_unique_rows_and_prefers_selected_team() {
