@@ -102,12 +102,13 @@ class MainActivity : ComponentActivity() {
                         model.issue = null
                     }
                 }
-                BackHandler(model.title != null || model.byline != null || model.section != Section.Browse) {
+                BackHandler(model.title != null || model.byline != null || model.section != Section.Home) {
                     when {
                         reading != null || model.opening != null -> model.closeReader()
                         model.title != null -> model.closeBook()
-                        model.byline != null -> { model.byline = null; model.search() }
-                        else -> model.section = Section.Browse
+                        model.similar != null -> model.leaveSimilar()
+                        model.byline != null && model.section == Section.Browse -> { model.byline = null; model.search() }
+                        else -> model.section = Section.Home
                     }
                 }
                 val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
                             model.title != null -> states.SaveableStateProvider("detail-" + model.title!!.key) {
                                 BookScreen(model, model.title!!)
                             }
-                            else -> states.SaveableStateProvider(model.section.name) { Home(model) }
+                            else -> states.SaveableStateProvider(if (model.similar != null) "Similar" else model.section.name) { Home(model) }
                         }
                         model.opening?.let { target ->
                             if (reading != null) {

@@ -266,6 +266,21 @@ impl Mobile {
         })
     }
 
+    pub async fn available_chapters(&self, title: Title) -> Result<i32, Failure> {
+        let source = self
+            .registry
+            .get(&SourceId::new(title.site))
+            .ok_or(Failure::Unavailable)?;
+        let rows = source
+            .get_chapters(&title.slug)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(reader::merge(rows)
+            .iter()
+            .filter(|row| row.accessible())
+            .count() as i32)
+    }
+
     pub async fn details(&self, title: Title) -> Result<Details, Failure> {
         let s = self
             .registry

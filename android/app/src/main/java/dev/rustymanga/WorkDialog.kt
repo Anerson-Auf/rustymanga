@@ -142,12 +142,16 @@ fun DownloadDialog(m: MangaModel, start: Row, close: () -> Unit) {
 }
 
 @Composable
-fun RelatedRow(m: MangaModel, items: List<Title>) {
+fun RelatedRow(m: MangaModel, items: List<Title>, reasons: Map<String, List<String>> = emptyMap()) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(items, key = { it.key }) { item ->
-            Column(Modifier.width(90.dp).clip(Shape).clickable { m.book(item) }) {
+            Column(Modifier.width(m.density.size.dp).clip(Shape).clickable { m.book(item) }) {
                 Cover(item, Modifier.fillMaxWidth().aspectRatio(.70f))
                 Caption(item.name, Modifier.padding(top = 4.dp), 2)
+                reasons[item.key]?.takeIf { it.isNotEmpty() }?.let {
+                    Text(it.take(2).joinToString(" · "), fontSize = androidx.compose.material3.MaterialTheme.typography.labelSmall.fontSize,
+                        maxLines = 2, color = Link, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
             }
         }
     }

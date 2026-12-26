@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +28,7 @@ fun Home(m: MangaModel) {
     var filters by rememberSaveable { mutableStateOf(false) }
     var sync by rememberSaveable { mutableStateOf(false) }
     var accounts by remember { mutableStateOf(false) }
+    var personalize by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("Все") }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -41,13 +43,16 @@ fun Home(m: MangaModel) {
     }
     val browsing = m.section == Section.Browse
     val lib = m.shelf!!
-    val recent = lib.history.firstOrNull { it.number.isNotEmpty() }
+    val home = m.section == Section.Home
+    val recent = remember(lib) { lib.history.filter { it.number.isNotEmpty() }.distinctBy { it.title.key }.take(12) }
+    val fresh = remember(lib, m.checking) { lib.works.filter { updates(m, it).isNotEmpty() }.sortedByDescending { it.lastRead } }
+    fun enabled(row: ShelfRow) = row.name !in m.hiddenShelves
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     Column {
         val state = rememberLazyGridState()
         val font = LocalDensity.current.fontScale
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(if (font > 1.15f) 132.dp else 100.dp),
+            columns = GridCells.Adaptive(if (font > 1.15f) 132.dp else m.density.size.dp),
             state = state, modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -57,14 +62,60 @@ fun Home(m: MangaModel) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.fox), null, Modifier.size(39.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (browsing) "RustyManga" else m.section.label, fontWeight = FontWeight.Bold,
+                    Text(if (home) "RustyManga" else m.section.label, fontWeight = FontWeight.Bold,
                         fontSize = if (m.section == Section.Library) 20.sp else 23.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (m.section == Section.Library) Tool("Сохранённые кадры", { gallery = true }) { Symbol(Glyph.Crop) }
-                    if (!browsing) Tool("Статистика", { stats = true }) { Symbol(Glyph.Stats) }
+                    if (home) Tool("Вид главной", { personalize = true }) { Icon(Icons.Default.Edit, null) }
+                    if (m.section == Section.Library) Tool("Статистика", { stats = true }) { Symbol(Glyph.Stats) }
                     Tool("Настройки", { settings = true }) { Icon(Icons.Default.Settings, null) }
                 }
             }
-            if (browsing) {
+            if (home) {
+                if (recent.isNotEmpty()) item(span = full, key = "recent") {
+                    key(recent.first().key) { ContinueShelf(m, recent) }
+                }
+                m.shelfOrder.filter(::enabled).forEach { shelf ->
+                    if (shelf == ShelfRow.Fresh && fresh.isNotEmpty()) item(span = full, key = "fresh") {
+                        Column { FreshShelf(m, fresh) }
+                    }
+                    if (shelf == ShelfRow.Picks && m.suggestions.isNotEmpty()) item(span = full, key = "picks") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Heading("Для вас")
+                            RelatedRow(m, m.suggestions, m.reasons)
+                        }
+                    }
+                    if (shelf == ShelfRow.Mood && m.featured.isNotEmpty()) item(span = full, key = "mood") { MoodShelf(m) }
+                    if (shelf == ShelfRow.Popular && m.featured.isNotEmpty()) {
+                        item(span = full) { Heading("Популярное") }
+                        items(m.featured.take(18), key = { it.key }) { title -> Tile(title) { m.book(title) } }
+                    }
+                }
+                if (m.featured.isEmpty() && m.searching) item(span = full) { RunningFox() }
+                if (m.featured.isEmpty() && !m.searching && m.catalogError && m.choices.isEmpty() && m.query.isBlank() && m.byline == null)
+                    item(span = full) { Retry("Не удалось загрузить подборки") { m.search() } }
+                item(span = full) { TextButton({ m.navigate(Section.Browse) }) { Text("Перейти в каталог") } }
+            } else if (m.section == Section.New) {
+                item(span = full) {
+                    TextButton(m::checkUpdates, enabled = !m.checking) { Text(if (m.checking) "Проверяем…" else "Проверить обновления") }
+                }
+                if (fresh.isEmpty()) item(span = full) {
+                    Caption("Здесь появятся свежие главы и переводы ваших подписок.", lines = 3)
+                }
+                items(fresh, key = { it.title.key }) { work ->
+                    Column {
+                        Tile(work.title) { m.book(work.title) }
+                        Caption(updates(m, work).joinToString(", ", prefix = "Гл. ", limit = 3) { it.substringAfter(':') }, lines = 2)
+                    }
+                }
+            } else if (browsing) {
+                m.similar?.let { book ->
+                    item(span = full) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Tool("Вернуться к подборке", m::leaveSimilar) { Icon(Icons.Default.Close, null) }
+                            Heading("Ещё как «${book.name}»")
+                        }
+                    }
+                }
                 item(span = full) { SearchBox(m) { filters = true } }
                 if (m.choices.isNotEmpty()) item(span = full) {
                     SelectedTerms(m.choices) { choice ->
@@ -90,41 +141,17 @@ fun Home(m: MangaModel) {
                         }
                     }
                 }
-                val home = m.query.isBlank() && by == null && m.choices.isEmpty()
-                if (home && recent != null) {
-                    item(span = full) { Heading("Продолжить чтение") }
-                    item(span = full) {
-                        Box(Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(Shape).background(Panel)
-                            .clickable { m.book(recent.title, recent) }) {
-                            if (recent.title.cover != null) Cover(recent.title, Modifier.matchParentSize())
-                            else Image(painterResource(R.drawable.fox),null,Modifier.align(Alignment.CenterEnd).padding(10.dp).size(95.dp))
-                            Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).background(Brush.horizontalGradient(
-                                listOf(Color(0xf3090b12), Color(0xb3090b12), Color(0x33090b12))
-                            )).padding(14.dp)) {
-                                Heading(recent.title.name, Modifier.fillMaxWidth(.8f))
-                                Text("Глава ${recent.number} · Стр. ${recent.page + 1}", fontSize = 14.sp)
-                                Spacer(Modifier.height(12.dp))
-                                Icon(Icons.Default.PlayArrow, "Продолжить", Modifier.size(34.dp)
-                                    .background(Accent, androidx.compose.foundation.shape.CircleShape)
-                                    .padding(4.dp), tint = Color.White)
-                            }
-                        }
-                    }
-                }
-                if (home && m.suggestions.isNotEmpty()) item(span = full) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading("Для вас")
-                        RelatedRow(m, m.suggestions)
-                    }
-                }
                 item(span = full) {
-                    Heading(if (home) orders[m.sort] else "Результаты")
+                    Heading(if (m.query.isBlank() && by == null && m.choices.isEmpty()) orders[m.sort] else "Результаты")
                 }
                 items(merged, key = { it.first().key }) { group ->
                     val item = group.firstOrNull { lib.work(it.key)?.title?.key == it.key && !it.cover.isNullOrBlank() }
                         ?: group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
                     Column {
                         Tile(item) { m.book(item) }
+                        if (m.similar != null && m.choices.any { !it.excluded }) {
+                            Caption(m.choices.filterNot { it.excluded }.joinToString(" · ", limit = 2) { it.term.name }, lines = 2)
+                        }
                         if (group.size > 1) Caption("Источники · ${group.size}  ›", Modifier.clickable { matches = group }.padding(vertical = 4.dp))
                     }
                 }
@@ -139,16 +166,16 @@ fun Home(m: MangaModel) {
                     }
                 }
             } else {
-                val library = m.section == Section.Library
+                val history = filter == "История"
                 val favorites = lib.history.filter { it.favorite }
-                if (library) item(span = full) {
+                item(span = full) {
                     Column {
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            (listOf("Все", "Избранное", "Закладки", "Загрузки", "Подписки") + statuses).forEach { label ->
+                            (listOf("Все", "История", "Избранное", "Закладки", "Загрузки", "Подписки") + statuses).forEach { label ->
                                 FilterChip(filter == label, { filter = label; folder = null; tag = null }, { Text(label) })
                             }
                         }
-                        if (filter !in listOf("Избранное","Закладки","Загрузки","Подписки")) {
+                        if (filter !in listOf("История","Избранное","Закладки","Загрузки","Подписки")) {
                             CollectionFilters(m, folder, tag, { folder = it }, { tag = it })
                         }
                         if (filter == "Подписки") {
@@ -166,22 +193,22 @@ fun Home(m: MangaModel) {
                         }
                     }
                 }
-                if (!library || filter in listOf("Закладки","Избранное")) {
+                if (history || filter in listOf("Закладки","Избранное")) {
                     val list = when {
-                        !library -> lib.history.filter { it.number.isNotEmpty() }
+                        history -> lib.history.filter { it.number.isNotEmpty() }
                         filter == "Закладки" -> lib.pins
                         else -> favorites
                     }
                     if (list.isEmpty()) item(span = full) {
                         Caption(when {
-                            !library -> "Здесь появятся недавно прочитанные главы."
+                            history -> "Здесь появятся недавно прочитанные главы."
                             filter == "Закладки" -> "Нажмите на закладку в читалке, чтобы сохранить страницу."
                             else -> "Нажмите на сердце в карточке манги, чтобы добавить её сюда."
                         }, lines = 4)
                     }
                     items(list, key = { it.key }) { mark ->
                         Column {
-                            Tile(mark.title) { m.book(mark.title, mark.takeIf { !library || filter == "Закладки" }) }
+                            Tile(mark.title) { m.book(mark.title, mark.takeIf { history || filter == "Закладки" }) }
                             if (mark.number.isNotEmpty()) Caption("Гл. ${mark.number} · Стр. ${mark.page + 1}")
                         }
                     }
@@ -225,9 +252,14 @@ fun Home(m: MangaModel) {
         Row(Modifier.fillMaxWidth().background(Panel)) {
             Section.entries.forEach { section ->
                 val color = if (section == m.section) Link else Muted
-                Column(Modifier.weight(1f).clickable { m.section = section }.padding(vertical = 10.dp),
+                Column(Modifier.weight(1f).semantics { selected = section == m.section }.clickable { m.navigate(section) }.padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Symbol(listOf(Glyph.Compass, Glyph.Books, Glyph.History)[section.ordinal], color)
+                    when (section) {
+                        Section.Home -> Icon(Icons.Default.Home, null, tint = color)
+                        Section.Browse -> Icon(Icons.Default.Search, null, tint = color)
+                        Section.Library -> Symbol(Glyph.Books, color)
+                        Section.New -> Icon(Icons.Default.Notifications, null, tint = color)
+                    }
                     Text(section.label, color = color, fontSize = 12.sp, maxLines = 1,
                         fontWeight = if (section == m.section) FontWeight.Bold else FontWeight.Normal)
                 }
@@ -249,6 +281,7 @@ fun Home(m: MangaModel) {
                 }
             }
         },confirmButton = { TextButton({ matches = emptyList() }) { Text("Закрыть") } })
+    if (personalize) ShelfSettings(m) { personalize = false }
     if (stats) StatsDialog(m) { stats = false }
     if (gallery) Gallery(m) { gallery = false }
     confirm?.let { files -> AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Удалить загрузку?") },
@@ -305,7 +338,7 @@ fun Home(m: MangaModel) {
 }
 
 @Composable
-private fun Tile(item: Title, click: () -> Unit) {
+internal fun Tile(item: Title, click: () -> Unit) {
     Column(Modifier.clip(Shape).clickable(onClick = click)) {
         Cover(item, Modifier.fillMaxWidth().aspectRatio(.70f))
         Text(item.name, Modifier.padding(top = 5.dp), fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
