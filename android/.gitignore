@@ -1,0 +1,7 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+native/target/
+*.iml
+.kotlin/

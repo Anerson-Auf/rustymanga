@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[profile.dev]
+debug = 0
+
+# Keep long strips responsive in development without optimizing the UI stack.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.image-engine]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2

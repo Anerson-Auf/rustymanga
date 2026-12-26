@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>RustyManga</title>
+<style>
+  body { margin: 0; width: 292px; padding: 18px; font: 14px/1.45 "Segoe UI",sans-serif; background: #101218; color: #f3f5ff; }
+  header { display:flex; align-items:center; gap:9px; font-size:17px; font-weight:650; }
+  p { color: #c1ccdf; overflow-wrap: anywhere; }
+  button { font: inherit; font-weight:600; background:#3876e7; color:white; border:0; border-radius:20px; padding:9px 16px; width:100%; cursor:pointer; }
+  button:hover { background:#4788ff; }
+  button:disabled { opacity:.55; cursor:default; }
+  small { display:block; margin-top:12px; color:#abbad2; }
+</style>
+<header><img width="32" height="32" src="icon.png" alt="">RustyManga</header>
+<p id="status" role="status">Ищем страницы главы…</p>
+<button disabled>Передать в читалку</button>
+<small>Откройте тайтл в приложении. Если видны не все страницы, прокрутите главу и откройте расширение снова.</small>
+<script src="reader.js"></script>
+<script src="popup.js"></script>
+</html>

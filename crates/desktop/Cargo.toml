@@ -1,0 +1,29 @@
+[package]
+name = "rustymanga"
+version = "0.1.10"
+edition = "2024"
+
+[dependencies]
+gpui-kit = "=1.0.0"
+application = { path = "../application" }
+domain = { path = "../domain" }
+sources = { path = "../sources" }
+image-engine = { path = "../image-engine" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "io-util", "net", "macros"] }
+image = { version = "0.25", default-features = false }
+dirs = "6"
+tempfile="3"
+serde_json = "1"
+semver = "1"
+ring = "0.17"
+uuid = {version="1",features=["v4"]}
+url="2"
+
+[build-dependencies]
+embed-resource="3"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys={version="0.61",features=["Win32_System_Threading","Win32_System_Pipes","Win32_System_SystemInformation","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Security","Win32_Foundation"]}
+webview2-com="0.39.1"
+windows={version="0.62",features=["Win32_Foundation","Win32_Graphics_Gdi","Win32_System_Com","Win32_System_LibraryLoader","Win32_UI_WindowsAndMessaging"]}

@@ -1,0 +1,8 @@
+[package]
+name = "bindings"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+uniffi = { version = "=0.31.2", features = ["cli"] }

@@ -1,0 +1,371 @@
+uniffi::setup_scaffolding!();
+
+#[cfg(target_os = "android")]
+mod tls {
+    use jni::{
+        EnvUnowned,
+        errors::ThrowRuntimeExAndDefault,
+        jni_mangle,
+        objects::{JClass, JObject},
+    };
+
+    #[jni_mangle("dev.rustymanga.MangaApp")]
+    pub fn initializeTls<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, context: JObject<'a>) {
+        env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
+            .resolve::<ThrowRuntimeExAndDefault>();
+    }
+}
+use application::{
+    SourceRegistry,
+    catalog::{Filters, Query, Sort, kind_label},
+    reader::{self, Book, Bookmark, Library},
+    storage::Store,
+};
+use domain::{
+    MangaId, MangaKind, SearchResult, SourceId,
+    manga::{Credit, Role},
+};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+mod library;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum Failure {
+    #[error("Не удалось загрузить данные. Проверьте подключение.")]
+    Network,
+    #[error("Нет доступного перевода. Попробуйте другой источник или откройте главу на сайте.")]
+    Unavailable,
+    #[error("Не удалось сохранить библиотеку. Проверьте свободное место.")]
+    Storage,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct Title {
+    pub site: String,
+    pub slug: String,
+    pub name: String,
+    pub english: Option<String>,
+    pub cover: Option<String>,
+    pub referer: String,
+    pub kind: Option<String>,
+    pub year: Option<i32>,
+}
+impl Title {
+    fn from_item(item: SearchResult, registry: &SourceRegistry) -> Self {
+        let referer = registry.get(&item.id.source).map_or("", |s| s.referer());
+        Self {
+            site: item.id.source.as_str().into(),
+            slug: item.id.external_id,
+            name: item.title,
+            english: item.english_title,
+            cover: item.cover_url,
+            referer: referer.into(),
+            kind: item.kind.as_ref().map(|k| kind_label(k).to_string()),
+            year: item.year.map(|v| v as i32),
+        }
+    }
+    fn item(&self) -> SearchResult {
+        SearchResult {
+            id: MangaId {
+                source: SourceId::new(&self.site),
+                external_id: self.slug.clone(),
+            },
+            title: self.name.clone(),
+            english_title: self.english.clone(),
+            cover_url: self.cover.clone(),
+            original_title: None,
+            rating: None,
+            year: self.year.map(|v| v as u32),
+            kind: self.kind.as_deref().map(|v| match v {
+                "Манга" => MangaKind::Manga,
+                "Манхва" => MangaKind::Manhwa,
+                "Маньхуа" => MangaKind::Manhua,
+                "Новелла" => MangaKind::Novel,
+                other => MangaKind::Other(other.into()),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct Byline {
+    pub site: String,
+    pub role: String,
+    pub id: i64,
+    pub name: String,
+}
+impl Byline {
+    fn credit(self) -> Result<(SourceId, Credit), Failure> {
+        let role = [
+            Role::Author,
+            Role::Artist,
+            Role::AuthorArtist,
+            Role::Publisher,
+            Role::Team,
+        ]
+        .into_iter()
+        .find(|r| r.label() == self.role)
+        .ok_or(Failure::Unavailable)?;
+        Ok((
+            SourceId::new(self.site),
+            Credit {
+                role,
+                id: self.id as u64,
+                name: self.name,
+            },
+        ))
+    }
+}
+#[derive(uniffi::Record)]
+pub struct Details {
+    pub description: String,
+    pub completed: bool,
+    pub genres: Vec<String>,
+    pub credits: Vec<Byline>,
+}
+#[derive(uniffi::Record)]
+pub struct Results {
+    pub titles: Vec<Title>,
+    pub more: bool,
+}
+#[derive(uniffi::Object)]
+pub struct Mobile {
+    registry: Arc<SourceRegistry>,
+    library: Mutex<(Store, Library)>,
+}
+#[uniffi::export]
+impl Mobile {
+    #[uniffi::constructor]
+    pub fn new(directory: String) -> Result<Arc<Self>, Failure> {
+        Ok(Arc::new(Self {
+            registry: Arc::new(sources::registry().map_err(|_| Failure::Network)?),
+            library: Mutex::new(Store::open(Path::new(&directory)).map_err(|_| Failure::Storage)?),
+        }))
+    }
+    pub fn source_status(&self, site: String) -> String {
+        sources::network::status(&site)
+    }
+
+    pub fn sites(&self) -> Vec<String> {
+        let mut ids = self
+            .registry
+            .iter()
+            .map(|s| s.id().as_str().to_owned())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+}
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    pub async fn search(
+        &self,
+        site: String,
+        text: String,
+        by: Option<Byline>,
+        sort: i32,
+        hidden: Vec<String>,
+        page: i32,
+    ) -> Result<Results, Failure> {
+        let source = self
+            .registry
+            .get(&SourceId::new(site))
+            .ok_or(Failure::Unavailable)?;
+        let mut query = Query::parse(&text);
+        query.credit = by.map(Byline::credit).transpose()?;
+        let filters = Filters {
+            sort: match sort {
+                1 => Sort::Updated,
+                2 => Sort::Rating,
+                3 => Sort::Newest,
+                _ => Sort::Popular,
+            },
+            hidden,
+        };
+        if !query.supported(source.as_ref(), &filters) {
+            return Ok(Results {
+                titles: vec![],
+                more: false,
+            });
+        }
+        let result = query
+            .fetch(source.as_ref(), &filters, page as u32)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(Results {
+            titles: result
+                .results
+                .into_iter()
+                .map(|v| Title::from_item(v, &self.registry))
+                .collect(),
+            more: result.has_next,
+        })
+    }
+
+    pub async fn details(&self, title: Title) -> Result<Details, Failure> {
+        let s = self
+            .registry
+            .get(&SourceId::new(&title.site))
+            .ok_or(Failure::Unavailable)?;
+        let info = s
+            .get_info(&title.slug)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(Details {
+            completed: info.completed,
+            description: info.description.unwrap_or_default(),
+            genres: info.genres.into_iter().map(|v| v.name).collect(),
+            credits: info
+                .credits
+                .into_iter()
+                .map(|v| Byline {
+                    site: title.site.clone(),
+                    name: v.name,
+                    id: v.id as i64,
+                    role: v.role.label().into(),
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn discover(&self, title: Title, listener: Box<dyn Preview>) -> Arc<Volume> {
+        let item = title.item();
+        let book = reader::discover(self.registry.clone(), &item, |book| {
+            listener.update(Arc::new(Volume {
+                book,
+                title: title.clone(),
+            }))
+        })
+        .await;
+        Arc::new(Volume { book, title })
+    }
+}
+
+#[uniffi::export(callback_interface)]
+pub trait Preview: Send + Sync {
+    fn update(&self, volume: Arc<Volume>);
+}
+#[derive(uniffi::Object)]
+pub struct Volume {
+    book: Book,
+    title: Title,
+}
+#[derive(uniffi::Record)]
+pub struct Choice {
+    pub index: i32,
+    pub site: String,
+    pub label: String,
+    pub locked: bool,
+    pub link: Option<String>,
+}
+#[derive(uniffi::Record)]
+pub struct Row {
+    pub index: i32,
+    pub number: String,
+    pub volume: Option<String>,
+    pub choices: Vec<Choice>,
+}
+#[derive(uniffi::Record)]
+pub struct Pages {
+    pub urls: Vec<String>,
+    pub referer: String,
+    pub edition: i32,
+}
+#[uniffi::export]
+impl Volume {
+    pub fn import_pages(
+        &self,
+        index: i32,
+        edition: i32,
+        location: String,
+        images: Vec<String>,
+    ) -> Result<Pages, Failure> {
+        let version = self
+            .book
+            .chapters
+            .get(index as usize)
+            .and_then(|row| row.editions.get(edition as usize))
+            .ok_or(Failure::Unavailable)?;
+        let request = sources::AccountChapter::new(version.clone()).ok_or(Failure::Unavailable)?;
+        let location = location.parse().map_err(|_| Failure::Unavailable)?;
+        if !request.browser_match(&location) {
+            return Err(Failure::Unavailable);
+        }
+        let pages = request.browser_pages(&images).ok_or(Failure::Unavailable)?;
+        Ok(Pages {
+            urls: pages.into_iter().map(|p| p.image_url).collect(),
+            referer: format!("{}/", request.page.origin().ascii_serialization()),
+            edition,
+        })
+    }
+
+    pub fn rows(&self) -> Vec<Row> {
+        self.book
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, e)| Row {
+                index: i as i32,
+                number: e.number.clone(),
+                volume: e.volume.clone(),
+                choices: e
+                    .choices()
+                    .map(|(j, v)| Choice {
+                        index: j as i32,
+                        site: v.chapter.manga_id.source.as_str().into(),
+                        label: v.label(),
+                        locked: v.translation.locked,
+                        link: sources::AccountChapter::new(v.clone()).map(|a| a.page.to_string()),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+    pub fn unavailable(&self) -> Vec<String> {
+        self.book
+            .unavailable
+            .iter()
+            .map(|v| v.as_str().to_owned())
+            .collect()
+    }
+}
+#[uniffi::export(async_runtime = "tokio")]
+impl Mobile {
+    pub async fn chapter(
+        &self,
+        volume: Arc<Volume>,
+        index: i32,
+        manual: Option<i32>,
+    ) -> Result<Pages, Failure> {
+        let entry = volume
+            .book
+            .chapters
+            .get(index as usize)
+            .ok_or(Failure::Unavailable)?;
+        let pref = self
+            .library
+            .lock()
+            .map_err(|_| Failure::Storage)?
+            .1
+            .find(&volume.title.item().id)
+            .and_then(|m| m.preferred.clone());
+        let pages = reader::resolve(
+            &self.registry,
+            entry,
+            pref.as_ref(),
+            manual.map(|v| v as usize),
+        )
+        .await
+        .map_err(|_| Failure::Unavailable)?;
+        Ok(Pages {
+            edition: pages.edition as i32,
+            referer: pages.referer.into(),
+            urls: pages.pages.into_iter().map(|v| v.image_url).collect(),
+        })
+    }
+}

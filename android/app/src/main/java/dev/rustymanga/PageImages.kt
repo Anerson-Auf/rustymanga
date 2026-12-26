@@ -1,0 +1,169 @@
+package dev.rustymanga
+
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.*
+import coil.disk.DiskCache
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.math.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.*
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+private const val MaxBytes = 32L * 1024 * 1024
+private const val TileHeight = 768
+
+@OptIn(coil.annotation.ExperimentalCoilApi::class)
+class PageImages(private val app: MangaApp) {
+    private val cache = DiskCache.Builder().directory(app.cacheDir.resolve("pages"))
+        .maxSizeBytes(192L * 1024 * 1024).build()
+    private val client = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS)
+        .followSslRedirects(false).build()
+    private val locks = Array(16) { Mutex() }
+    private val network = Semaphore(3)
+    val decode = Semaphore(1)
+
+    @Suppress("DEPRECATION")
+    suspend fun open(url: String, referer: String, privatePage: Boolean = false): BitmapRegionDecoder = withContext(Dispatchers.IO) {
+        val key = "$referer\n$url"
+        locks[key.hashCode() and 15].withLock {
+            fun decoder(file: String): BitmapRegionDecoder {
+                val d = BitmapRegionDecoder.newInstance(file, false) ?: throw IOException("Image")
+                if (d.width !in 1..32768 || d.height !in 1..200000 || d.height.toLong() * d.width > 140_000_000) {
+                    d.recycle()
+                    throw IOException("Dimensions")
+                }
+                return d
+            }
+            if (!privatePage) {
+                val hit = cache.openSnapshot(key)?.use { runCatching { decoder(it.data.toString()) }.getOrNull() }
+                if (hit != null) return@withLock hit
+                cache.remove(key)
+            }
+            val edit = if (privatePage) null else cache.openEditor(key) ?: throw IOException("Disk")
+            val file = edit?.data?.toFile() ?: java.io.File.createTempFile("session-", ".page", app.cacheDir)
+            try {
+                network.withPermit {
+                    val request = Request.Builder().url(url).apply {
+                        if (referer.isNotBlank()) header("Referer", referer)
+                    }.build()
+                    require(request.url.isHttps)
+                    val call = client.newCall(request)
+                    coroutineScope {
+                        val guard = launch(start = CoroutineStart.UNDISPATCHED) {
+                            try { awaitCancellation() } finally { call.cancel() }
+                        }
+                        try {
+                            call.execute().use { response ->
+                                val body = response.body ?: throw IOException("No data")
+                                if (!response.isSuccessful || body.contentLength() > MaxBytes) throw IOException("HTTP")
+                                body.byteStream().use { input ->
+                                    file.outputStream().buffered().use { out ->
+                                        val buffer = ByteArray(32768)
+                                        var total = 0L
+                                        while (true) {
+                                            ensureActive()
+                                            val read = input.read(buffer)
+                                            if (read < 0) break
+                                            total += read
+                                            if (total > MaxBytes) throw IOException("Size")
+                                            out.write(buffer, 0, read)
+                                        }
+                                    }
+                                }
+                            }
+                        } finally { guard.cancel() }
+                    }
+                }
+                val result = decoder(file.path)
+                edit?.commit()
+                result
+            } catch (e: Exception) {
+                runCatching { edit?.abort() }
+                throw e
+            } finally {
+                if (privatePage) file.delete()
+            }
+        }
+    }
+}
+
+@Composable
+fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: Int, privatePage: Boolean) {
+    val images = (LocalContext.current.applicationContext as MangaApp).pages
+    var retry by remember(url) { mutableIntStateOf(0) }
+    var error by remember(url, retry) { mutableStateOf(false) }
+    var source by remember(url, retry) { mutableStateOf<BitmapRegionDecoder?>(null) }
+    LaunchedEffect(url, retry) {
+        try {
+            val file = images.open(url, referer, privatePage)
+            source = file
+            try { awaitCancellation() } finally {
+                withContext(NonCancellable + Dispatchers.IO) { images.decode.withPermit { file.recycle() } }
+            }
+        } catch (_: Exception) { ensureActive(); error = true }
+    }
+    val decoder = source
+    if (error || decoder == null) {
+        Box(Modifier.fillMaxWidth().height(with(androidx.compose.ui.platform.LocalDensity.current) {
+            (viewport * .8f).toDp()
+        }), contentAlignment = Alignment.Center) {
+            if (error) Retry("Не удалось открыть страницу ${index + 1}") { retry++ }
+            else RunningFox("Страница ${index + 1}")
+        }
+        return
+    }
+    val total = (width.toDouble() * decoder.height / decoder.width).roundToInt().coerceIn(1, 250000)
+    var first by remember(url) { mutableIntStateOf(0) }
+    val tiles = (total + TileHeight - 1) / TileHeight
+    val w = decoder.width
+    val h = decoder.height
+    val sample = remember(width, w) {
+        var n = 1
+        while (w / n > min(2048, width + width / 2)) n *= 2
+        n
+    }
+    val height = total
+    Box(Modifier.fillMaxWidth().height(with(androidx.compose.ui.platform.LocalDensity.current) { height.toDp() })
+        .onGloballyPositioned {
+            val top = it.positionInParent().y
+            first = floor(-top / TileHeight).toInt().coerceIn(0, tiles - 1)
+        }) {
+        for (i in max(0, first - 1)..min(tiles - 1, first + viewport / TileHeight + 2)) key(i, width, url, retry) {
+            val y = i * TileHeight
+            val end = min(total, y + TileHeight)
+            val bitmap by produceState<android.graphics.Bitmap?>(null, decoder) {
+                try {
+                    value = withContext(Dispatchers.Default) {
+                        images.decode.withPermit {
+                            if (decoder.isRecycled) return@withPermit null
+                            val top = (h.toLong() * y / total).toInt()
+                            val bottom = (h.toLong() * end / total).toInt().coerceAtLeast(top + 1)
+                            decoder.decodeRegion(Rect(0, top, w, bottom), BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                            }) ?: throw IOException("Decode")
+                        }
+                    }
+                } catch (_: Exception) { currentCoroutineContext().ensureActive(); error = true }
+            }
+            val box = Modifier.fillMaxWidth().offset { IntOffset(0, y) }
+                .height(with(androidx.compose.ui.platform.LocalDensity.current) { (end - y).toDp() })
+            val image = bitmap
+            if (image != null) Image(image.asImageBitmap(), if (i == first) "Страница ${index + 1}" else null,
+                box, contentScale = ContentScale.FillBounds)
+            else Spacer(box.background(MaterialTheme.colorScheme.surfaceContainer))
+        }
+    }
+}

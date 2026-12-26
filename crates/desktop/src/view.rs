@@ -1,0 +1,1371 @@
+use super::*;
+mod connections;
+mod discovery;
+pub(crate) mod library;
+mod offline;
+pub(crate) mod reader;
+pub(crate) mod tabs;
+
+const BG: u32 = 0x111216;
+const PANEL: u32 = 0x1b1d22;
+const RAISED: u32 = 0x282b34;
+const TXT: u32 = 0xf4f3f8;
+const MUTED: u32 = 0xadb1c2;
+const ACCENT: u32 = 0x508cff;
+fn row() -> Div {
+    div().flex().items_center().gap_2().min_w_0()
+}
+fn col() -> Div {
+    div().flex().flex_col().min_h_0().min_w_0()
+}
+fn label(text: impl Into<SharedString>) -> Div {
+    div()
+        .truncate()
+        .text_color(rgb(MUTED))
+        .text_size(px(13.))
+        .child(text.into())
+}
+fn btn(id: impl Into<ElementId>, title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+    let title = title.into();
+    row()
+        .id(id)
+        .h(px(32.))
+        .px_3()
+        .flex_shrink_0()
+        .justify_center()
+        .rounded(px(16.))
+        .cursor_pointer()
+        .text_size(px(14.))
+        .aria_label(title.clone())
+        .when(active, |b| {
+            b.bg(rgb(ACCENT))
+                .text_color(rgb(0xffffff))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .hover(move |b| b.bg(rgb(if active { 0x6c9eff } else { RAISED })))
+        .active(|b| b.opacity(0.72))
+        .child(title)
+}
+fn quantity(count: usize, forms: [&str; 3]) -> String {
+    let form = match (count % 100, count % 10) {
+        (11..=14, _) => forms[2],
+        (_, 1) => forms[0],
+        (_, 2..=4) => forms[1],
+        _ => forms[2],
+    };
+    format!("{count} {form}")
+}
+pub(super) fn source(id: &SourceId) -> String {
+    match id.as_str() {
+        "slashlib" => "SlashLib",
+        "mangalib" => "MangaLib",
+        "remanga" => "ReManga",
+        "com-x.life" => "Com-X",
+        "readmanga" => "ReadManga",
+        "mangabuff" => "MangaBuff",
+        v => v,
+    }
+    .into()
+}
+impl Shell {
+    fn update_bar(&self, cx: &mut Cx) -> Div {
+        use updates::UpdateProgress::*;
+        let mut bar = row()
+            .px_4()
+            .py_1()
+            .bg(rgb(RAISED))
+            .flex_shrink_0()
+            .justify_end();
+        let close = btn("close-update", "Закрыть", false).on_click(cx.listener(|s, _, _, cx| {
+            s.update = Update::Idle;
+            cx.notify()
+        }));
+        match &self.update {
+            Update::Idle => {}
+            Update::Checking => bar = bar.child(label("Проверяем обновления…")),
+            Update::Offer(v) => {
+                let later = v.clone();
+                let version = v.clone();
+                bar =
+                    bar.child(label(format!("Доступна версия {v}")))
+                        .child(btn("later", "Завтра", false).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                s.runtime.spawn(updates::postpone(later.clone()));
+                                s.update = Update::Idle;
+                                cx.notify()
+                            },
+                        )))
+                        .child(btn("download", "Обновить", true).on_click(
+                            cx.listener(move |s, _, _, cx| s.download(version.clone(), cx)),
+                        ));
+            }
+            Update::Download(progress) => {
+                bar = bar.child(label(match progress {
+                    Connecting => "Подключение к GitHub…".into(),
+                    Verifying => "Проверяем подпись…".into(),
+                    Downloading {
+                        bytes,
+                        bytes_per_second,
+                    } => format!(
+                        "Загружено {:.1} МБ · {:.1} МБ/с",
+                        *bytes as f64 / 1048576.,
+                        *bytes_per_second as f64 / 1048576.
+                    ),
+                }))
+            }
+            Update::Ready(_) => {
+                bar = bar.child(label("Обновление готово")).child(close).child(
+                    btn("restart", "Перезапустить", true).on_click(cx.listener(|s, _, _, cx| {
+                        if let Update::Ready(apply) = &mut s.update
+                            && let Some(apply) = apply.take()
+                        {
+                            match apply() {
+                                Ok(()) => cx.quit(),
+                                Err(e) => {
+                                    s.update = Update::Message(e);
+                                    cx.notify()
+                                }
+                            }
+                        }
+                    })),
+                )
+            }
+            Update::Message(m) => bar = bar.child(label(m.clone())).child(close),
+        }
+        bar
+    }
+    fn tabs(&self, cx: &mut Cx) -> impl IntoElement {
+        let mut bar = row()
+            .id("tabs")
+            .flex_1()
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll)
+            .gap_1();
+        let home =
+            btn("home", "К списку", self.active.is_none()).on_click(cx.listener(|s, _, w, cx| {
+                w.focus(&s.focus, cx);
+                s.active = None;
+                s.books.editor = None;
+                s.rebuild_list();
+                s.clear_page();
+                s.refresh_covers(cx);
+                cx.notify()
+            }));
+        for t in &self.tabs {
+            let id = t.id;
+            let title = if t.fixed {
+                format!("◆  {}", t.seed.title)
+            } else {
+                t.seed.title.clone()
+            };
+            let tip = format!("{title} · ПКМ или Shift F10");
+            let selected = self.active == Some(id);
+            bar = bar.child(
+                row()
+                    .id(("tab", id))
+                    .on_drag(
+                        tabs::DragTab {
+                            id,
+                            title: title.clone(),
+                        },
+                        |drag, _, _, cx| cx.new(|_| drag.clone()),
+                    )
+                    .drag_over::<tabs::DragTab>(|b, _, _, _| {
+                        b.bg(rgb(RAISED)).border_l_2().border_color(rgb(ACCENT))
+                    })
+                    .on_drop(cx.listener(move |s, drag: &tabs::DragTab, _, cx| {
+                        s.move_tab(drag.id, id, cx)
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                            s.menu = Some(tabs::Menu::Tab(id, e.position));
+                            cx.notify()
+                        }),
+                    )
+                    .min_w(px(78.))
+                    .gap_0()
+                    .max_w(px(176.))
+                    .h(px(32.))
+                    .pl_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(selected, |b| {
+                        b.bg(rgb(RAISED))
+                            .text_color(rgb(ACCENT))
+                            .border_b_2()
+                            .border_color(rgb(ACCENT))
+                    })
+                    .hover(|b| b.bg(rgb(0x302e40)))
+                    .when(self.menu.is_none(), |b| {
+                        b.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        w.focus(&s.focus, cx);
+                        s.activate(id, cx)
+                    }))
+                    .child(div().flex_1().truncate().child(title))
+                    .child(
+                        btn(("close", id), "×", false)
+                            .px_2()
+                            .aria_label("Закрыть вкладку")
+                            .tooltip(|w, cx| Tooltip::new("Закрыть вкладку · Ctrl+W").build(w, cx))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.close(id, cx)
+                            })),
+                    ),
+            )
+        }
+        col()
+            .flex_shrink_0()
+            .child(
+                TitleBar::new().bg(rgb(PANEL)).child(
+                    row()
+                        .pl_3()
+                        .gap_0()
+                        .font_weight(FontWeight::BOLD)
+                        .child(div().text_color(rgb(ACCENT)).child("Rusty"))
+                        .child("Manga"),
+                ),
+            )
+            .when(!self.tabs.is_empty(), |b| {
+                b.child(row().px_4().py_2().bg(rgb(PANEL)).child(home).child(bar))
+            })
+    }
+    fn catalog(&self, width: f32, cx: &mut Cx) -> Div {
+        let mut nav = row().id("sections").overflow_x_scroll().gap_1();
+        for (n, section) in [
+            Section::Home,
+            Section::Catalog,
+            Section::Library,
+            Section::News,
+            Section::Picks,
+            Section::Collections,
+            Section::History,
+            Section::Favorites,
+            Section::Pins,
+            Section::Downloads,
+            Section::Sources,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            nav = nav.child(
+                btn(
+                    ("section", n),
+                    [
+                        "Обзор",
+                        "Каталог",
+                        "Библиотека",
+                        "Новое",
+                        "Для вас",
+                        "Коллекции",
+                        "История",
+                        "Избранное",
+                        "Закладки",
+                        "Загрузки",
+                        "Источники",
+                    ][n],
+                    self.section == section,
+                )
+                .when(width < 700., |b| b.px_2())
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    w.focus(&s.focus, cx);
+                    s.switch(section, cx)
+                })),
+            )
+        }
+        let search = row()
+            .when(width >= 1370., |b| b.flex_1())
+            .when(width < 1370., |b| b.w_full().flex_shrink_0())
+            .max_w(px(500.))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.input)))
+            .child(btn("find", "Найти", true).on_click(
+                cx.listener(|s, _, _, cx| s.search(s.input.read(cx).value().to_string(), 1, cx)),
+            ));
+        let mut top = if width < 1370. {
+            col().gap_2()
+        } else {
+            row().justify_between()
+        };
+        let snow = btn("snow", "❄", self.library.snow)
+            .aria_label("Новогодний режим")
+            .tooltip(|w, cx| Tooltip::new("Новогодний режим").build(w, cx))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.library.snow = !s.library.snow;
+                s.persist(cx)
+            }));
+        let settings = btn(
+            "filters",
+            "Фильтры",
+            self.panels || !self.library.filters.hidden.is_empty(),
+        )
+        .on_click(cx.listener(|s, _, _, cx| {
+            s.panels = !s.panels;
+            cx.notify()
+        }));
+        top = top.child(nav).child(
+            search.child(settings).child(snow).child(
+                btn("quick", "☰", self.menu.is_some())
+                    .aria_label("Быстрый переход")
+                    .tooltip(|w, cx| Tooltip::new("Быстрый переход · Ctrl K").build(w, cx))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = Some(tabs::Menu::Commands);
+                        cx.notify()
+                    })),
+            ),
+        );
+        let mut content = col().flex_1().gap_3().px_5().py_4().child(top);
+        content = self.filters(content, cx);
+        if self.section == Section::Home {
+            return content.child(self.homepage(width, cx));
+        }
+        if self.section == Section::Sources {
+            return content.child(self.sites(cx));
+        }
+        if self.section == Section::Downloads {
+            return content.child(self.downloads(cx));
+        }
+        content = self.library_tools(content, cx);
+        let count = self.count();
+        let heading = match self.section {
+            Section::Pins => "Закладки",
+            Section::Library => "Библиотека",
+            Section::News => "Новые главы",
+            Section::Picks => "Для вас",
+            Section::Collections => "Коллекции ReManga",
+            Section::Shelf => self.shelf.as_ref().map_or("Подборка", |s| s.name.as_str()),
+            Section::Favorites => "Избранное",
+            Section::History => "Продолжить чтение",
+            Section::Catalog if self.credit.is_some() => "Все работы",
+            Section::Catalog if self.query.is_empty() => "Каталог",
+            _ => "Результаты поиска",
+        };
+        let mut status = row().justify_between().child(
+            row()
+                .child(
+                    div()
+                        .text_size(px(21.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(heading.to_string()),
+                )
+                .when(self.section == Section::Catalog && self.pending > 0, |b| {
+                    b.child(label("Ищем…"))
+                }),
+        );
+        if self.section == Section::Catalog && !self.failed.is_empty() {
+            status = status.child(label(format!("Недоступны · {}", self.failed.join(", "))))
+        }
+        if self.section == Section::Shelf {
+            status = status.child(
+                btn("return", "К подборкам", false)
+                    .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Home, cx))),
+            )
+        }
+        content = content.child(status.flex_shrink_0());
+        let columns = ((width - 30.)
+            / if self.library.collection.dense {
+                127.
+            } else {
+                161.
+            })
+        .floor()
+        .clamp(3., 10.) as usize;
+        let size = ((width - 52. - 14. * (columns - 1) as f32) / columns as f32).floor();
+        let mut grid = div()
+            .id(("grid", self.search_id + self.offset))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            .gap(px(14.))
+            .content_start();
+        if count == 0
+            && ((self.pending > 0 && self.section == Section::Catalog)
+                || (self.section == Section::Shelf && self.shelf_job.is_some())
+                || (self.section == Section::Collections && self.loading))
+        {
+            for _ in 0..columns {
+                grid = grid.child(
+                    div()
+                        .w(px(size))
+                        .h(px(size * 1.45))
+                        .rounded_lg()
+                        .bg(rgb(PANEL)),
+                )
+            }
+        } else if count == 0 {
+            grid = grid.child(label(if self.section == Section::Catalog {
+                "Ничего не найдено. Проверьте название или попробуйте другой тег."
+            } else {
+                match self.section {
+                    Section::News => "Новых глав пока нет.",
+                    Section::Library => "Добавьте мангу в библиотеку из карточки.",
+                    Section::Picks => "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации.",
+                    Section::Pins => "Нажмите «Закладка» во время чтения.",
+                    Section::Collections | Section::Shelf => {
+                        "Нет доступных тайтлов. Проверьте фильтры или обновите обзор."
+                    }
+                    _ => "Откройте мангу из каталога, чтобы начать.",
+                }
+            }))
+        }
+        if self.section == Section::Collections {
+            for (i, s, item) in self.visible_collections().skip(self.offset).take(PER_PAGE) {
+                grid = grid.child(self.collection_card(i, s, item, size, cx))
+            }
+        } else {
+            for (index, item) in self.list().into_iter().enumerate() {
+                grid = grid.child(self.poster(index, item, size, cx))
+            }
+        }
+        let mut footer = row().justify_end().flex_shrink_0();
+        if self.section == Section::Collections
+            && self.has_more
+            && count <= self.offset + PER_PAGE
+            && !self.loading
+        {
+            footer = footer.child(
+                btn("more-collections", "Загрузить ещё", false)
+                    .on_click(cx.listener(|s, _, _, cx| s.home(s.collection_page + 1, cx))),
+            )
+        }
+        if self.offset > 0 {
+            footer = footer.child(btn("prev", "← Назад", false).on_click(cx.listener(
+                |s, _, _, cx| {
+                    s.offset = s.offset.saturating_sub(PER_PAGE);
+                    s.refresh_covers(cx);
+                    cx.notify()
+                },
+            )))
+        }
+        if count > 0 {
+            footer = footer.child(label(format!(
+                "{}–{} из {}",
+                (self.offset + 1).min(count),
+                (self.offset + PER_PAGE).min(count),
+                count
+            )))
+        }
+        if count > self.offset + PER_PAGE
+            || (self.section == Section::Catalog && self.more && self.pending == 0)
+        {
+            footer = footer.child(btn("next", "Далее →", false).on_click(cx.listener(
+                |s, _, _, cx| {
+                    s.offset += PER_PAGE;
+                    if s.offset >= s.count() {
+                        s.search_current(s.query.clone(), s.batch + 1, cx)
+                    } else {
+                        s.refresh_covers(cx);
+                        cx.notify()
+                    }
+                },
+            )))
+        }
+        content.child(grid).child(footer)
+    }
+    fn chapters(&self, t: &Tab, cx: &mut Cx) -> Div {
+        let Some(book) = t.book.clone() else {
+            return col().flex_1().p_4().child(label("Загружаем главы…"));
+        };
+        let tab_id = t.id;
+        let current = t.chapter;
+        let len = book.chapters.len();
+        let preferred = t.preferred.clone();
+        let list = uniform_list(
+            ("chapters", t.id),
+            len,
+            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|i| {
+                        let ch = &book.chapters[i];
+                        let number = if let Some(v) = &ch.volume {
+                            format!("{v} · {}", ch.number)
+                        } else {
+                            ch.number.clone()
+                        };
+                        let count = ch.choices().count();
+                        let note = if !ch.accessible() {
+                            "Закрыта".into()
+                        } else if count > 1 {
+                            quantity(count, ["версия", "версии", "версий"])
+                        } else {
+                            ch.choices().next().unwrap().1.label()
+                        };
+                        let jump = ch
+                            .choices()
+                            .map(|(_, v)| v)
+                            .find(|e| preferred.as_ref().is_some_and(|p| e.identity() == *p))
+                            .or_else(|| ch.editions.iter().find(|e| !e.translation.locked))
+                            .or_else(|| ch.editions.first())
+                            .and_then(|e| sources::AccountChapter::new(e.clone()));
+                        row()
+                            .id(("ch", i))
+                            .w_full()
+                            .h(px(38.))
+                            .px_3()
+                            .justify_between()
+                            .cursor_pointer()
+                            .rounded_md()
+                            .when(i == current, |b| b.bg(rgb(RAISED)).text_color(rgb(ACCENT)))
+                            .hover(|b| b.bg(rgb(0x313344)))
+                            .child(div().flex_shrink_0().child(format!("Глава {number}")))
+                            .child(label(note).min_w_0().flex_1().text_right())
+                            .when_some(jump, |b, target| {
+                                let tip = format!(
+                                    "Открыть главу в браузере · {}",
+                                    target.page.host_str().unwrap_or_default()
+                                );
+                                b.child(
+                                    btn(("chapter-link", i), "↗", false)
+                                        .px_1()
+                                        .aria_label(tip.clone())
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(tip.clone()).build(w, cx)
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.open_url(target.page.as_str())
+                                        }),
+                                )
+                            })
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if let Some((id, start)) = s.offline.select
+                                    && id == tab_id
+                                {
+                                    if start == usize::MAX {
+                                        s.offline.select = Some((id, i));
+                                        cx.notify()
+                                    } else {
+                                        s.enqueue(start, i, cx)
+                                    }
+                                } else {
+                                    s.read(i, None, false, cx)
+                                }
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&t.scroll)
+        .flex_1();
+        col()
+            .flex_1()
+            .overflow_hidden()
+            .gap_2()
+            .child(
+                row()
+                    .justify_between()
+                    .child(label(quantity(len, ["глава", "главы", "глав"])))
+                    .when(len > 0, |b| {
+                        b.child(btn("first", "К началу", false).on_click(cx.listener(
+                            |s, _, _, cx| {
+                                if let Some(t) = s.tab() {
+                                    t.scroll.scroll_to_item(0, ScrollStrategy::Center);
+                                    cx.notify()
+                                }
+                            },
+                        )))
+                    })
+                    .when(len > 0, |b| {
+                        b.child(btn("last", "К концу", false).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                if let Some(t) = s.tab() {
+                                    t.scroll.scroll_to_item(len - 1, ScrollStrategy::Center);
+                                    cx.notify()
+                                }
+                            },
+                        )))
+                    }),
+            )
+            .child(list)
+    }
+    fn book(&self, t: &Tab, width: f32, cx: &mut Cx) -> Div {
+        let mut header = row()
+            .child(btn("back", "← Назад", false).on_click(cx.listener(|s, _, _, cx| s.back(cx))))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if t.reading.is_some() {
+                        t.seed.title.clone()
+                    } else {
+                        String::new()
+                    }),
+            );
+        if let (Some(r), Some(book)) = (&t.reading, &t.book) {
+            let pinned = self.pinned(t).is_some();
+            header = header
+                .when(t.archive.is_none(), |b| {
+                    b.child(
+                        btn("toggle", "Главы", self.sidebar && width >= 800.).on_click(
+                            cx.listener(|s, _, w, cx| {
+                                if w.viewport_size().width < px(800.) {
+                                    s.back(cx)
+                                } else {
+                                    s.sidebar = !s.sidebar;
+                                    cx.notify()
+                                }
+                            }),
+                        ),
+                    )
+                })
+                .child(
+                    label(format!(
+                        "Гл. {}    {} / {}",
+                        book.chapters[t.chapter].number,
+                        t.page + 1,
+                        r.pages.len()
+                    ))
+                    .flex_shrink_0(),
+                )
+                .when(t.archive.is_none(), |b| {
+                    b.child(
+                        btn(
+                            "pin",
+                            if pinned {
+                                "✓ Закладка"
+                            } else {
+                                "Закладка"
+                            },
+                            pinned,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.pin(cx))),
+                    )
+                })
+                .child(
+                    btn("settings", "Чтение  ▾", self.controls.menu)
+                        .bg(rgb(RAISED))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.controls.menu = !s.controls.menu;
+                            s.wake(cx);
+                            cx.notify()
+                        })),
+                );
+        }
+        if t.reading.is_none() {
+            header = header
+                .child(label("О произведении"))
+                .child(label("Главы и переводы").w(px(if width < 890. { 233. } else { 301. })))
+        }
+        let mut content = col()
+            .flex_1()
+            .gap_2()
+            .when(!self.conceal(), |b| b.p_3().child(header));
+        if let Some(error) = &t.error {
+            content = content.child(label(error.clone()).text_color(rgb(0xffbc90)))
+        }
+        if let Some((original, failed)) = &t.denied
+            && let Some(book) = &t.book
+            && let Some((n, _)) = book.locate(&original.chapters[*failed].editions[0])
+        {
+            let mut line = row()
+                .id("signed-in")
+                .flex_wrap()
+                .max_h(px(112.))
+                .overflow_y_scroll()
+                .flex_shrink_0()
+                .child(label(format!("Глава {}", book.chapters[n].number)).flex_shrink_0());
+            for (i, version) in book.chapters[n].choices() {
+                let use_profile = version.translation.locked
+                    || original.chapters[*failed].editions.iter().any(|v| {
+                        v.chapter.manga_id == version.chapter.manga_id
+                            && v.chapter.external_id == version.chapter.external_id
+                            && v.translation.external_id == version.translation.external_id
+                    });
+                let name = if version.translation.locked {
+                    format!("{} · платно", version.label())
+                } else {
+                    version.label()
+                };
+                if let Some(target) = sources::AccountChapter::new(version.clone()) {
+                    let card = target.buff_title();
+                    let site = source(&version.chapter.manga_id.source);
+                    let (label, tip) = if card.is_some() {
+                        (
+                            format!("{site} · карточка ↗"),
+                            format!("Открыть список глав · {site}"),
+                        )
+                    } else {
+                        (format!("{site} ↗"), format!("Открыть в браузере · {name}"))
+                    };
+                    let url = card.unwrap_or(target.page);
+                    line = line.child(
+                        btn(("web-chapter", i), label, false)
+                            .bg(rgb(RAISED))
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                    );
+                }
+                let caption = if version.chapter.manga_id.source.as_str() == "mangabuff" {
+                    "Проверить вход · MangaBuff".to_owned()
+                } else {
+                    format!("В приложении · {name}")
+                };
+                line = line.child(
+                    btn(("profile", i), caption, false)
+                        .bg(rgb(RAISED))
+                        .max_w_full()
+                        .truncate()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.load_chapter(n, Some(i), true, use_profile, cx)
+                        })),
+                );
+            }
+            content = content.child(line)
+        }
+        if t.busy {
+            content = content.child(label("Ищем доступный перевод…"))
+        }
+        if let (Some(r), Some(book)) = (&t.reading, &t.book) {
+            let continuous = self.library.continuous;
+            let show = self.sidebar && width >= 800. && !self.conceal() && t.archive.is_none();
+            let available = if self.conceal() {
+                width
+            } else {
+                width - if show { 302. } else { 24. }
+            };
+            let spread = self.spread(available) && t.page + 1 < r.pages.len();
+            let w = self.page_width(t.page, available);
+            let native = self.library.native_size && self.library.zoom == 0;
+            let percent = self
+                .dimensions(t.page)
+                .map(|(original, _)| (w * self.dpi * 100. / original as f32).round() as u32);
+            let scale = if self.library.zoom == 0 && !native {
+                "Авто".to_owned()
+            } else {
+                percent.map_or_else(|| "…".to_owned(), |p| format!("{p}%"))
+            };
+            let reset_tip = self.dimensions(t.page).zip(percent).map_or_else(
+                || "Вписать по ширине · Ctrl 0".to_owned(),
+                |((width, height), p)| {
+                    format!("Оригинал {width} × {height} пкс · показ {p}% · вписать Ctrl 0")
+                },
+            );
+
+            let mut page = div()
+                .relative()
+                .id(("page", self.page_rev))
+                .track_scroll(&t.viewport)
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .bg(rgb(0x090a0d))
+                .cursor_pointer()
+                .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
+                    let d = e.delta.pixel_delta(px(26.));
+                    if e.modifiers.control {
+                        s.wheel_zoom(if d.y > px(0.) { 1 } else { -1 }, e.position, cx)
+                    } else if e.modifiers.shift {
+                        s.scroll_by(0., -f32::from(d.y + d.x), cx)
+                    } else {
+                        s.wheel(-f32::from(d.y), -f32::from(d.x), cx)
+                    }
+                    cx.stop_propagation();
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        s.auto = if s.auto.is_some() {
+                            None
+                        } else {
+                            Some(f32::from(e.position.y))
+                        };
+                        cx.notify()
+                    }),
+                )
+                .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
+                    if s.auto.take().is_some() {
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(t) = s.tab() {
+                        let bounds = t.viewport.bounds();
+                        let relative_x = f32::from(e.position().x - bounds.origin.x)
+                            / f32::from(bounds.size.width).max(1.);
+                        if let Some(delta) = click_direction(relative_x) {
+                            s.turn(delta, cx)
+                        }
+                    }
+                }));
+            let snap = |v: f32| (v * self.dpi).round() / self.dpi;
+            let viewport = f32::from(t.viewport.bounds().size.height);
+            let mut y = -t.y * w;
+            'pages: for i in t.page
+                ..(t.page
+                    + if continuous {
+                        3
+                    } else if spread {
+                        2
+                    } else {
+                        1
+                    })
+                .min(r.pages.len())
+            {
+                let w = self.page_width(i, available);
+                let offset = ((w - available) * 0.5).max(0.);
+                let x = if spread {
+                    y = -t.y * w;
+                    snap(if i == t.page {
+                        (available + self.page_gap()) * 0.5
+                    } else {
+                        (available - self.page_gap()) * 0.5 - w
+                    })
+                } else {
+                    snap((available - w) * 0.5 - (t.x * w).clamp(-offset, offset))
+                };
+                if let Some(tiles) = self.pages.get(&i) {
+                    for tile in tiles {
+                        if viewport > 0. && y >= viewport {
+                            if spread {
+                                break;
+                            }
+                            break 'pages;
+                        }
+                        let next = y + w * tile.ratio;
+                        if next > 0. && snap(next) > snap(y) {
+                            page = page.child(
+                                img(tile.image.clone())
+                                    .object_fit(ObjectFit::Fill)
+                                    .absolute()
+                                    .left(px(x))
+                                    .top(px(snap(y)))
+                                    .w(px(w))
+                                    .h(px(snap(next) - snap(y))),
+                            )
+                        }
+                        y = next;
+                    }
+                    if continuous {
+                        y += self.page_gap();
+                    }
+                } else {
+                    let mut skeleton = col()
+                        .absolute()
+                        .top(px(y.max(0.)))
+                        .left(px(if spread && i == t.page {
+                            available * 0.5
+                        } else {
+                            0.
+                        }))
+                        .w(px(if spread { available * 0.5 } else { available }))
+                        .h(px(540.))
+                        .p_5()
+                        .items_center()
+                        .gap_3()
+                        .bg(rgb(PANEL));
+                    if let Some(error) = self.errors.get(&i) {
+                        skeleton = skeleton.child(label(error.clone())).child(
+                            btn("retry", "Повторить", true).on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    s.errors.remove(&i);
+                                    s.show_page(cx)
+                                },
+                            )),
+                        )
+                    } else {
+                        skeleton = skeleton
+                            .child(label(format!("Загрузка страницы {}…", i + 1)))
+                            .child(div().w_full().h(px(165.)).rounded_lg().bg(rgb(RAISED)))
+                            .child(
+                                row()
+                                    .gap_3()
+                                    .w_full()
+                                    .child(div().flex_1().h(px(220.)).rounded_lg().bg(rgb(RAISED)))
+                                    .child(div().flex_1().h(px(220.)).rounded_lg().bg(rgb(RAISED))),
+                            )
+                    }
+                    page = page.child(skeleton);
+                    break;
+                }
+            }
+            if self.auto.is_some() {
+                page = page.child(
+                    label("↕   Автопрокрутка   ·   СКМ для остановки")
+                        .absolute()
+                        .top_2()
+                        .left_2()
+                        .bg(rgb(PANEL))
+                        .p_2()
+                        .rounded_lg(),
+                )
+            }
+            if continuous
+                && t.page + 1 == r.pages.len()
+                && let Some(next) = book.chapters.get(t.chapter + 1)
+                && viewport > 0.
+                && y <= viewport + 1.
+            {
+                page = page.child(
+                    label(format!("Дальше   ·   Глава {}", next.number))
+                        .absolute()
+                        .right_2()
+                        .bottom_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(rgb(PANEL)),
+                );
+            }
+            if let Some(i) = self.controls.hovering {
+                let mut tip = col()
+                    .absolute()
+                    .bottom_2()
+                    .left(px(((i as f32 + 0.5) / r.pages.len() as f32
+                        * (available - 150.))
+                        .max(0.)))
+                    .bg(rgb(PANEL))
+                    .p_2()
+                    .rounded_lg()
+                    .gap_1();
+                if let Some((_, texture)) = &self.controls.sample {
+                    tip = tip.child(
+                        img(texture.image.clone())
+                            .w(px(128.))
+                            .h(px((texture.ratio * 128.).min(190.)))
+                            .object_fit(ObjectFit::Contain),
+                    );
+                }
+                page = page.child(tip.child(label(format!("Страница {}", i + 1))));
+            }
+            let view = row()
+                .relative()
+                .items_stretch()
+                .flex_1()
+                .min_h_0()
+                .when(show, |b| {
+                    b.child(col().w(px(270.)).child(self.chapters(t, cx)))
+                })
+                .child(page)
+                .when(self.controls.menu, |b| {
+                    b.child(self.reader_menu(t, scale, reset_tip, cx))
+                });
+            return content.child(view).when(!self.conceal(), |b| {
+                b.child(self.progress(t, r.pages.len(), cx))
+            });
+        }
+        let small = width < 890.;
+        let poster_width = if small { 146. } else { (width * 0.2).min(242.) };
+        let mut info = col()
+            .w(px(poster_width))
+            .flex_shrink_0()
+            .gap_2()
+            .child(self.cover(&t.seed, poster_width, poster_width * 1.49));
+        if let Some(book) = &t.book {
+            if let Some(ch) = book.chapters.get(t.chapter) {
+                let index = t.chapter;
+                info = info.child(
+                    btn("start", format!("Читать · Гл. {}", ch.number), true)
+                        .h(px(40.))
+                        .on_click(cx.listener(move |s, _, _, cx| s.read(index, None, true, cx))),
+                )
+            } else {
+                let seed = t.seed.clone();
+                let id = t.id;
+                info = info.child(btn("reload", "Загрузить снова", true).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.close(id, cx);
+                        s.open(seed.clone(), cx)
+                    },
+                )))
+            }
+        }
+        let favorite = self.library.find(&t.seed.id).is_some_and(|m| m.favorite);
+        if t.book.as_ref().is_some_and(|b| !b.chapters.is_empty()) {
+            info = info.child(
+                btn(
+                    "favorite",
+                    if favorite {
+                        "★  В избранном"
+                    } else {
+                        "В избранное"
+                    },
+                    false,
+                )
+                .bg(rgb(RAISED))
+                .on_click(cx.listener(|s, _, _, cx| s.record(true, cx))),
+            );
+        }
+        if let Some(site) = self.registry.get(&t.seed.id.source) {
+            let path = match t.seed.id.source.as_str() {
+                "slashlib" | "mangalib" => "ru/manga/",
+                "remanga" => "manga/",
+                _ => "",
+            };
+            let url = format!(
+                "{}{}{}",
+                site.referer(),
+                path,
+                t.seed.id.external_id.trim_start_matches('/')
+            );
+            info = info.child(
+                btn("web", "На сайте ↗", false)
+                    .tooltip(|w, cx| {
+                        Tooltip::new("Вход и подтверждение возраста на сайте").build(w, cx)
+                    })
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        let cover = info;
+        let mut info = col()
+            .gap_3()
+            .flex_1()
+            .when(small, |b| b.w_full().flex_none())
+            .child(
+                label(format!(
+                    "{}   ·   {}",
+                    source(&t.seed.id.source),
+                    discovery::meta(&t.seed)
+                ))
+                .text_color(rgb(self
+                    .backdrop
+                    .as_ref()
+                    .map_or(0x92bdff, |(_, accent)| *accent))),
+            )
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .line_height(px(29.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(t.seed.title.clone()),
+            )
+            .when_some(
+                t.info
+                    .as_ref()
+                    .and_then(|d| d.english_title.clone())
+                    .or_else(|| t.seed.english_title.clone()),
+                |b, v| b.child(label(v)),
+            )
+            .when(t.discovering, |b| b.child(label("Сверяем переводы…")));
+        if let Some(book) = &t.book
+            && !book.source_counts.is_empty()
+        {
+            let mut sites = row().flex_wrap().gap_1();
+            for (site, count) in &book.source_counts {
+                sites = sites.child(
+                    div()
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .bg(rgb(RAISED))
+                        .px_2()
+                        .py_1()
+                        .text_size(px(13.))
+                        .child(format!("{} · {count}", source(site))),
+                );
+            }
+            if !t.discovering && !book.unavailable.is_empty() {
+                let id = t.id;
+                let message = book
+                    .unavailable
+                    .iter()
+                    .map(source)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                sites = sites.child(
+                    btn(
+                        "retry-chapters",
+                        format!("Повторить · {}", book.unavailable.len()),
+                        false,
+                    )
+                    .tooltip(move |w, cx| {
+                        Tooltip::new(format!("Не ответили · {message}")).build(w, cx)
+                    })
+                    .on_click(cx.listener(move |s, _, _, cx| s.retry_chapters(id, cx))),
+                );
+            }
+            info = info.child(sites);
+        }
+        info = info.child(self.library_edit(t, cx));
+        if let Some(details) = &t.info {
+            if !details.credits.is_empty() {
+                let id = t.id;
+                let mut links = col().gap_1().flex_shrink_0();
+                for (i, c) in details.credits.iter().enumerate().take(if t.all_credits {
+                    usize::MAX
+                } else {
+                    4
+                }) {
+                    let site = details.id.source.clone();
+                    let credit = c.clone();
+                    let hint = format!("Все работы · {}", credit.name);
+                    links = links.child(
+                        row()
+                            .child(label(credit.role.label()).flex_shrink_0())
+                            .child(
+                                row()
+                                    .id(("credit", i))
+                                    .cursor_pointer()
+                                    .rounded_md()
+                                    .px_2()
+                                    .py_1()
+                                    .aria_label(hint.clone())
+                                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                                    .hover(|b| b.bg(rgb(RAISED)))
+                                    .active(|b| b.opacity(0.75))
+                                    .child(label(credit.name.clone()).text_color(rgb(0xa7caff)))
+                                    .child(label("↗").flex_shrink_0())
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.input.update(cx, |f, cx| f.set_value("", w, cx));
+                                        s.credit = Some((site.clone(), credit.clone()));
+                                        s.search_current(String::new(), 1, cx)
+                                    })),
+                            ),
+                    );
+                }
+                if details.credits.len() > 4 {
+                    links = links.child(
+                        btn(
+                            "more-credits",
+                            if t.all_credits {
+                                "Свернуть".into()
+                            } else {
+                                format!("Ещё  +{}", details.credits.len() - 4)
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(t) = s.tab_mut(id) {
+                                t.all_credits = !t.all_credits
+                            }
+                            cx.notify()
+                        })),
+                    );
+                }
+                info = info.child(links);
+            }
+            let mut tags = row().w_full().flex_wrap();
+            for (i, name) in details
+                .genres
+                .iter()
+                .map(|g| &g.name)
+                .chain(details.tags.iter().map(|t| &t.name))
+                .take(36)
+                .enumerate()
+            {
+                let q = format!("#{name}");
+                tags = tags.child(
+                    btn(("genre", i), q.clone(), false)
+                        .bg(rgb(PANEL))
+                        .max_w_full()
+                        .overflow_hidden()
+                        .text_color(rgb(ACCENT))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.input.update(cx, |f, cx| f.set_value(q.clone(), w, cx));
+                            s.search(q.clone(), 1, cx)
+                        })),
+                )
+            }
+            info = info.child(tags);
+            if let Some(d) = &details.description {
+                info = info.child(
+                    div()
+                        .w_full()
+                        .bg(rgb(PANEL))
+                        .p_4()
+                        .rounded_xl()
+                        .line_height(px(23.))
+                        .child(d.replace("**", "")),
+                )
+            }
+        }
+        let mut summary = if small {
+            col().items_center()
+        } else {
+            row().items_start()
+        };
+        summary = summary.gap_5().p_2().child(cover).child(info);
+        content.child(
+            row()
+                .items_stretch()
+                .min_h_0()
+                .flex_1()
+                .child(
+                    col()
+                        .id(("summary", t.id))
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(summary.flex_shrink_0()),
+                )
+                .child(
+                    col()
+                        .w(px(if small { 260. } else { 328. }))
+                        .bg(rgb(PANEL))
+                        .rounded_xl()
+                        .p_2()
+                        .child(self.chapters(t, cx)),
+                ),
+        )
+    }
+}
+impl Render for Shell {
+    fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        for img in self.trash.drain(..) {
+            cx.drop_image(img, Some(w))
+        }
+        self.dpi = w.scale_factor();
+        self.animate(w, cx);
+        let width = f32::from(w.viewport_size().width);
+        let body = if let Some(t) = self.tab() {
+            self.book(t, width, cx)
+        } else {
+            self.catalog(width, cx)
+        };
+        col()
+            .size_full()
+            .bg(rgb(BG))
+            .relative()
+            .when_some(
+                self.backdrop
+                    .as_ref()
+                    .filter(|_| self.tab().is_some_and(|t| t.reading.is_none())),
+                |b, (image, _)| {
+                    b.child(
+                        img(image.image.clone())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .opacity(0.27),
+                    )
+                },
+            )
+            .when(self.library.snow, |root| root.child(self.snow.clone()))
+            .text_color(rgb(TXT))
+            .text_size(px(15.))
+            .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|s, _, _, cx| s.wake(cx)))
+            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                let key = e.keystroke.key.as_str();
+                let ctrl = e.keystroke.modifiers.control;
+                if key == "escape" && s.menu.take().is_some() {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if key == "f10"
+                    && e.keystroke.modifiers.shift
+                    && let Some(id) = s.active
+                {
+                    s.menu = Some(tabs::Menu::Tab(id, point(px(110.), px(74.))));
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ctrl && key == "k" {
+                    s.menu = if s.menu.is_none() {
+                        Some(tabs::Menu::Commands)
+                    } else {
+                        None
+                    };
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if !ctrl && s.reader_key(key, w, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                match key {
+                    "w" if ctrl => {
+                        if let Some(id) = s.active {
+                            s.close(id, cx)
+                        }
+                    }
+                    "tab" if ctrl && !s.tabs.is_empty() => {
+                        let i = s
+                            .tabs
+                            .iter()
+                            .position(|t| Some(t.id) == s.active)
+                            .map_or(0, |i| (i + 1) % s.tabs.len());
+                        s.activate(s.tabs[i].id, cx)
+                    }
+                    "f" if ctrl => {
+                        s.switch(Section::Catalog, cx);
+                        w.focus(&s.input.focus_handle(cx), cx)
+                    }
+                    "escape" if s.books.editor.is_some() => {
+                        s.books.editor = None;
+                        w.focus(&s.focus, cx);
+                        cx.notify()
+                    }
+                    "escape" if s.panels || s.suggest => {
+                        s.suggest = false;
+                        s.panels = false;
+                        w.focus(&s.focus, cx);
+                        cx.notify()
+                    }
+                    "escape" if s.auto.take().is_some() => cx.notify(),
+                    "=" | "+" if ctrl => s.zoom(1, cx),
+                    "-" if ctrl => s.zoom(-1, cx),
+                    "0" if ctrl => s.zoom(0, cx),
+                    "1" if ctrl && s.tab().is_some_and(|t| t.reading.is_some()) => {
+                        s.native_zoom(cx)
+                    }
+                    "down" if s.active.is_some() => s.scroll_by(90., 0., cx),
+                    "up" if s.active.is_some() => s.scroll_by(-90., 0., cx),
+                    "space" | "pagedown" if s.active.is_some() => s.scroll_by(440., 0., cx),
+                    "pageup" if s.active.is_some() => s.scroll_by(-440., 0., cx),
+                    "escape" => {
+                        w.focus(&s.focus, cx);
+                        s.back(cx)
+                    }
+                    "left" if s.library.continuous && s.active.is_some() => s.turn(-1, cx),
+                    "right" if s.library.continuous && s.active.is_some() => s.turn(1, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .when(!self.conceal(), |b| b.child(self.tabs(cx)))
+            .when(!matches!(self.update, Update::Idle), |b| {
+                b.child(self.update_bar(cx))
+            })
+            .when(
+                self.save_error.load(std::sync::atomic::Ordering::Relaxed),
+                |b| {
+                    b.child(
+                        label("Не удалось сохранить библиотеку. Проверьте папку RustyManga.")
+                            .text_color(rgb(0xffbc90)),
+                    )
+                },
+            )
+            .child(body)
+            .when_some(self.menu.as_ref(), |b, menu| {
+                b.child(self.menu_view(menu, w.viewport_size(), cx))
+            })
+    }
+}
+
+pub(super) struct Snow(pub std::time::Instant);
+impl Render for Snow {
+    fn render(&mut self, w: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if w.is_window_active() {
+            w.request_animation_frame()
+        }
+        let secs = self.0.elapsed().as_secs_f32();
+        let size = w.viewport_size();
+        let width = f32::from(size.width).max(1.);
+        let h = f32::from(size.height).max(1.);
+        let mut layer = div().absolute().inset_0().overflow_hidden();
+        for i in 0..28 {
+            let n = i as f32;
+            let x = ((n * 0.618).fract() * width + 15. * (secs * 0.7 + n).sin()).rem_euclid(width);
+            let y = (n * 133. + secs * (32. + (i % 5) as f32 * 8.)).rem_euclid(h);
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .text_size(px(9. + (i % 3) as f32 * 3.))
+                    .text_color(rgba(0xffffff75))
+                    .child(if i % 3 == 0 { "❄︎" } else { "•" }),
+            );
+        }
+        layer
+    }
+}

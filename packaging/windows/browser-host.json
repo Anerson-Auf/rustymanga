@@ -1,0 +1,9 @@
+{
+  "name": "org.rustymanga.reader",
+  "description": "RustyManga",
+  "path": "rustymanga.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://gebhghcgceiebcmadddaecdghminhnhb/"
+  ]
+}

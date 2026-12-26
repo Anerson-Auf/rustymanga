@@ -1,0 +1,100 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    if: github.repository == 'Anerson-Auf/rustymanga' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 90
+    concurrency:
+      group: rustymanga-${{ github.ref_type }}
+      cancel-in-progress: false
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = @(git tag --points-at HEAD | Where-Object { $_ -cmatch '^v\d+\.\d+\.\d+$' })
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Invalid version' }
+              $version = $Matches[1]
+              git merge-base --is-ancestor HEAD origin/main
+              if ($LASTEXITCODE) { throw 'Tag is not on main' }
+          } elseif ($tags.Count) {
+              if ($tags.Count -ne 1) { throw 'Ambiguous tag' }
+              $tag = $tags[0]
+              $runs = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/windows-release.yml/runs?head_sha=$env:GITHUB_SHA" | ConvertFrom-Json
+              if ($LASTEXITCODE) { throw 'Cannot verify tag workflow' }
+              if ($runs.workflow_runs | Where-Object { $_.head_branch -eq $tag -and $_.head_sha -eq $env:GITHUB_SHA }) {
+                  Write-Host "Dedicated workflow exists for $tag"
+                  return
+              }
+              Write-Host "Packaging $tag from the main push"
+              $version = $tag.Substring(1)
+          } else {
+              $version = & ./packaging/windows/release.ps1 -Next
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "RUSTYMANGA_VERSION=$version" >> $env:GITHUB_ENV
+      - if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          cargo test --locked -p application --lib
+          if ($LASTEXITCODE) { throw 'Application tests failed' }
+          cargo build --locked --release -p rustymanga
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $binary = (Resolve-Path 'target/release/rustymanga.exe').Path
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:RUSTYMANGA_VERSION" "/DBinary=$binary" packaging/windows/setup.iss
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          Copy-Item -LiteralPath $binary -Destination "target/installer/RustyManga-$env:RUSTYMANGA_VERSION-windows-x64-update.bin"
+          Set-Content -Path target/installer/commit.txt -Value $env:GITHUB_SHA -Encoding ascii
+      - if: steps.version.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate
+          path: target/installer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  confirm-tag:
+    needs: package
+    if: needs.package.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - name: Confirm candidate tag for local signing
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" = branch ]]; then
+            [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA" ]] || exit 0
+            if ! gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" --silent 2>/dev/null; then
+              gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
+            fi
+          fi
+          [[ "$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)" = "$GITHUB_SHA" ]]

@@ -1,0 +1,418 @@
+use super::*;
+use application::library::{Status, now};
+
+#[derive(Default)]
+pub(crate) struct Shelves {
+    pub filter: Option<Status>,
+    pub sort: usize,
+    pub folder: Option<String>,
+    pub rows: Vec<SearchResult>,
+    pub category: usize,
+    pub reason: String,
+    pub candidates: Vec<SearchResult>,
+    pub pick_job: Option<Job>,
+    pub editor: Option<usize>,
+    pub calendar: bool,
+}
+
+impl Shell {
+    pub fn request_picks(&mut self, cx: &mut Cx) {
+        self.books.candidates.clear();
+        self.books.pick_job = None;
+        if self.books.category > 2 {
+            return;
+        }
+        let Some(tag) = self
+            .library
+            .pick_tag(self.books.category)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(site) = self.registry.get(&SourceId::new("mangalib")) else {
+            return;
+        };
+        let filters = self.library.filters.clone();
+        self.books.pick_job = Some(self.run(
+            cx,
+            async move {
+                let q = application::catalog::Query {
+                    include: vec![tag],
+                    ..Default::default()
+                };
+                q.fetch(site.as_ref(), &filters, 1)
+                    .await
+                    .ok()
+                    .map(|p| p.results)
+                    .unwrap_or_default()
+            },
+            |s, rows, cx| {
+                s.books.candidates = rows;
+                s.books.pick_job = None;
+                if s.section == Section::Picks {
+                    s.rebuild_list();
+                    if s.active.is_none() {
+                        s.refresh_covers(cx)
+                    }
+                }
+            },
+        ));
+    }
+    pub fn folders(&self) -> Vec<String> {
+        self.library
+            .collection
+            .works
+            .iter()
+            .flat_map(|x| x.folders.iter().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    pub fn rebuild_list(&mut self) {
+        let ui = &mut self.books;
+        if self.section == Section::Picks {
+            let (mut reason, rows) = self.library.suggest(
+                ui.category,
+                self.shelves
+                    .iter()
+                    .flat_map(|s| s.titles.iter())
+                    .filter(|_| self.library.pick_tag(ui.category).is_none())
+                    .chain(&ui.candidates),
+            );
+            if ui.pick_job.is_some() {
+                reason.push_str(" · Подбираем…")
+            } else if rows.is_empty() {
+                reason.push_str(" · Пока нет совпадений")
+            }
+            ui.reason = reason;
+            ui.rows = rows;
+        } else if matches!(self.section, Section::Library | Section::News) {
+            let mut works = self
+                .library
+                .collection
+                .works
+                .iter()
+                .filter(|w| {
+                    self.library.filters.allows(w.item.kind.as_ref())
+                        && if self.section == Section::News {
+                            w.watch && !w.fresh.is_empty()
+                        } else {
+                            ui.filter.is_none_or(|status| status == w.status)
+                                && ui.folder.as_ref().is_none_or(|f| w.folders.contains(f))
+                        }
+                })
+                .collect::<Vec<_>>();
+            let order = if self.section == Section::News {
+                1
+            } else {
+                ui.sort
+            };
+            works.sort_by_cached_key(|w| {
+                std::cmp::Reverse(match order {
+                    1 => w.updated,
+                    2 => w
+                        .item
+                        .rating
+                        .as_ref()
+                        .and_then(|r| r.parse::<f64>().ok())
+                        .map_or(0, |n| (n * 100.) as u64),
+                    _ => w.last_read,
+                })
+            });
+            ui.rows = works.into_iter().map(|w| w.item.clone()).collect()
+        }
+    }
+    fn refresh_list(&mut self, cx: &mut Cx) {
+        self.offset = 0;
+        if self.section == Section::Picks {
+            self.request_picks(cx)
+        }
+        self.rebuild_list();
+        self.refresh_covers(cx);
+        cx.notify();
+    }
+    pub(super) fn library_tools(&self, mut content: Div, cx: &mut Cx) -> Div {
+        let mut bar = row()
+            .id("book-filters")
+            .flex_shrink_0()
+            .gap_1()
+            .overflow_x_scroll();
+        match self.section {
+            Section::Picks => {
+                for (i, name) in [
+                    "По интересам",
+                    "Похожие",
+                    "Любимый жанр",
+                    "Давно не открывали",
+                    "В запасе 20+",
+                    "Завершённые",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    bar = bar.child(btn(("pick", i), name, self.books.category == i).on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.books.category = i;
+                            s.refresh_list(cx)
+                        }),
+                    ));
+                }
+                return content.child(bar).child(label(self.books.reason.clone()));
+            }
+            Section::Library => {
+                bar = bar.child(
+                    btn(
+                        "all-books",
+                        "Все",
+                        self.books.filter.is_none() && self.books.folder.is_none(),
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.books.filter = None;
+                        s.books.folder = None;
+                        s.refresh_list(cx)
+                    })),
+                );
+                for (i, status) in Status::ALL.into_iter().enumerate() {
+                    bar = bar.child(
+                        btn(
+                            ("status", i),
+                            status.label(),
+                            self.books.filter == Some(status),
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.books.filter = (s.books.filter != Some(status)).then_some(status);
+                            s.refresh_list(cx)
+                        })),
+                    )
+                }
+                let mut extra = row().id("book-order").overflow_x_scroll().flex_shrink_0();
+                extra = extra
+                    .child(
+                        btn(
+                            "lib-order",
+                            ["Читал недавно ↓", "Дата обновления ↓", "Рейтинг ↓"][self.books.sort],
+                            false,
+                        )
+                        .bg(rgb(RAISED))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.books.sort = (s.books.sort + 1) % 3;
+                            s.refresh_list(cx)
+                        })),
+                    )
+                    .child(btn("activity", "Активность", self.books.calendar).on_click(
+                        cx.listener(|s, _, _, cx| {
+                            s.books.calendar = !s.books.calendar;
+                            cx.notify()
+                        }),
+                    ));
+                for (i, f) in self.folders().into_iter().enumerate() {
+                    extra = extra.child(
+                        btn(
+                            ("folder", i),
+                            format!("▱  {f}"),
+                            self.books.folder.as_ref() == Some(&f),
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.books.folder =
+                                (s.books.folder.as_ref() != Some(&f)).then(|| f.clone());
+                            s.refresh_list(cx)
+                        })),
+                    )
+                }
+                content = content.child(bar).child(extra);
+                if self.books.calendar {
+                    let mut calendar = row().id("days").overflow_x_scroll().flex_shrink_0().gap_1();
+                    let day = now() / 86400;
+                    let mut total = 0;
+                    for week in 0..26 {
+                        let mut col = col().gap_1();
+                        for d in 0..7 {
+                            let ago = 181 - (week * 7 + d);
+                            let n = *self
+                                .library
+                                .collection
+                                .activity
+                                .get(&(day - ago))
+                                .unwrap_or(&0);
+                            total += n;
+                            let tip = format!("{ago} дн. назад · {n} стр.");
+                            col = col.child(
+                                div()
+                                    .id(("day", ago as usize))
+                                    .rounded_sm()
+                                    .size(px(10.))
+                                    .bg(rgb(match n {
+                                        0 => RAISED,
+                                        1..=9 => 0x28447b,
+                                        10..=29 => 0x3c64b4,
+                                        _ => ACCENT,
+                                    }))
+                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                            )
+                        }
+                        calendar = calendar.child(col)
+                    }
+                    content = content
+                        .child(calendar.child(label(format!("{total} стр. за 26 недель")).ml_3()))
+                }
+            }
+            Section::News => {
+                content = content.child(
+                    bar.child(
+                        btn(
+                            "check-feed",
+                            if self.feed_job.is_some() {
+                                "Проверяем…"
+                            } else {
+                                "Проверить главы"
+                            },
+                            false,
+                        )
+                        .bg(rgb(RAISED))
+                        .on_click(cx.listener(|s, _, _, cx| s.check_feed(cx))),
+                    )
+                    .child(label(self.feed_status.clone())),
+                )
+            }
+            _ => {}
+        }
+        content
+    }
+
+    pub(super) fn library_edit(&self, t: &Tab, cx: &mut Cx) -> Div {
+        let item = self.library.work(&t.seed.id);
+        let id = t.id;
+        let watching = item.is_some_and(|w| w.watch);
+        let mut bar = row()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                btn(
+                    "library-add",
+                    item.map_or("В библиотеку  +", |w| w.status.label()),
+                    self.books.editor == Some(id),
+                )
+                .bg(rgb(RAISED))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.books.editor = (s.books.editor != Some(id)).then_some(id);
+                    s.folder_input.update(cx, |v, cx| v.set_value("", w, cx));
+                    cx.notify()
+                })),
+            )
+            .child(
+                btn(
+                    "watch",
+                    if watching {
+                        "✓  Слежу"
+                    } else {
+                        "Следить"
+                    },
+                    watching,
+                )
+                .tooltip(|w, cx| Tooltip::new("Уведомления о новых доступных главах").build(w, cx))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.change_work(id, cx, |w| {
+                        w.watch = !watching;
+                        w.fresh.clear()
+                    })
+                })),
+            );
+        if let Some(item) = item {
+            for f in &item.folders {
+                bar = bar.child(label(format!("▱  {f}")).max_w_full())
+            }
+        }
+        let mut panel = col()
+            .flex_shrink_0()
+            .gap_2()
+            .child(self.download_options(t, bar, cx));
+        if !self.offline.message.is_empty() {
+            panel = panel.child(label(self.offline.message.clone()))
+        }
+        if self.books.editor != Some(id) {
+            return panel;
+        }
+        let mut statuses = row().flex_wrap().gap_1();
+        for (i, status) in Status::ALL.into_iter().enumerate() {
+            statuses = statuses.child(
+                btn(
+                    ("book-status", i),
+                    status.label(),
+                    item.is_some_and(|w| w.status == status),
+                )
+                .on_click(
+                    cx.listener(move |s, _, _, cx| s.change_work(id, cx, |w| w.status = status)),
+                ),
+            );
+        }
+        let mut folders = row().flex_wrap().gap_1();
+        for (i, name) in self.folders().into_iter().enumerate() {
+            folders =
+                folders.child(
+                    btn(
+                        ("edit-folder", i),
+                        name.clone(),
+                        item.is_some_and(|w| w.folders.contains(&name)),
+                    )
+                    .max_w_full()
+                    .overflow_hidden()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.change_work(id, cx, |w| w.toggle_folder(&name))
+                    })),
+                );
+        }
+        let add = row()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(Input::new(&self.folder_input)),
+            )
+            .child(btn("new-folder", "Добавить", false).on_click(cx.listener(
+                move |s, _, w, cx| {
+                    let name = s.folder_input.read(cx).value().trim().to_owned();
+                    if name.is_empty() || name.chars().count() > 48 {
+                        return;
+                    }
+                    s.change_work(id, cx, |work| {
+                        if !work.folders.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+                            work.toggle_folder(&name)
+                        }
+                    });
+                    s.folder_input.update(cx, |v, cx| v.set_value("", w, cx));
+                },
+            )));
+        panel = panel
+            .child(statuses)
+            .child(folders)
+            .child(add)
+            .bg(rgb(PANEL))
+            .p_2()
+            .rounded_lg();
+        if self.folder_input.read(cx).value().chars().count() > 48 {
+            panel = panel.child(label("Не больше 48 символов"))
+        }
+        panel
+    }
+
+    fn change_work(
+        &mut self,
+        id: usize,
+        cx: &mut Cx,
+        edit: impl FnOnce(&mut application::library::Work),
+    ) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        if let Some(book) = &t.book {
+            self.library.track(&t.seed, book);
+        }
+        let w = self.library.work_mut(&t.seed);
+        if let Some(info) = &t.info {
+            w.describe(info)
+        }
+        edit(w);
+        self.rebuild_list();
+        self.persist(cx)
+    }
+}

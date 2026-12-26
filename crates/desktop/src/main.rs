@@ -1,0 +1,379 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+use application::{SourceRegistry, reader::*};
+use domain::{MangaInfo, SearchResult, SourceId};
+use gpui_kit::{
+    component::{
+        Theme, ThemeMode, TitleBar,
+        input::{Input, InputEvent, InputState},
+        tooltip::Tooltip,
+    },
+    prelude::*,
+    *,
+};
+use image_engine::{ImageEngine, PageSource, Priority};
+use std::{collections::HashMap, sync::Arc};
+use tokio::{runtime::Runtime, task::AbortHandle};
+mod actions;
+mod browse;
+#[cfg(windows)]
+mod browser;
+mod connection;
+mod feed;
+mod offline;
+mod pages;
+#[cfg(debug_assertions)]
+mod probe;
+mod session;
+#[cfg(windows)]
+mod tray;
+mod updater;
+mod updates;
+#[cfg(windows)]
+mod window_icon;
+use application::catalog::{Sort, kind_label, suggestions};
+use sources::remanga::{ReMangaSource, Shelf};
+use updater::Update;
+mod view;
+
+const PER_PAGE: usize = 12;
+type Cx<'a> = Context<'a, Shell>;
+struct Job(AbortHandle, std::sync::Arc<()>);
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.0.abort()
+    }
+}
+struct Texture {
+    image: Arc<RenderImage>,
+    ratio: f32,
+}
+fn texture(mut rgba: image::RgbaImage) -> Texture {
+    let ratio = rgba.height() as f32 / rgba.width() as f32;
+    image_engine::rgba_to_bgra(&mut rgba);
+    let image = Arc::new(RenderImage::new([image::Frame::new(rgba)]));
+    Texture { image, ratio }
+}
+struct Tab {
+    id: usize,
+    seed: SearchResult,
+    book: Option<Arc<Book>>,
+    discovering: bool,
+    info: Option<MangaInfo>,
+    all_credits: bool,
+    fixed: bool,
+    suspended: bool,
+    reopen: bool,
+    archive: Option<Arc<application::archive::Archive>>,
+    chapter: usize,
+    reading: Option<Reading>,
+    page: usize,
+    preferred: Option<Preference>,
+    jump: Option<Bookmark>,
+    private: bool,
+    denied: Option<(Arc<Book>, usize)>,
+    error: Option<String>,
+    busy: bool,
+
+    rev: usize,
+    _info_job: Option<Job>,
+    discovery_job: Option<Job>,
+    load: Option<Job>,
+    scroll: UniformListScrollHandle,
+    viewport: ScrollHandle,
+    y: f32,
+    x: f32,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Home,
+    Collections,
+    Shelf,
+    Pins,
+    Catalog,
+    History,
+    Favorites,
+    News,
+    Library,
+    Picks,
+    Downloads,
+    Sources,
+}
+struct Shell {
+    runtime: Arc<Runtime>,
+    connection: connection::Connection,
+    registry: Arc<SourceRegistry>,
+    images: Arc<ImageEngine>,
+    input: Entity<InputState>,
+    focus: FocusHandle,
+    section: Section,
+    controls: view::reader::Controls,
+    menu: Option<view::tabs::Menu>,
+    backdrop: Option<(Texture, u32)>,
+    offline: offline::Offline,
+    books: view::library::Shelves,
+    folder_input: Entity<InputState>,
+    #[cfg(windows)]
+    tray: Option<tray::Tray>,
+    feed_job: Option<Job>,
+    feed_status: String,
+    profiles: std::path::PathBuf,
+    account_job: Option<Job>,
+    account_status: Option<String>,
+    verified: std::collections::HashSet<SourceId>,
+    panels: bool,
+    suggest: bool,
+    tags: Vec<String>,
+    shelves: Vec<Shelf>,
+    collections: Vec<Shelf>,
+    collection_page: u32,
+    has_more: bool,
+    loading: bool,
+    home_job: Option<Job>,
+    tag_job: Option<Job>,
+    shelf: Option<Shelf>,
+    shelf_job: Option<Job>,
+    credit: Option<(SourceId, domain::manga::Credit)>,
+    query: String,
+    results: Vec<SearchResult>,
+    pending: usize,
+    failed: Vec<String>,
+    batch: u32,
+    more: bool,
+    offset: usize,
+    search_id: usize,
+    queries: Vec<Job>,
+    tabs: Vec<Tab>,
+    tab_scroll: ScrollHandle,
+    active: Option<usize>,
+    serial: usize,
+    covers: HashMap<domain::MangaId, Texture>,
+    cover_jobs: Vec<Job>,
+    cover_rev: usize,
+    pages: HashMap<usize, Vec<Texture>>,
+    originals: HashMap<usize, PageSource>,
+    dpi: f32,
+    page_rev: usize,
+    page_jobs: HashMap<usize, Job>,
+    errors: HashMap<usize, String>,
+    auto: Option<f32>,
+    snow: Entity<view::Snow>,
+    tick: bool,
+    trash: Vec<Arc<RenderImage>>,
+    library: Library,
+    save: Option<tokio::sync::watch::Sender<Option<Library>>>,
+    save_error: Arc<std::sync::atomic::AtomicBool>,
+    sidebar: bool,
+    update: Update,
+    last_turn: std::time::Instant,
+}
+fn main() {
+    #[cfg(windows)]
+    if browser::native_host() {
+        return;
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--apply-update") {
+        let _ = updates::windows::run_update_helper();
+        return;
+    }
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(4)
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
+    let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_local_dir()
+                .expect("Local data directory")
+                .join("RustyManga")
+        });
+    let (mut store, lib) = match application::storage::Store::open(&base) {
+        Ok((db, state)) => (Some(db), Ok(state)),
+        Err(err) => (None, Err(err)),
+    };
+    let errors = Arc::new(std::sync::atomic::AtomicBool::new(lib.is_err()));
+    let (tx, mut rx) = tokio::sync::watch::channel::<Option<Library>>(None);
+    let save_runtime = runtime.clone();
+    let failed = errors.clone();
+    let writer = std::thread::spawn(move || {
+        while save_runtime.block_on(rx.changed()).is_ok() {
+            let Some(state) = rx.borrow_and_update().clone() else {
+                continue;
+            };
+            failed.store(
+                store.as_mut().is_none_or(|db| db.save(state).is_err()),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            let options = WindowOptions {
+                window_min_size: Some(size(px(560.), px(460.))),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    if std::env::args().any(|v| v == "--compact") {
+                        size(px(600.), px(680.))
+                    } else {
+                        size(px(1150.), px(790.))
+                    },
+                    cx,
+                ))),
+                ..TitleBar::window_options()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                #[cfg(windows)]
+                window_icon::install(window);
+                window.set_window_title("RustyManga");
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("Название, #тег или #-исключить")
+                });
+                cx.new(|cx: &mut Cx| {
+                    let focus = cx.focus_handle();
+                    window.focus(&focus, cx);
+                    cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change | InputEvent::Focus) {
+                            this.suggest = this.input.read(cx).value().contains('#')
+                                && this.input.read(cx).value().trim() != this.query;
+                            cx.notify()
+                        }
+                        if let InputEvent::PressEnter { .. } = event {
+                            let q = this.input.read(cx).value().to_string();
+                            this.search(q, 1, cx)
+                        }
+                    })
+                    .detach();
+                    let connection = connection::Connection::new(base.clone(), window, cx);
+                    let (registry, images) = connection.clients().expect("HTTP clients");
+                    let mut shell = Shell {
+                        runtime,
+                        registry,
+                        images,
+                        connection,
+                        input,
+                        focus,
+                        section: Section::Home,
+                        controls: Default::default(),
+                        books: Default::default(),
+                        menu: None,
+                        backdrop: None,
+                        offline: offline::Offline {
+                            dir: base.join("Downloads"),
+                            ..Default::default()
+                        },
+                        folder_input: cx
+                            .new(|cx| InputState::new(window, cx).placeholder("Новая папка")),
+                        #[cfg(windows)]
+                        tray: tray::Tray::new(window),
+                        feed_job: None,
+                        feed_status: "Выберите «Следить» в карточке".into(),
+                        profiles: base.join("Profiles"),
+                        account_job: None,
+                        account_status: None,
+                        verified: Default::default(),
+                        panels: false,
+                        suggest: false,
+                        tags: vec![],
+                        shelves: vec![],
+                        collections: vec![],
+                        collection_page: 1,
+                        has_more: false,
+                        loading: false,
+                        home_job: None,
+                        tag_job: None,
+                        shelf: None,
+                        shelf_job: None,
+                        credit: None,
+                        query: String::new(),
+                        results: vec![],
+                        pending: 0,
+                        failed: vec![],
+                        batch: 1,
+                        more: false,
+                        offset: 0,
+                        search_id: 0,
+                        queries: vec![],
+                        tabs: vec![],
+                        tab_scroll: ScrollHandle::new(),
+                        active: None,
+                        serial: 0,
+                        covers: HashMap::new(),
+                        cover_jobs: vec![],
+                        cover_rev: 0,
+                        pages: HashMap::new(),
+                        originals: HashMap::new(),
+                        dpi: window.scale_factor(),
+                        page_rev: 0,
+                        page_jobs: HashMap::new(),
+                        errors: HashMap::new(),
+                        auto: None,
+                        snow: cx.new(|_| view::Snow(std::time::Instant::now())),
+                        tick: false,
+                        trash: vec![],
+                        save: lib.is_ok().then_some(tx),
+                        library: lib.unwrap_or_default(),
+                        save_error: errors,
+                        sidebar: true,
+                        update: Update::Idle,
+                        last_turn: std::time::Instant::now(),
+                    };
+                    #[cfg(all(windows, debug_assertions))]
+                    if std::env::args().any(|a| a == "--probe-tray")
+                        && std::env::var_os("RUSTYMANGA_DATA_DIR").is_some()
+                    {
+                        let tray = shell.tray.as_ref().expect("tray not available");
+                        tray.probe(cx);
+                        return shell;
+                    }
+                    shell.start_hide_timer(cx);
+                    #[cfg(debug_assertions)]
+                    if std::env::args().any(|a| a == "--probe-pages")
+                        && std::env::var_os("RUSTYMANGA_DATA_DIR").is_some()
+                    {
+                        shell.probe(cx);
+                        return shell;
+                    }
+                    #[cfg(windows)]
+                    shell.listen_for_browser(cx);
+                    if let Some(path) = std::env::args_os()
+                        .nth(1)
+                        .map(std::path::PathBuf::from)
+                        .filter(|p| p.is_file() || p.is_dir())
+                    {
+                        shell.section = Section::Downloads;
+                        shell.local(path, None, cx);
+                    }
+                    shell.restore_tabs();
+                    shell.home(1, cx);
+                    shell.schedule_feed(cx);
+                    #[cfg(windows)]
+                    if shell.library.collection.tray {
+                        shell.library.collection.tray =
+                            shell.tray.as_ref().is_some_and(|t| t.enable(true));
+                    }
+                    window.on_next_frame({
+                        let weak = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = weak.update(cx, |s, cx| s.start_updates(cx));
+                        }
+                    });
+                    shell
+                })
+            })
+            .detach_and_log_err(cx);
+        });
+    let _ = writer.join();
+}

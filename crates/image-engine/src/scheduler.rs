@@ -1,0 +1,287 @@
+use crate::{
+    CachedImageLoader, DeduplicatingLoader, ImageLoader, ImageRequest, ImageResult, MemoryCache,
+    cache::disk::Disk, decoder,
+};
+use image::RgbaImage;
+use reqwest::header::REFERER;
+use std::{path::PathBuf, sync::Arc};
+use tokio::{sync::Semaphore, task::spawn_blocking};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Priority {
+    Page,
+    Neighbor,
+    Account,
+    Cover,
+    Prefetch,
+}
+
+#[derive(Clone)]
+pub struct PageSource {
+    file: FileData,
+    pub dimensions: (u32, u32),
+}
+
+impl PageSource {
+    pub fn original(&self) -> &[u8] {
+        &self.file.bytes
+    }
+    pub fn local(data: Vec<u8>) -> Result<Self, String> {
+        let dimensions = decoder::dimensions(&data)?;
+        Ok(Self {
+            dimensions,
+            file: FileData {
+                bytes: data.into(),
+                req: ImageRequest::new("file:///local".parse().unwrap()),
+                referer: "",
+                disk: None,
+                fresh: false,
+            },
+        })
+    }
+}
+
+#[derive(Clone)]
+struct FileData {
+    bytes: bytes::Bytes,
+    req: ImageRequest,
+    referer: &'static str,
+    disk: Option<Arc<Disk>>,
+    fresh: bool,
+}
+
+pub struct ImageEngine {
+    loader: CachedImageLoader,
+    disk: Option<Arc<Disk>>,
+    background: Semaphore,
+    decode_slot: Arc<Semaphore>,
+}
+impl ImageEngine {
+    pub fn new(dir: Option<PathBuf>) -> ImageResult<Self> {
+        Self::with_routes(dir, vec![], 32)
+    }
+    pub fn with_routes(
+        dir: Option<PathBuf>,
+        routes: Vec<(String, String)>,
+        cache_mib: u64,
+    ) -> ImageResult<Self> {
+        let loader = CachedImageLoader::new(
+            DeduplicatingLoader::new(ImageLoader::new(Default::default())?.with_routes(routes)?),
+            MemoryCache::new(crate::MemoryCacheConfig {
+                max_capacity_bytes: cache_mib.clamp(8, 64) << 20,
+                ..Default::default()
+            }),
+        );
+        Ok(Self {
+            loader,
+            disk: dir.map(|p| Arc::new(Disk::new(p, 256 << 20))),
+            background: Semaphore::new(3),
+            decode_slot: Arc::new(Semaphore::new(1)),
+        })
+    }
+    pub async fn load(
+        &self,
+        url: &str,
+        referer: &'static str,
+        width: u32,
+        priority: Priority,
+    ) -> Result<Option<RgbaImage>, String> {
+        self.load_with(url, referer, width, priority, |image| image)
+            .await
+    }
+
+    /// Keep the permit until the last transient image buffer has been released.
+    /// Dropping the async caller cannot cancel work already running on the blocking pool.
+    pub async fn load_with<T: Send + 'static>(
+        &self,
+        url: &str,
+        referer: &'static str,
+        width: u32,
+        priority: Priority,
+        convert: impl FnOnce(RgbaImage) -> T + Send + 'static,
+    ) -> Result<Option<T>, String> {
+        let (file, _background) = self.fetch(url, referer, priority).await?;
+        if priority == Priority::Prefetch {
+            return Ok(None);
+        }
+        self.convert(file, Some(width), convert).await.map(Some)
+    }
+
+    pub async fn page_source(
+        &self,
+        url: &str,
+        referer: &'static str,
+        priority: Priority,
+    ) -> Result<PageSource, String> {
+        let (file, _background) = self.fetch(url, referer, priority).await?;
+        let bytes = file.bytes.clone();
+        let dimensions = spawn_blocking(move || decoder::dimensions(&bytes))
+            .await
+            .map_err(|_| "Не удалось прочитать размер страницы")?;
+        if dimensions.is_err() {
+            self.loader.cache().invalidate(&file.req);
+            if let Some(disk) = file.disk.clone() {
+                let url = file.req.url.to_string();
+                let _ = spawn_blocking(move || disk.remove(&url, referer)).await;
+            }
+        }
+        Ok(PageSource {
+            file,
+            dimensions: dimensions?,
+        })
+    }
+
+    pub async fn decode_page<T: Send + 'static>(
+        &self,
+        page: PageSource,
+        convert: impl FnOnce(RgbaImage) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        self.convert(page.file, None, convert).await
+    }
+
+    async fn fetch(
+        &self,
+        url: &str,
+        referer: &'static str,
+        priority: Priority,
+    ) -> Result<(FileData, Option<tokio::sync::SemaphorePermit<'_>>), String> {
+        let background = if priority != Priority::Page {
+            Some(self.background.acquire().await.unwrap())
+        } else {
+            None
+        };
+        let mut req = ImageRequest::new(url.parse().map_err(|_| "Некорректная ссылка")?);
+        if !referer.is_empty() {
+            req.headers.insert(
+                REFERER,
+                referer.parse().map_err(|_| "Некорректный источник")?,
+            );
+        }
+        let disk = self
+            .disk
+            .clone()
+            .filter(|_| !matches!(priority, Priority::Cover | Priority::Account));
+        let mut on_disk = false;
+        let cached = if priority == Priority::Account {
+            Some(
+                self.loader
+                    .uncached(req.clone())
+                    .await
+                    .map_err(|_| "Изображение доступно только на сайте")?
+                    .bytes,
+            )
+        } else if let Some(img) = self.loader.cache().get(&req) {
+            Some(img.bytes)
+        } else if let Some(d) = disk.clone() {
+            let url = req.url.to_string();
+            let hit = spawn_blocking(move || d.read(&url, referer))
+                .await
+                .unwrap_or(None);
+            on_disk = hit.is_some();
+            hit
+        } else {
+            None
+        };
+        let fresh = !on_disk;
+        let bytes = if let Some(data) = cached {
+            data
+        } else {
+            self.loader
+                .load(req.clone())
+                .await
+                .map_err(|_| "Не удалось загрузить страницу")?
+                .bytes
+        };
+        Ok((
+            FileData {
+                bytes,
+                req,
+                referer,
+                disk,
+                fresh,
+            },
+            background,
+        ))
+    }
+
+    async fn convert<T: Send + 'static>(
+        &self,
+        file: FileData,
+        width: Option<u32>,
+        convert: impl FnOnce(RgbaImage) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let FileData {
+            bytes,
+            req,
+            referer,
+            disk,
+            fresh,
+        } = file;
+        let permit = self.decode_slot.clone().acquire_owned().await.unwrap();
+        let url = req.url.to_string();
+        let result = spawn_blocking(move || {
+            let _slot = permit;
+            let result = decoder::decode(&bytes, width).map(convert);
+            if let Some(d) = disk {
+                if result.is_err() {
+                    d.remove(&url, referer)
+                } else if fresh {
+                    let _ = d.write(&url, referer, &bytes);
+                }
+            }
+            result
+        })
+        .await
+        .map_err(|_| "Ошибка декодирования")?;
+        if result.is_err() {
+            self.loader.cache().invalidate(&req)
+        }
+        result
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Cursor, time::Duration};
+
+    #[tokio::test]
+    async fn cancellation_keeps_slot_until_tiles_finish() {
+        let engine = Arc::new(ImageEngine::new(None).unwrap());
+        let img = RgbaImage::new(50, 128);
+        let mut bytes = Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let url = "https://example.invalid/page";
+        let req = ImageRequest::new(url.parse().unwrap());
+        engine.loader.cache().insert(
+            &req,
+            crate::ImageData {
+                bytes: bytes.into_inner().into(),
+                content_type: "image/png".into(),
+            },
+        );
+        let (start, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let cloned = engine.clone();
+        let run = tokio::spawn(async move {
+            cloned
+                .load_with(url, "", 400, Priority::Page, move |_| {
+                    start.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(3)).unwrap();
+                })
+                .await
+        });
+        started.await.unwrap();
+        run.abort();
+        assert!(run.await.is_err());
+        assert_eq!(engine.decode_slot.available_permits(), 0);
+        release.send(()).unwrap();
+        assert!(
+            engine
+                .load(url, "", 400, Priority::Page)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(engine.decode_slot.available_permits(), 1);
+    }
+}

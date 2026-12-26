@@ -1,0 +1,428 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -> Vec<usize> {
+    let mut remaining = 16_000_000u64;
+    let mut selected = Vec::with_capacity(4);
+    for i in [
+        Some(page),
+        Some(page + 1),
+        page.checked_sub(1),
+        Some(page + 2),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let Some((w, h)) = dimensions(i) else {
+            if i == page {
+                break;
+            }
+            continue;
+        };
+        let pixels = u64::from(w) * u64::from(h);
+        if i == page || pixels <= remaining {
+            selected.push(i);
+            remaining = remaining.saturating_sub(pixels);
+        }
+    }
+    selected
+}
+
+fn display_width(available: f32, original: u32, dpi: f32, native: bool, zoom: i32) -> f32 {
+    let pixels = original as f32;
+    let base = if native {
+        pixels
+    } else {
+        pixels.min(available.min(920.) * dpi)
+    };
+    (base * (1. + zoom.clamp(-6, 12) as f32 * 0.1)).round() / dpi
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_order, display_width};
+    #[test]
+    fn zoom_is_physical_and_auto_never_upscales() {
+        for dpi in [1., 1.25, 1.5, 1.75, 2.] {
+            for width in [721, 800, 1536, 2048] {
+                assert_eq!(
+                    (display_width(576., width, dpi, true, 0) * dpi).round(),
+                    width as f32
+                );
+                assert!(display_width(920., width, dpi, false, 0) * dpi <= width as f32 + 0.01);
+            }
+        }
+        assert_eq!(display_width(576., 800, 1., false, 0), 576.);
+        assert_eq!(display_width(576., 800, 1.25, true, 1), 704.);
+    }
+    #[test]
+    fn budget_keeps_current_even_when_it_fills_the_pool() {
+        assert_eq!(decode_order(1, |_| Some((1000, 4000))), [1, 2, 0, 3]);
+        assert_eq!(decode_order(1, |_| Some((1000, 8000))), [1, 2]);
+        assert_eq!(decode_order(1, |_| Some((1200, 20000))), [1]);
+        assert_eq!(decode_order(0, |_| Some((1000, 4000))), [0, 1, 2]);
+        assert!(decode_order(2, |i| (i != 2).then_some((1000, 4000))).is_empty());
+    }
+}
+
+fn tiles(pixels: image::RgbaImage) -> Vec<Texture> {
+    if pixels.height() <= 3072 {
+        return vec![texture(pixels)];
+    }
+    (0..pixels.height())
+        .step_by(2048)
+        .map(|y| {
+            texture(
+                image::imageops::crop_imm(
+                    &pixels,
+                    0,
+                    y,
+                    pixels.width(),
+                    2048.min(pixels.height() - y),
+                )
+                .to_image(),
+            )
+        })
+        .collect()
+}
+
+impl Shell {
+    pub fn clear_page(&mut self) {
+        self.cancel_sample();
+        self.controls.prefetch = None;
+        self.controls.next = None;
+        self.controls.menu = false;
+        self.controls.shortcuts = None;
+        self.controls.hiding = false;
+        self.controls.last = Instant::now();
+        self.controls.scroll = 0.;
+        self.auto = None;
+        self.page_jobs.clear();
+        self.originals.clear();
+        self.page_rev += 1;
+        self.errors.clear();
+        self.trash.extend(
+            self.pages
+                .drain()
+                .flat_map(|(_, tiles)| tiles)
+                .map(|t| t.image),
+        );
+    }
+    pub fn show_page(&mut self, cx: &mut Cx) {
+        let Some(t) = self.tab() else { return };
+        let Some(r) = &t.reading else { return };
+        let page = t.page;
+        let referer = r.referer;
+        let private = t.private;
+        let archive = t.archive.clone();
+        let range = page_window(page, r.pages.len());
+        let queue = std::iter::once(page)
+            .chain(range.clone().filter(|i| *i != page))
+            .map(|i| (i, r.pages[i].image_url.clone()))
+            .collect::<Vec<_>>();
+        self.page_jobs.retain(|i, _| range.contains(i));
+        self.originals.retain(|i, _| range.contains(i));
+        self.errors.retain(|i, _| range.contains(i));
+        self.pages.retain(|i, v| {
+            if range.contains(i) {
+                true
+            } else {
+                self.trash.extend(v.drain(..).map(|t| t.image));
+                false
+            }
+        });
+        self.last_turn = Instant::now();
+        if self.pages.contains_key(&page) {
+            self.record(false, cx)
+        }
+        for (i, url) in queue {
+            if self.originals.contains_key(&i)
+                || self.page_jobs.contains_key(&i)
+                || self.errors.contains_key(&i)
+            {
+                continue;
+            }
+            let engine = self.images.clone();
+            let rev = self.page_rev;
+            let priority = if private {
+                Priority::Account
+            } else if i == page {
+                Priority::Page
+            } else {
+                Priority::Neighbor
+            };
+            let archive = archive.clone();
+            let job = self.run(
+                cx,
+                async move {
+                    if let Some(archive) = archive {
+                        tokio::task::spawn_blocking(move || {
+                            PageSource::local(archive.read(i).map_err(|e| e.to_string())?)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    } else {
+                        engine.page_source(&url, referer, priority).await
+                    }
+                },
+                move |s, result, cx| {
+                    if s.page_rev != rev || s.page_jobs.remove(&i).is_none() {
+                        return;
+                    }
+                    match result {
+                        Ok(file) => {
+                            s.originals.insert(i, file);
+                        }
+                        Err(e) => {
+                            s.errors.insert(i, e);
+                        }
+                    }
+                    s.decode_visible(cx);
+                },
+            );
+            self.page_jobs.insert(i, job);
+        }
+        self.decode_visible(cx);
+        self.prefetch_chapter(cx);
+        cx.notify()
+    }
+    fn decode_visible(&mut self, cx: &mut Cx) {
+        let Some(page) = self.tab().map(|t| t.page) else {
+            return;
+        };
+        let mut order = decode_order(page, |i| self.dimensions(i));
+        if connection::low_memory() {
+            let mut available = 8_000_000u64;
+            order.retain(|&i| {
+                let Some((w, h)) = self.dimensions(i) else {
+                    return false;
+                };
+                let pixels = u64::from(w) * u64::from(h);
+                if i != page && pixels > available {
+                    return false;
+                }
+                available = available.saturating_sub(pixels);
+                true
+            });
+        }
+        self.page_jobs
+            .retain(|i, _| !self.originals.contains_key(i) || order.contains(i));
+        self.pages.retain(|i, tiles| {
+            if order.contains(i) {
+                return true;
+            }
+            self.trash.extend(tiles.drain(..).map(|t| t.image));
+            false
+        });
+        for i in order {
+            if self.pages.contains_key(&i) || self.page_jobs.contains_key(&i) {
+                continue;
+            }
+            let engine = self.images.clone();
+            let file = self.originals[&i].clone();
+            let rev = self.page_rev;
+            let job = self.run(
+                cx,
+                async move { engine.decode_page(file, tiles).await },
+                move |s, result, cx| {
+                    if s.page_rev != rev || s.page_jobs.remove(&i).is_none() {
+                        return;
+                    }
+                    match result {
+                        Ok(tiles) => {
+                            s.pages.insert(i, tiles);
+                            if s.tab().is_some_and(|t| t.page == i) {
+                                s.record(false, cx)
+                            }
+                        }
+                        Err(e) => {
+                            s.originals.remove(&i);
+                            s.errors.insert(i, e);
+                        }
+                    }
+                },
+            );
+            self.page_jobs.insert(i, job);
+        }
+    }
+    pub fn zoom(&mut self, d: i32, cx: &mut Cx) {
+        self.library.zoom = if d == 0 {
+            self.library.native_size = false;
+            0
+        } else {
+            (self.library.zoom + d).clamp(-6, 12)
+        };
+        self.adjust_zoom(cx)
+    }
+    pub fn native_zoom(&mut self, cx: &mut Cx) {
+        self.library.native_size = true;
+        self.library.zoom = 0;
+        self.adjust_zoom(cx)
+    }
+    fn adjust_zoom(&mut self, cx: &mut Cx) {
+        if let Some(t) = self.active.and_then(|id| self.tab_mut(id)) {
+            t.x = 0.;
+        }
+        self.scroll_by(0., 0., cx);
+        self.save_options(cx)
+    }
+    pub fn dimensions(&self, page: usize) -> Option<(u32, u32)> {
+        self.originals.get(&page).map(|p| p.dimensions)
+    }
+    pub fn page_width(&self, page: usize, available: f32) -> f32 {
+        let Some((width, _)) = self.dimensions(page) else {
+            return 0.;
+        };
+        let available = if self.spread(available) {
+            (available - self.page_gap()) / 2.
+        } else {
+            available
+        };
+        display_width(
+            available,
+            width,
+            self.dpi,
+            self.library.native_size,
+            self.library.zoom,
+        )
+    }
+    fn ratio(&self, page: usize) -> Option<f32> {
+        self.dimensions(page).map(|(w, h)| h as f32 / w as f32)
+    }
+    // y is the distance from the top of the current page in units of image width.
+    // Using a local anchor avoids layout changes when earlier images finish decoding.
+    pub fn scroll_by(&mut self, dy: f32, dx: f32, cx: &mut Cx) {
+        let Some(t) = self.tab() else { return };
+        let Some(reading) = &t.reading else { return };
+        let size = t.viewport.bounds().size;
+        let available = f32::from(size.width);
+        let width = self.page_width(t.page, available);
+        if width <= 0. || t.busy {
+            return;
+        }
+        let Some(height) = self.ratio(t.page) else {
+            return;
+        };
+        let id = t.id;
+        let count = reading.pages.len();
+        let mut page = t.page;
+        let limit = (1. - available / width).max(0.) / 2.;
+        let x = (t.x + dx / width).clamp(-limit, limit);
+        let viewport = f32::from(size.height) / width;
+        if !self.library.continuous {
+            let t = self.tab_mut(id).unwrap();
+            t.y = paged_offset(t.y, dy / width, height, viewport);
+            t.x = x;
+            self.save_offset(cx);
+            cx.notify();
+            return;
+        }
+        let height = height
+            + if page + 1 < count {
+                self.page_gap() / width
+            } else {
+                0.
+            };
+        let end = (height - viewport).max(0.);
+        let y = t.y + dy / width;
+        let mut next = y.clamp(0., end);
+        if dy > 0. && page + 1 < count {
+            next = y.min(height);
+            if y >= height
+                && (self.originals.contains_key(&(page + 1))
+                    || self.errors.contains_key(&(page + 1)))
+            {
+                page += 1;
+                next = (y - height) * width / self.page_width(page, available).max(1.);
+            }
+        } else if dy < 0. && y < 0. && page > 0 {
+            if let Some(prev) = self.ratio(page - 1) {
+                page -= 1;
+                next = (prev
+                    + (self.page_gap() + y * width) / self.page_width(page, available).max(1.))
+                .max(0.);
+            }
+        } else if dy <= 0. && y >= 0. && page + 1 < count {
+            next = y;
+        } else if dy != 0.
+            && self.last_turn.elapsed() >= Duration::from_millis(320)
+            && ((dy < 0. && t.y <= 0.) || (dy > 0. && t.y >= end))
+        {
+            self.turn(if dy < 0. { -1 } else { 1 }, cx);
+            return;
+        }
+        let t = self.tab_mut(id).unwrap();
+        let changed = t.page != page;
+        t.page = page;
+        t.x = x;
+        t.y = next;
+        if changed {
+            self.show_page(cx)
+        } else {
+            self.save_offset(cx)
+        }
+        cx.notify()
+    }
+    pub fn pinned(&self, t: &Tab) -> Option<usize> {
+        let ch = t.book.as_ref()?.chapters.get(t.chapter)?;
+        self.library
+            .pins
+            .iter()
+            .position(|p| p.matches(&t.seed.id, &ch.number, ch.volume.as_deref(), t.page))
+    }
+    pub fn pin(&mut self, cx: &mut Cx) {
+        if self.tab().is_some_and(|t| t.archive.is_some()) {
+            return;
+        }
+        let Some(t) = self.tab() else { return };
+        if let Some(index) = self.pinned(t) {
+            self.library.pins.remove(index);
+        } else if let Some(ch) = t.book.as_ref().and_then(|b| b.chapters.get(t.chapter)) {
+            let mark = Bookmark {
+                id: t.seed.id.clone(),
+                title: t.seed.title.clone(),
+                kind: t.seed.kind.clone(),
+                cover: t.seed.cover_url.clone(),
+                number: ch.number.clone(),
+                volume: ch.volume.clone(),
+                page: t.page,
+                preferred: Some(ch.editions[t.reading.as_ref().unwrap().edition].identity()),
+                favorite: false,
+            };
+            self.library.pins.insert(0, mark);
+        }
+        self.persist(cx)
+    }
+    pub fn animate(&mut self, w: &mut Window, cx: &mut Cx) {
+        if !w.is_window_active() {
+            self.auto = None;
+            return;
+        }
+        if self.controls.scroll.abs() > 0.1 {
+            let step = self.controls.scroll * 0.32;
+            self.controls.scroll -= step;
+            self.scroll_by(step, 0., cx);
+            w.request_animation_frame();
+        }
+        if self.auto.is_none() || self.tick {
+            return;
+        }
+        if let Some(start) = self.auto {
+            let distance = f32::from(w.mouse_position().y) - start;
+            if distance.abs() > 8. {
+                self.scroll_by(distance.clamp(-320., 320.) * 0.15, 0., cx)
+            }
+        }
+        self.tick = true;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            let _ = weak.update(cx, |s, cx| {
+                s.tick = false;
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}

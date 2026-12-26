@@ -1,0 +1,191 @@
+package dev.rustymanga
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.*
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.layout.ContentScale
+import uniffi.rustymanga_mobile.Title
+
+val Bg = Color(0xff111216)
+val Panel = Color(0xff1b1d22)
+val TextMain = Color(0xfff4f3f8)
+val Muted = Color(0xffadb1c2)
+val Accent = Color(0xff508cff)
+val Link = Color(0xff84b2ff)
+val Shape = RoundedCornerShape(10.dp)
+private val mangaColors = darkColorScheme(
+    background = Bg, surface = Bg, surfaceContainer = Panel, onBackground = TextMain,
+    onSurface = TextMain, onSurfaceVariant = Muted, primary = Link,
+    primaryContainer = Color(0xff1d2b48), onPrimaryContainer = Link,
+    outlineVariant = Color(0xff30323b)
+)
+
+class MainActivity : ComponentActivity() {
+    @OptIn(ExperimentalLayoutApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(0xff111216.toInt())
+        )
+        setContent {
+            MaterialTheme(colorScheme = mangaColors) {
+                val model: MangaModel = viewModel()
+                val snackbar = remember { SnackbarHostState() }
+                val reading = model.reading
+                var controls by remember { mutableStateOf(false) }
+                val immersive = reading != null && !controls && model.sitePage == null
+                LaunchedEffect(immersive) {
+                    val bars = WindowCompat.getInsetsController(window, window.decorView)
+                    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (immersive) bars.hide(WindowInsetsCompat.Type.systemBars())
+                    else bars.show(WindowInsetsCompat.Type.systemBars())
+                }
+                LaunchedEffect(model.issue) {
+                    model.issue?.let {
+                        snackbar.showSnackbar(it, duration = SnackbarDuration.Short)
+                        model.issue = null
+                    }
+                }
+                BackHandler(model.title != null || model.byline != null || model.section != Section.Browse) {
+                    when {
+                        reading != null || model.opening != null -> model.closeReader()
+                        model.title != null -> model.closeBook()
+                        model.byline != null -> { model.byline = null; model.search() }
+                        else -> model.section = Section.Browse
+                    }
+                }
+                val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                val detailKey = model.title?.key
+                DisposableEffect(detailKey) {
+                    onDispose { if (detailKey != null) states.removeState("detail-" + detailKey) }
+                }
+                Surface(Modifier.fillMaxSize()) {
+                    Box(when {
+                        immersive -> Modifier
+                        reading != null && model.sitePage == null -> Modifier.windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
+                        else -> Modifier.safeDrawingPadding()
+                    }) {
+                        when {
+                            model.sitePage != null -> SiteScreen(model, model.sitePage!!)
+                            model.initError -> Retry("Не удалось открыть библиотеку", model::start)
+                            model.shelf == null -> RunningFox(modifier = Modifier.align(Alignment.Center))
+                            reading != null -> key(reading.row.volume, reading.row.number, reading.pages.edition, model.continuous) {
+                                Reader(model, reading, model.continuous, controls) { controls = it }
+                            }
+                            model.title != null -> states.SaveableStateProvider("detail-" + model.title!!.key) {
+                                BookScreen(model, model.title!!)
+                            }
+                            else -> states.SaveableStateProvider(model.section.name) { Home(model) }
+                        }
+                        model.opening?.let { target ->
+                            if (reading != null) {
+                                Surface(Modifier.fillMaxSize(), color = Bg) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        RunningFox("Открываем · ${target.caption}")
+                                    }
+                                }
+                            } else {
+                                Surface(Modifier.align(Alignment.Center), color = Panel, shape = Shape) {
+                                    RunningFox("Открываем · ${target.caption}")
+                                }
+                            }
+                        }
+                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                        model.failedRow?.let { row -> ChapterOptions(model, row, true) { model.failedRow = null } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Retry(text: String, retry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text, color = Muted)
+        TextButton(onClick = retry) { Text("Повторить") }
+    }
+}
+
+@Composable
+fun Heading(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+fun Caption(text: String, modifier: Modifier = Modifier, lines: Int = 1) {
+    Text(text, modifier, color = Muted, fontSize = 13.sp, lineHeight = 17.sp,
+        maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+fun Cover(item: Title, modifier: Modifier) {
+    val context = LocalContext.current
+    val request = remember(item.cover, item.referer) {
+        ImageRequest.Builder(context).data(item.cover)
+            .apply { if (item.referer.isNotBlank()) setHeader("Referer", item.referer) }
+            .error(R.drawable.fox).fallback(R.drawable.fox).build()
+    }
+    AsyncImage(request, null, modifier.clip(Shape).background(Panel), contentScale = ContentScale.Crop)
+}
+
+enum class Glyph(val svg: String) {
+    Compass("M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M16.5 7.5 L13.5 13.5 L7.5 16.5 L10.5 10.5Z"),
+    Books("M12 6 Q7 3 2 5 L2 19 Q7 17 12 20 Q17 17 22 19 L22 5 Q17 3 12 6 L12 20"),
+    History("M3 11 A9 9 0 1 1 5 18 M3 5 L3 11 L9 11 M12 7 L12 12 L16 14"),
+    Filter("M3 7 H6 M10 7 H21 M3 17 H14 M18 17 H21 M10 7 A2 2 0 1 1 6 7 A2 2 0 1 1 10 7 M18 17 A2 2 0 1 1 14 17 A2 2 0 1 1 18 17"),
+    Bookmark("M5 21 V5 Q5 3 7 3 H17 Q19 3 19 5 V21 L12 16Z"),
+    Previous("M5 5 V19 M19 5 L9 12 L19 19Z"),
+    Next("M19 5 V19 M5 5 L15 12 L5 19Z"),
+    Sort("M3 8 L7 4 L11 8 M7 4 V20 M13 16 L17 20 L21 16 M17 20 V4"),
+    Strip("M4 5 H20 M4 12 H20 M4 19 H20")
+}
+
+@Composable
+fun Symbol(glyph: Glyph, color: Color = LocalContentColor.current, filled: Boolean = false) {
+    val path = remember(glyph) { PathParser().parsePathString(glyph.svg).toPath() }
+    Canvas(Modifier.size(23.dp)) {
+        val scale = size.width / 24
+        drawContext.canvas.save()
+        drawContext.canvas.scale(scale, scale)
+        if (filled) drawPath(path, color)
+        drawPath(path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawContext.canvas.restore()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Tool(label: String, click: () -> Unit, content: @Composable () -> Unit) {
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        IconButton(onClick = click, modifier = Modifier.semantics { contentDescription = label }) { content() }
+    }
+}

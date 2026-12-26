@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
+}
+
+def releaseName = project.findProperty('releaseVersion') as String
+def releaseCode = 1
+if (releaseName != null) {
+    if (!(releaseName ==~ /(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,2})){2}/)) {
+        throw new GradleException("Invalid Android release version: $releaseName")
+    }
+    def (major, minor, patch) = releaseName.tokenize('.').collect { it.toLong() }
+    def code = major * 1000000L + minor * 1000L + patch + 1
+    if (code > 2100000000L) throw new GradleException("Android versionCode out of range")
+    releaseCode = code.toInteger()
+}
+
+android {
+    namespace 'dev.rustymanga'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+    defaultConfig {
+        applicationId 'dev.rustymanga'
+        minSdk 26
+        ndk { abiFilters project.findProperty('abi') ?: 'arm64-v8a' }
+        targetSdk 35
+        versionCode releaseCode
+        versionName releaseName ?: '0.1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    sourceSets.main {
+        java.srcDir 'build/generated/bindings'
+        jniLibs.srcDir 'build/generated/jniLibs'
+    }
+}
+
+def chapterScript = tasks.register('chapterScript', Sync) {
+    from('../../browser') { include 'reader.js' }
+    into layout.buildDirectory.dir('generated/chapterScript')
+}
+android.sourceSets.main.assets.srcDir('build/generated/chapterScript')
+tasks.named('preBuild').configure { dependsOn chapterScript }
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2024.12.01')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.activity:activity-compose:1.10.0'
+    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'io.coil-kt:coil-compose:2.7.0'
+    implementation 'org.rustls:rustls-platform-verifier:0.2.0'
+    implementation 'net.java.dev.jna:jna:5.17.0@aar'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation platform('androidx.compose:compose-bom:2024.12.01')
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}

@@ -1,0 +1,227 @@
+use std::{collections::HashSet, error::Error, time::Duration};
+
+use application::ports::{MangaSource, SourceResult};
+use async_trait::async_trait;
+use domain::{Chapter, MangaId, MangaInfo, SearchPage, SourceId};
+use futures::{StreamExt, stream};
+
+use super::dto::{ReMangaChapter, ReMangaPage, ReMangaTitle};
+use crate::remanga::dto::{ReMangaChapterContent, ReMangaSearchResponse};
+use domain::{ChapterPage, Translation};
+use reqwest::{
+    Client, Url,
+    header::{ACCEPT, REFERER},
+};
+use serde::de::DeserializeOwned;
+
+const BASE_URL: &str = "https://api.remanga.org/";
+const SEARCH_ENDPOINT: &str = "api/v2/search/";
+const TITLE_ENDPOINT: &str = "api/v3/titles/";
+const CHAPTERS_ENDPOINT: &str = "api/v2/titles/chapters/";
+
+const PAGE_SIZE: u32 = 40;
+
+pub struct ReMangaSource {
+    client: Client,
+}
+
+impl ReMangaSource {
+    pub const SOURCE_ID: &'static str = "remanga";
+    pub fn new() -> Result<Self, reqwest::Error> {
+        Self::routed(None)
+    }
+    pub fn routed(proxy: Option<&str>) -> Result<Self, reqwest::Error> {
+        let client = crate::network::client(proxy)?
+            .timeout(Duration::from_secs(15))
+            .user_agent("MangaReader/0.1")
+            .build()?;
+
+        Ok(Self { client })
+    }
+
+    pub(super) async fn get<T>(&self, url: Url) -> Result<T, Box<dyn Error + Send + Sync>>
+    where
+        T: DeserializeOwned,
+    {
+        Ok(crate::network::send(
+            "remanga",
+            self.client
+                .get(url)
+                .header(ACCEPT, "application/json")
+                .header(REFERER, "https://remanga.org/"),
+        )
+        .await?
+        .error_for_status()?
+        .json::<T>()
+        .await?)
+    }
+
+    pub async fn get_title(
+        &self,
+        slug: &str,
+    ) -> Result<ReMangaTitle, Box<dyn Error + Send + Sync>> {
+        let mut url = Url::parse(BASE_URL)?.join(TITLE_ENDPOINT)?;
+
+        url.path_segments_mut()
+            .map_err(|_| "Invalid title URL")?
+            .pop_if_empty()
+            .push(slug)
+            .push("");
+
+        self.get(url).await
+    }
+
+    pub async fn get_chapters_page(
+        &self,
+        branch_id: u64,
+        page: u32,
+    ) -> Result<ReMangaPage<ReMangaChapter>, Box<dyn Error + Send + Sync>> {
+        let mut url = Url::parse(BASE_URL)?.join(CHAPTERS_ENDPOINT)?;
+
+        url.query_pairs_mut()
+            .append_pair("branch_id", &branch_id.to_string())
+            .append_pair("page", &page.to_string())
+            .append_pair("count", &PAGE_SIZE.to_string())
+            .append_pair("ordering", "-index");
+
+        self.get(url).await
+    }
+
+    pub async fn get_chapters(
+        &self,
+        branch_id: u64,
+    ) -> Result<Vec<ReMangaChapter>, Box<dyn Error + Send + Sync>> {
+        let mut chapters = Vec::new();
+
+        let mut seen_chapters = HashSet::new();
+        let mut visited_pages = HashSet::new();
+
+        let base = Url::parse(BASE_URL)?;
+        let mut page = self.get_chapters_page(branch_id, 1).await?;
+
+        loop {
+            chapters.extend(
+                page.results
+                    .into_iter()
+                    .filter(|chapter| seen_chapters.insert(chapter.id)),
+            );
+
+            let Some(next) = page.next else {
+                break;
+            };
+
+            let url = base.join(&next)?;
+
+            if url.origin() != base.origin() {
+                return Err("Unexpected pagination origin".into());
+            }
+
+            if !visited_pages.insert(url.clone()) {
+                return Err("ReManga pagination loop detected".into());
+            }
+
+            page = self.get(url).await?;
+        }
+
+        Ok(chapters)
+    }
+    pub async fn fetch_chapter_content(
+        &self,
+        chapter_id: u64,
+    ) -> SourceResult<ReMangaChapterContent> {
+        let url = Url::parse(BASE_URL)?.join(&format!("api/v2/titles/chapters/{chapter_id}/"))?;
+
+        self.get(url).await
+    }
+    pub async fn fetch_search(
+        &self,
+        query: &str,
+        page: u32,
+    ) -> SourceResult<ReMangaSearchResponse> {
+        let mut url = Url::parse(BASE_URL)?.join(SEARCH_ENDPOINT)?;
+
+        url.query_pairs_mut()
+            .append_pair("query", query)
+            .append_pair("page", &page.to_string());
+
+        self.get(url).await
+    }
+}
+
+#[async_trait]
+impl MangaSource for ReMangaSource {
+    fn referer(&self) -> &'static str {
+        "https://remanga.org/"
+    }
+    fn id(&self) -> SourceId {
+        SourceId::new(Self::SOURCE_ID)
+    }
+
+    async fn get_info(&self, slug: &str) -> SourceResult<MangaInfo> {
+        let title = self.get_title(slug).await?;
+
+        Ok(title.into())
+    }
+
+    async fn get_chapters(&self, slug: &str) -> SourceResult<Vec<Chapter>> {
+        let title = self.get_title(slug).await?;
+
+        let manga = MangaId {
+            source: self.id(),
+            external_id: title.dir,
+        };
+        let mut branches = title.branches;
+        branches.sort_by_key(|b| std::cmp::Reverse(b.count_chapters));
+        let mut results = stream::iter(branches)
+            .map(|branch| async move {
+                (
+                    branch.id,
+                    ReMangaSource::get_chapters(self, branch.id).await,
+                )
+            })
+            .buffered(2);
+        let mut all = vec![];
+        let mut failure = None;
+        while let Some((id, res)) = results.next().await {
+            match res {
+                Ok(rows) => all.extend(
+                    rows.into_iter()
+                        .map(|row| row.into_domain(manga.clone(), id)),
+                ),
+                Err(err) => failure = Some(err),
+            }
+        }
+        if all.is_empty()
+            && let Some(err) = failure
+        {
+            return Err(err);
+        }
+        Ok(all)
+    }
+    async fn get_pages(
+        &self,
+        chapter: &Chapter,
+        translation: &Translation,
+    ) -> SourceResult<Vec<ChapterPage>> {
+        let chapter_id = chapter.external_id.parse::<u64>()?;
+
+        let content = self.fetch_chapter_content(chapter_id).await?;
+
+        if content.branch_id.to_string() != translation.external_id {
+            return Err("Unexpected ReManga translation branch".into());
+        }
+
+        if (content.is_paid && !content.is_bought) || content.pages.iter().all(Vec::is_empty) {
+            return Err("ReManga chapter has no accessible pages".into());
+        }
+
+        Ok(content.into_domain_pages())
+    }
+    async fn search(&self, query: &str, page: u32) -> SourceResult<SearchPage> {
+        if page == 0 {
+            return Err("Page must be greater than zero".into());
+        }
+
+        Ok(self.fetch_search(query, page).await?.into())
+    }
+}

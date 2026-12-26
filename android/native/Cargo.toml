@@ -1,0 +1,34 @@
+[package]
+name = "rustymanga_mobile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["bindings"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+application = { path = "../../crates/application" }
+domain = { path = "../../crates/domain" }
+sources = { path = "../../crates/sources" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+uniffi = { version = "=0.31.2", features = ["tokio"] }
+thiserror = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = "debuginfo"
+opt-level = "s"

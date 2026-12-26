@@ -1,0 +1,23 @@
+[package]
+name = "image-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1.12.2"
+futures = "0.3.34"
+moka = { version = "0.12.16", features = ["sync"] }
+reqwest = "0.13.5"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["sync", "rt"] }
+
+sha2 = "0.11"
+tempfile = "3"
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "time"] }
+wiremock = "0.6.5"
+
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["jpeg", "png", "webp", "gif"]

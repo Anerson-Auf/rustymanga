@@ -1,0 +1,170 @@
+use crate::mangalib::MangaLibSource;
+use application::ports::{MangaSource, SourceResult};
+const TEST_MANGA: &str = "5757--yeonae-hyeokmyeong";
+
+#[tokio::test]
+async fn get_chapters() -> SourceResult<()> {
+    let source = MangaLibSource::new()?;
+    let chapters = source.get_chapters(TEST_MANGA).await?;
+
+    assert!(!chapters.is_empty());
+
+    dbg!(chapters.len());
+    dbg!(chapters.get(5));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_info() -> SourceResult<()> {
+    let source = MangaLibSource::new()?;
+    let info = source.get_info(TEST_MANGA).await?;
+
+    assert!(!info.title.is_empty());
+    assert_eq!(info.id.external_id, TEST_MANGA);
+
+    dbg!(&info);
+
+    Ok(())
+}
+#[tokio::test]
+async fn get_chapter_pages_success() {
+    use application::ports::MangaSource;
+    use domain::{Chapter, MangaId, Translation};
+
+    let source = MangaLibSource::new().unwrap();
+
+    let translation = Translation {
+        team: None,
+        locked: false,
+        external_id: "4667".into(),
+    };
+
+    let chapter = Chapter {
+        manga_id: MangaId {
+            source: source.id(),
+            external_id: "7965--chainsaw-man".into(),
+        },
+        external_id: "223269".into(),
+        number: "1".into(),
+        volume: Some("1".into()),
+        title: None,
+        translations: vec![Translation {
+            team: None,
+            locked: false,
+            external_id: "4667".into(),
+        }],
+    };
+
+    let pages = source.get_pages(&chapter, &translation).await.unwrap();
+
+    assert!(!pages.is_empty());
+
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(page.index, index as u32);
+        assert!(page.image_url.starts_with("https://"));
+        assert!(page.width.unwrap_or_default() > 0);
+        assert!(page.height.unwrap_or_default() > 0);
+    }
+
+    println!("Total pages: {}", pages.len());
+    println!("First page: {:#?}", pages.first());
+    let response = reqwest::Client::new()
+        .get(&pages[0].image_url)
+        .header("Referer", "https://mangalib.me/")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+
+    assert!(content_type.starts_with("image/"));
+
+    let bytes = response.bytes().await.unwrap();
+
+    assert!(!bytes.is_empty());
+
+    println!("Downloaded image: {} bytes", bytes.len());
+}
+#[tokio::test]
+async fn search_success() {
+    use application::ports::MangaSource;
+
+    let source = MangaLibSource::new().unwrap();
+
+    let page = source.search("chainsaw", 1).await.unwrap();
+
+    assert!(!page.results.is_empty());
+    assert_eq!(page.page, 1);
+
+    assert!(
+        page.results
+            .iter()
+            .any(|item| { item.id.external_id == "7965--chainsaw-man" })
+    );
+
+    println!("Results: {}", page.results.len());
+    println!("Has next: {}", page.has_next);
+    println!("First result: {:#?}", page.results.first());
+}
+
+#[tokio::test]
+async fn search_invalid_page() {
+    use application::ports::MangaSource;
+
+    let source = MangaLibSource::new().unwrap();
+
+    assert!(source.search("chainsaw", 0).await.is_err());
+}
+#[tokio::test]
+#[ignore = "uses live MangaLib API"]
+async fn unbranched_and_tag_catalog() -> SourceResult<()> {
+    let src = MangaLibSource::new()?;
+    let list = src.get_chapters("34466--jeonjijeog-dogja-sijeom_").await?;
+    let first = list.iter().find(|c| c.number == "1").unwrap();
+    let pages = src.get_pages(first, &first.translations[0]).await?;
+    assert!(!pages.is_empty());
+    let results = src.catalog(&["Демоны".into()], 1).await?;
+    assert!(!results.results.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "live MangaLib API"]
+async fn contributor_catalog() -> SourceResult<()> {
+    use domain::manga::Role;
+    let site = MangaLibSource::new()?;
+    let info = site.get_info("195--naruto").await?;
+    for (role, id) in [
+        (Role::AuthorArtist, 74904),
+        (Role::Publisher, 165),
+        (Role::Team, 9),
+    ] {
+        let link = info
+            .credits
+            .iter()
+            .find(|c| c.role == role && c.id == id)
+            .unwrap();
+        let q = application::catalog::Query {
+            credit: Some((site.id(), link.clone())),
+            ..Default::default()
+        };
+        let page = q.fetch(&site, &Default::default(), 1).await?;
+        assert!(page.results.iter().any(|item| item.id == info.id));
+        assert!(
+            !page
+                .results
+                .iter()
+                .any(|item| item.id.external_id.starts_with("29916--"))
+        );
+        assert!(!q.supported(&MangaLibSource::slashlib()?, &Default::default()));
+    }
+    Ok(())
+}

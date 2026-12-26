@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "RustyManga",
+  "version": "1.0.0",
+  "description": "Передать открытую главу в RustyManga по нажатию.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu8/MZpX7ew1Im+QnJk4IysJoaJwCtNlE9L8/NfVI/wuT3rWiS2mKgrlx5kIHqX5qDHqhL4x1PUTohIBJcA5OLphAQ7HZ59wUwqVdPREaT9TMfLmxF88eUZT2eahDK3aHY9wxAFKMnH6bWlucUjnFgOHQVPXvCmubaJ4AEWlQnK5O0TSykvw+u9xlBkageV45/PzSB6fGt+b8JCF+NBXNYyz9AEflcsmSKZ/6X9AxdzboDyrTUIDruijr7Q/ypOyKsanscIZcknCaVE10BDaJdVcCrx4+YclyM7FCB5pUBbvMMbbs30Kwd4dyVfDcREkqN4S+wdRZPE2DWHYVV3FJCQIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "Открыть в RustyManga",
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

@@ -1,0 +1,278 @@
+use super::*;
+use application::library::SavedTab;
+
+#[derive(Clone)]
+pub(super) struct DragTab {
+    pub id: usize,
+    pub title: String,
+}
+impl Render for DragTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(166.))
+            .truncate()
+            .rounded_md()
+            .p_2()
+            .bg(rgb(RAISED))
+            .text_color(rgb(TXT))
+            .child(self.title.clone())
+    }
+}
+pub(crate) enum Menu {
+    Commands,
+    Tab(usize, Point<Pixels>),
+    Work(SearchResult, Point<Pixels>),
+}
+impl Shell {
+    pub fn capture_tabs(&self) -> Vec<SavedTab> {
+        self.tabs
+            .iter()
+            .filter(|t| t.archive.is_none())
+            .take(40)
+            .map(|t| SavedTab {
+                item: t.seed.clone(),
+                pinned: t.fixed,
+                reading: t.reading.is_some() || t.reopen,
+            })
+            .collect()
+    }
+    pub fn restore_tabs(&mut self) {
+        for item in self.library.collection.tabs.clone() {
+            if self.registry.get(&item.item.id.source).is_none()
+                || self.tabs.iter().any(|t| t.seed.id == item.item.id)
+            {
+                continue;
+            }
+            self.serial += 1;
+            self.tabs.push(Tab {
+                id: self.serial,
+                seed: item.item,
+                book: None,
+                discovering: false,
+                info: None,
+                all_credits: false,
+                archive: None,
+                chapter: 0,
+                reading: None,
+                page: 0,
+                preferred: None,
+                jump: None,
+                private: false,
+                denied: None,
+                error: None,
+                busy: false,
+                rev: 0,
+                _info_job: None,
+                discovery_job: None,
+                load: None,
+                scroll: UniformListScrollHandle::new(),
+                viewport: ScrollHandle::new(),
+                y: 0.,
+                x: 0.,
+                fixed: item.pinned,
+                suspended: true,
+                reopen: item.reading,
+            })
+        }
+    }
+    pub fn resume_tab(&mut self, id: usize, cx: &mut Cx) -> bool {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id && t.suspended) else {
+            return false;
+        };
+        let old = self.tabs.remove(i);
+        self.open(old.seed, cx);
+        if let Some(mut tab) = self.tabs.pop() {
+            tab.fixed = old.fixed;
+            if old.reopen {
+                tab.jump = self.library.find(&tab.seed.id).cloned();
+            }
+            self.tabs.insert(i, tab)
+        }
+        self.persist(cx);
+        true
+    }
+    pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Cx) {
+        let Some(a) = self.tabs.iter().position(|t| t.id == from) else {
+            return;
+        };
+        let Some(b) = self.tabs.iter().position(|t| t.id == to) else {
+            return;
+        };
+        if self.tabs[a].fixed == self.tabs[b].fixed {
+            let tab = self.tabs.remove(a);
+            self.tabs.insert(b, tab);
+            self.persist(cx)
+        }
+    }
+    pub(super) fn menu_view(&self, menu: &Menu, size: Size<Pixels>, cx: &mut Cx) -> Stateful<Div> {
+        let width = 294.;
+        let pos = match menu {
+            Menu::Commands => point(px((f32::from(size.width) - width) * 0.5), px(80.)),
+            Menu::Work(_, pos) | Menu::Tab(_, pos) => *pos,
+        };
+        let height = if matches!(menu, Menu::Commands) {
+            405.
+        } else {
+            205.
+        };
+        let left = f32::from(pos.x).clamp(8., (f32::from(size.width) - width - 8.).max(8.));
+        let top = f32::from(pos.y).clamp(8., (f32::from(size.height) - height - 8.).max(8.));
+        let mut panel = col()
+            .id("context-menu")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .max_h(px(height))
+            .overflow_y_scroll()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(rgb(RAISED))
+            .rounded_xl()
+            .shadow_lg()
+            .p_2()
+            .gap_1()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.notify()
+            }));
+        match menu {
+            Menu::Commands => {
+                panel = panel.child(label("Быстрый переход   ·   Ctrl K").mx_2().my_1());
+                for (i, (name, section)) in [
+                    ("Обзор", Section::Home),
+                    ("Каталог", Section::Catalog),
+                    ("Библиотека", Section::Library),
+                    ("Новые главы", Section::News),
+                    ("Для вас", Section::Picks),
+                    ("История", Section::History),
+                    ("Закладки", Section::Pins),
+                    ("Загрузки", Section::Downloads),
+                    ("Источники", Section::Sources),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    panel = panel.child(btn(("cmd", i), name, false).justify_start().on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.menu = None;
+                            s.switch(section, cx)
+                        }),
+                    ))
+                }
+                panel = panel.child(
+                    btn("open-archive", "Открыть архив…", false)
+                        .justify_start()
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.menu = None;
+                            s.choose_local(false, cx)
+                        })),
+                )
+            }
+            Menu::Tab(id, _) => {
+                let id = *id;
+                if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+                    panel = panel
+                        .child(label(t.seed.title.clone()).mx_2())
+                        .child(
+                            btn(
+                                "fix",
+                                if t.fixed {
+                                    "Открепить"
+                                } else {
+                                    "Закрепить"
+                                },
+                                false,
+                            )
+                            .justify_start()
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    s.menu = None;
+                                    if let Some(t) = s.tab_mut(id) {
+                                        t.fixed = !t.fixed
+                                    }
+                                    s.tabs.sort_by_key(|t| !t.fixed);
+                                    s.persist(cx)
+                                },
+                            )),
+                        )
+                        .child(
+                            btn("close-others", "Закрыть другие незакреплённые", false)
+                                .justify_start()
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.menu = None;
+                                    s.tabs.retain(|t| t.fixed || t.id == id);
+                                    s.activate(id, cx)
+                                })),
+                        )
+                        .child(
+                            btn("close-tab", "Закрыть вкладку", false)
+                                .justify_start()
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.menu = None;
+                                    s.close(id, cx)
+                                })),
+                        );
+                }
+            }
+            Menu::Work(item, _) => {
+                let item = item.clone();
+                let open = item.clone();
+                let watch = item.clone();
+                let subscribed = self.library.work(&item.id).is_some_and(|w| w.watch);
+                panel = panel
+                    .child(label(item.title.clone()).mx_2())
+                    .child(
+                        btn("open-work", "Открыть во вкладке", false)
+                            .justify_start()
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.menu = None;
+                                s.open(open.clone(), cx)
+                            })),
+                    )
+                    .child(btn("plan-work", "В планы", false).justify_start().on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.menu = None;
+                            s.library.work_mut(&item).status =
+                                application::library::Status::Planned;
+                            s.rebuild_list();
+                            s.persist(cx)
+                        }),
+                    ))
+                    .child(
+                        btn(
+                            "watch-work",
+                            if subscribed {
+                                "Перестать следить"
+                            } else {
+                                "Следить за главами"
+                            },
+                            false,
+                        )
+                        .justify_start()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.menu = None;
+                            s.library.work_mut(&watch).watch = !subscribed;
+                            s.rebuild_list();
+                            s.persist(cx)
+                        })),
+                    )
+            }
+        }
+        panel
+    }
+}
+
+pub(crate) fn make_background(img: &image::RgbaImage) -> (Texture, u32) {
+    let small = image::imageops::thumbnail(img, 36, 48);
+    let bg = image::imageops::blur(&small, 4.);
+    let mut rgb = [0u32; 3];
+    for p in small.pixels() {
+        for (n, v) in rgb.iter_mut().zip(p.0) {
+            *n += v as u32
+        }
+    }
+    let [r, g, b] = rgb.map(|n| 125 + n / (36 * 48 * 2));
+    (texture(bg), r << 16 | g << 8 | b)
+}

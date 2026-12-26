@@ -1,0 +1,7 @@
+/target/
+/.cargo/config.toml
+*.log
+*.p12
+*.jks
+*.keystore
+*.dpapi
