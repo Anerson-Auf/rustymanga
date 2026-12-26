@@ -291,10 +291,19 @@ impl Shell {
             .filter(|_| self.section == Section::Catalog)
             .map_or_else(
                 || heading.to_string(),
-                |seed| format!("Ещё как «{}»", seed.title),
+                |prior| format!("Ещё как «{}»", prior.seed.title),
             );
         let mut status = row().justify_between().child(
             row()
+                .when(
+                    self.section == Section::Catalog && self.landing.similar.is_some(),
+                    |b| {
+                        b.child(
+                            btn("return-search", "← Назад", false)
+                                .on_click(cx.listener(|s, _, w, cx| s.leave_similar(w, cx))),
+                        )
+                    },
+                )
                 .child(
                     div()
                         .text_size(px(21.))
@@ -508,7 +517,7 @@ impl Shell {
                                 b.child(
                                     label(note)
                                         .min_w_0()
-                                        .flex_1()
+                                        .ml_auto()
                                         .text_right()
                                         .id(("versions", i))
                                         .aria_label("Выбрать перевод")
@@ -516,9 +525,6 @@ impl Shell {
                                         .py_2()
                                         .text_color(rgb(0xaccaff))
                                         .hover(|b| b.underline())
-                                        .tooltip(|w, cx| {
-                                            Tooltip::new("Выбрать перевод").build(w, cx)
-                                        })
                                         .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                                             cx.stop_propagation();
                                             s.menu = Some(tabs::Menu::Versions(
@@ -1231,8 +1237,7 @@ impl Shell {
                                 .bg(rgb(0x233555))
                                 .text_color(rgb(0xbbd8ff))
                                 .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.find_facets(facets.clone(), w, cx);
-                                    s.landing.similar = Some(seed.clone());
+                                    s.similar_to(seed.clone(), facets.clone(), w, cx);
                                 })),
                         )
                         .child(label(reason).min_w_0().max_w_full()),
@@ -1385,6 +1390,7 @@ impl Shell {
                     .take(if expanded { terms.len() } else { limit })
                     .enumerate()
                 {
+                    let seed = t.seed.clone();
                     let facet = Facet {
                         kind,
                         name: name.clone(),
@@ -1400,12 +1406,7 @@ impl Shell {
                             .max_w_full()
                             .overflow_hidden()
                             .on_click(cx.listener(move |s, _, w, cx| {
-                                s.input.update(cx, |v, cx| v.set_value("", w, cx));
-                                s.picker.applied = vec![FacetFilter {
-                                    facet: facet.clone(),
-                                    excluded: false,
-                                }];
-                                s.search(String::new(), 1, cx);
+                                s.similar_to(seed.clone(), vec![facet.clone()], w, cx);
                             })),
                     );
                 }
@@ -1582,6 +1583,13 @@ impl Render for Shell {
                         cx.notify()
                     }
                     "escape" if s.auto.take().is_some() => cx.notify(),
+                    "escape"
+                        if s.active.is_none()
+                            && s.section == Section::Catalog
+                            && s.landing.similar.is_some() =>
+                    {
+                        s.leave_similar(w, cx)
+                    }
                     "=" | "+" if ctrl => s.zoom(1, cx),
                     "-" if ctrl => s.zoom(-1, cx),
                     "0" if ctrl => s.zoom(0, cx),

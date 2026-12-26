@@ -95,12 +95,95 @@ fn manga_link(raw: &str) -> Option<MangaId> {
     })
 }
 
+// Keep one return point, even when following several recommendations in a row.
+// Move the existing catalog data here, retaining no rendered covers or page textures.
+pub(crate) struct Similar {
+    pub seed: SearchResult,
+    section: Section,
+    query: String,
+    text: String,
+    sort: Sort,
+    facets: Vec<FacetFilter>,
+    credit: Option<(SourceId, domain::manga::Credit)>,
+    scroll: ScrollHandle,
+    offset: usize,
+    batch: u32,
+    more: bool,
+    pending: bool,
+    failed: Vec<String>,
+    raw: Vec<SearchResult>,
+}
 impl Shell {
+    pub(super) fn similar_to(
+        &mut self,
+        seed: SearchResult,
+        facets: Vec<Facet>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let prior = if let Some(mut prior) = self.landing.similar.take() {
+            prior.seed = seed;
+            prior
+        } else {
+            Similar {
+                seed,
+                section: self.section,
+                query: self.query.clone(),
+                text: self.input.read(cx).value().to_string(),
+                sort: self.library.filters.sort,
+                facets: std::mem::take(&mut self.picker.applied),
+                credit: self.credit.take(),
+                scroll: std::mem::take(&mut self.landing.catalog_scroll),
+                offset: self.offset,
+                batch: self.batch,
+                more: self.more,
+                pending: self.pending > 0,
+                failed: std::mem::take(&mut self.failed),
+                raw: std::mem::take(&mut self.editions.raw),
+            }
+        };
+        self.find_facets(facets, w, cx);
+        self.landing.similar = Some(prior);
+    }
+    pub(super) fn leave_similar(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(mut prior) = self.landing.similar.take() else {
+            return;
+        };
+        self.queries.clear();
+        self.search_id += 1;
+        self.pending = 0;
+        self.query = prior.query;
+        self.input
+            .update(cx, |field, cx| field.set_value(prior.text, w, cx));
+        w.focus(&self.focus, cx);
+        self.credit = prior.credit;
+        self.library.filters.sort = prior.sort;
+        self.picker.applied = prior.facets;
+        self.editions.reset();
+        prior.raw.retain(|t| self.allowed(t));
+        self.editions.append(prior.raw);
+        self.regroup();
+        self.failed = prior.failed;
+        self.batch = prior.batch;
+        self.more = prior.more;
+        self.section = prior.section;
+        self.rebuild_list();
+        self.offset = prior
+            .offset
+            .min(self.count().saturating_sub(1) / self.per_page * self.per_page);
+        if prior.pending && self.section == Section::Catalog {
+            self.search_current(self.query.clone(), self.batch, cx);
+        } else {
+            self.refresh_covers(cx);
+        }
+        self.landing.catalog_scroll = prior.scroll;
+        self.persist(cx);
+    }
     pub fn regroup(&mut self) {
         self.results.clear();
         self.editions.grouped.clear();
         for group in self.library.group_results(&self.editions.raw) {
-            if let Some(seed) = &self.landing.similar
+            if let Some(Similar { seed, .. }) = &self.landing.similar
                 && group.iter().any(|entry| {
                     entry.id == seed.id
                         || normalized(&entry.title) == normalized(&seed.title)

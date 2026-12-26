@@ -180,10 +180,22 @@ impl Shell {
             | Menu::Work(_, pos)
             | Menu::Tab(_, pos) => *pos,
         };
-        let height: f32 = if matches!(menu, Menu::Commands | Menu::Home(_)) {
-            430.
-        } else {
-            235.
+        let height: f32 = match menu {
+            Menu::Commands | Menu::Home(_) => 430.,
+            Menu::Versions(_, anchor, _) => self
+                .tab()
+                .and_then(|t| {
+                    let book = t.book.as_ref()?;
+                    let (i, _) = book.locate(anchor)?;
+                    let choices = &book.chapters[i].editions;
+                    let logins = choices
+                        .iter()
+                        .filter(|v| t.denied.is_some() || v.translation.locked)
+                        .count();
+                    Some((52. + choices.len() as f32 * 62. + logins as f32 * 36.).min(460.))
+                })
+                .unwrap_or(235.),
+            _ => 235.,
         };
         let height = height.min((f32::from(size.height) - 16.).max(40.));
         let left = f32::from(pos.x).clamp(8., (f32::from(size.width) - width - 8.).max(8.));
