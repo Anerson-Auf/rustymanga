@@ -128,44 +128,49 @@ internal fun FreshShelf(m: MangaModel, fresh: List<WorkInfo>) {
     }
 }
 
+internal enum class Mood(val label: String, val hint: String) {
+    Evening("На вечер", "От 1 до 30 доступных глав"),
+    LongRead("Надолго", "От 100 доступных глав"),
+    Finished("Завершённые", "Завершены на сайте"),
+    Light("Лёгкое чтение", "Жанр · Комедия"),
+    Dark("Мрачное фэнтези", "Жанры · Фэнтези и Ужасы");
+
+    val byInfo get() = this != Evening && this != LongRead
+
+    fun matches(count: Int?, info: MangaModel.Category?): Boolean = when (this) {
+        Evening -> (count ?: 0) in 1..30
+        LongRead -> (count ?: 0) >= 100
+        Finished -> info?.completed == true
+        Light -> info?.genres?.contains("комедия") == true
+        Dark -> info?.genres?.containsAll(listOf("фэнтези", "ужасы")) == true
+    }
+}
+
 @Composable
 internal fun MoodShelf(m: MangaModel) {
-    var range by rememberSaveable { mutableIntStateOf(0) }
-    val labels = listOf("На вечер", "Надолго", "Завершённые", "Лёгкое чтение", "Мрачное фэнтези")
-    val byInfo = range >= 2
-    val notes = listOf("От 1 до 30 доступных глав", "От 100 доступных глав", "Завершены на сайте",
-        "Жанр · Комедия", "Жанры · Фэнтези и Ужасы")
-    val books = remember(m.lengths, m.featured, range, m.categories) {
-        m.featured.filter {
-            val tags = m.categories[it.key]
-            when (range) {
-                0 -> (m.lengths[it.key] ?: 0) in 1..30
-                1 -> (m.lengths[it.key] ?: 0) >= 100
-                2 -> tags?.completed == true
-                3 -> tags?.genres?.contains("комедия") == true
-                else -> tags?.genres?.containsAll(listOf("фэнтези", "ужасы")) == true
-            }
-        }
+    var mood by rememberSaveable { mutableStateOf(Mood.Evening) }
+    val books = remember(m.lengths, m.featured, mood, m.categories) {
+        m.featured.filter { mood.matches(m.lengths[it.key], m.categories[it.key]) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Heading("По настроению")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            labels.forEachIndexed { index, text ->
-                FilterChip(range == index, { range = index }, { Text(text) })
+            Mood.entries.forEach { option ->
+                FilterChip(mood == option, { mood = option }, { Text(option.label) })
             }
         }
-        Caption(notes[range], lines = 2)
+        Caption(mood.hint, lines = 2)
         if (books.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(books, key = { it.key }) { title ->
                 Column(Modifier.width(m.density.size.dp)) {
                     Tile(title) { m.book(title) }
-                    if (!byInfo) Caption("Глав · ${m.lengths[title.key]}")
+                    if (!mood.byInfo) Caption("Глав · ${m.lengths[title.key]}")
                 }
             }
         }
         when {
             m.measuring -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            m.canMeasure(byInfo) -> TextButton({ m.measureBooks(byInfo) }) { Text(if (books.isEmpty()) "Подобрать" else "Подобрать ещё") }
+            m.canMeasure(mood.byInfo) -> TextButton({ m.measureBooks(mood.byInfo) }) { Text(if (books.isEmpty()) "Подобрать" else "Подобрать ещё") }
             books.isEmpty() && !m.searching -> Caption("В этой подборке нет подходящих работ.", lines = 2)
         }
     }
