@@ -177,6 +177,7 @@ impl Shell {
         }
     }
     pub fn switch(&mut self, section: Section, cx: &mut Cx) {
+        self.editions.cancel();
         self.suggest = false;
         self.panels = false;
         if section == Section::Catalog && self.results.is_empty() && self.pending == 0 {
@@ -207,6 +208,7 @@ impl Shell {
         self.persist(cx);
         self.queries.clear();
         self.search_id += 1;
+        self.editions.reset();
         self.results.clear();
         self.pending = 0;
         self.offset = 0;

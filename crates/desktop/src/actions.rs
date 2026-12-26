@@ -39,6 +39,7 @@ impl Shell {
         self.query = q.trim().to_owned();
         self.batch = batch;
         if batch == 1 {
+            self.editions.reset();
             self.results.clear();
             self.offset = 0
         }
@@ -71,11 +72,8 @@ impl Shell {
                     let old_count = s.results.len();
                     if let Ok(page) = page {
                         s.more |= page.has_next;
-                        for item in page.results {
-                            if !s.results.iter().any(|i| i.id == item.id) {
-                                s.results.push(item)
-                            }
-                        }
+                        s.editions.append(page.results);
+                        s.regroup();
                     } else {
                         s.failed.push(if matches!(page, Err(true)) {
                             format!("{name} · лимит запросов")
@@ -156,6 +154,10 @@ impl Shell {
         let id = self.serial;
         let registry = self.registry.clone();
         let selected = seed.clone();
+        self.library.link_existing(&seed);
+        let plan = self
+            .library
+            .edition_plan(&seed.id, self.editions.ids(&seed.id));
         let Some(source) = registry.get(&seed.id.source) else {
             self.switch(Section::Downloads, cx);
             return;
@@ -201,7 +203,7 @@ impl Shell {
         let chapters = self.run(
             cx,
             async move {
-                discover(registry, &selected, |book| {
+                collect_sources(registry, &selected, None, &plan, |book| {
                     let _ = tx.send(Some(Arc::new(book)));
                 })
                 .await
@@ -212,8 +214,12 @@ impl Shell {
                 s.jump_to_pin(id, cx)
             },
         );
-        self.library.link_existing(&seed);
         let mark = self.library.find(&seed.id);
+        let preferred = self
+            .library
+            .work(&seed.id)
+            .and_then(|w| w.priority.clone())
+            .or_else(|| mark.and_then(|m| m.preferred.clone()));
         self.tabs.push(Tab {
             id,
             seed,
@@ -231,7 +237,7 @@ impl Shell {
             jump: None,
             private: false,
             denied: None,
-            preferred: mark.and_then(|m| m.preferred.clone()),
+            preferred,
             error: None,
             busy: false,
             rev: 0,
@@ -258,9 +264,12 @@ impl Shell {
         }
         t.discovering = true;
         let seed = t.seed.clone();
+        let plan = self
+            .library
+            .edition_plan(&seed.id, self.editions.ids(&seed.id));
         let job = self.run(
             cx,
-            async move { retry_sources(registry, &seed, prior).await },
+            async move { collect_sources(registry, &seed, Some(prior), &plan, |_| {}).await },
             move |s, book, cx| {
                 s.install(id, Arc::new(book), false);
                 s.persist(cx);
@@ -315,6 +324,7 @@ impl Shell {
     }
     pub fn activate(&mut self, id: usize, cx: &mut Cx) {
         self.menu = None;
+        self.editions.cancel();
         if self.resume_tab(id, cx) {
             return;
         }
@@ -586,6 +596,7 @@ impl Shell {
         cx.notify()
     }
     pub fn back(&mut self, cx: &mut Cx) {
+        self.editions.cancel();
         if let Some(id) = self.active {
             if self.tab().is_some_and(|t| t.archive.is_some()) {
                 self.close(id, cx);

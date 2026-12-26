@@ -1,6 +1,8 @@
 mod identity;
 use crate::reader::{Book, Library, known_kind};
 use domain::{MangaId, SearchResult};
+pub use identity::EditionPlan;
+pub(crate) use identity::compatible;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -82,6 +84,10 @@ pub struct Work {
     pub item: SearchResult,
     #[serde(default)]
     pub aliases: Vec<MangaId>,
+    #[serde(default)]
+    pub excluded: Vec<MangaId>,
+    #[serde(default)]
+    pub priority: Option<crate::reader::Preference>,
     #[serde(default)]
     pub status: Status,
     #[serde(default)]
@@ -280,6 +286,8 @@ impl Library {
                 uid: uuid::Uuid::new_v4().to_string(),
                 item: item.clone(),
                 aliases: vec![],
+                excluded: vec![],
+                priority: None,
                 status: Status::None,
                 folders: vec![],
                 watch: false,

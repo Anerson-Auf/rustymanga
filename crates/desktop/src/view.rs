@@ -1,6 +1,7 @@
 use super::*;
 mod connections;
 mod discovery;
+pub(crate) mod editions;
 pub(crate) mod library;
 mod offline;
 pub(crate) mod reader;
@@ -1140,7 +1141,9 @@ impl Shell {
             }
             info = info.child(sites);
         }
-        info = info.child(self.library_edit(t, cx));
+        info = info
+            .child(self.edition_panel(t, cx))
+            .child(self.library_edit(t, cx));
         if let Some(details) = &t.info {
             if !details.credits.is_empty() {
                 let id = t.id;
@@ -1304,6 +1307,13 @@ impl Render for Shell {
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let key = e.keystroke.key.as_str();
                 let ctrl = e.keystroke.modifiers.control;
+                if key == "escape" && s.editions.tab.take().is_some() {
+                    s.editions.cancel();
+                    w.focus(&s.focus, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if key == "escape" && s.menu.take().is_some() {
                     cx.notify();
                     cx.stop_propagation();

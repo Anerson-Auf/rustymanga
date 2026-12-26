@@ -306,6 +306,13 @@ impl Shell {
         ) {
             mark.map(|m| format!("Гл. {} · стр. {}", m.number, m.page + 1))
                 .unwrap_or_default()
+        } else if self.section == Section::Catalog && self.editions.ids(&item.id).len() > 1 {
+            let count = self.editions.ids(&item.id).len();
+            format!(
+                "{} · {}",
+                meta(&item),
+                quantity(count, ["источник", "источника", "источников"])
+            )
         } else if self.section == Section::Home {
             meta(&item)
         } else {

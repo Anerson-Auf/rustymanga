@@ -288,6 +288,48 @@ mod tests {
     }
 
     #[test]
+    fn source_decisions_survive_restart_and_search() {
+        let mut library = edition("a", "first", "17", 10);
+        let seed = library.history[0].item();
+        let other = edition("b", "second", "18", 30).history[0].item();
+        let mut conflicting = other.clone();
+        conflicting.id.external_id = "different".into();
+        assert_eq!(
+            library
+                .group_results(&[seed.clone(), other.clone(), conflicting])
+                .len(),
+            3
+        );
+        let mut rows = [seed.clone(), other.clone()];
+        assert_eq!(library.group_results(&rows).len(), 1);
+        rows[1].title = "Другое название".into();
+        assert_eq!(library.group_results(&rows).len(), 2);
+        library.attach(&seed, &other.id).unwrap();
+        assert_eq!(library.group_results(&rows).len(), 1);
+        library.work_mut(&seed).priority = Some(crate::reader::Preference {
+            source: other.id.source.clone(),
+            team: None,
+            branch: String::new(),
+        });
+        assert!(library.detach(&seed, &other.id));
+        library.work_mut(&other);
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut db, _) = Store::open(tmp.path()).unwrap();
+        db.save(library).unwrap();
+        drop(db);
+        let (_, mut copy) = Store::open(tmp.path()).unwrap();
+        assert_eq!(copy.collection.works.len(), 2);
+        assert!(copy.work(&seed.id).unwrap().priority.is_none());
+        assert_eq!(copy.group_results(&[seed.clone(), other.clone()]).len(), 2);
+        let plan = copy.edition_plan(&other.id, std::slice::from_ref(&seed.id));
+        assert!(plan.excluded.contains(&seed.id));
+        assert!(!plan.direct.contains(&seed.id));
+        copy.attach(&seed, &other.id).unwrap();
+        assert_eq!(copy.collection.works.len(), 1);
+        assert_eq!(copy.edition_plan(&seed.id, &[]).direct.len(), 2);
+    }
+
+    #[test]
     fn migrate_once_and_keep_portable_backups() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("library.json");

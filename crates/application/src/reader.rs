@@ -62,7 +62,7 @@ async fn match_title(
     let mut exact = page
         .results
         .into_iter()
-        .filter(|item| equivalent(seed, item));
+        .filter(|item| equivalent(seed, item) && crate::library::compatible(seed, item));
     let item = exact.next();
     Ok(item.filter(|_| exact.next().is_none()).map(|item| item.id))
 }
@@ -74,7 +74,35 @@ pub struct Book {
     pub source_counts: Vec<(SourceId, usize)>,
 }
 
+#[derive(Default)]
+pub struct Coverage<'a> {
+    pub first: Option<&'a str>,
+    pub last: Option<&'a str>,
+    pub total: usize,
+    pub available: usize,
+}
+
 impl Book {
+    pub fn coverage(&self, id: &MangaId) -> Coverage<'_> {
+        let mut summary = Coverage::default();
+        for row in &self.chapters {
+            let mut versions = row
+                .editions
+                .iter()
+                .filter(|v| &v.chapter.manga_id == id)
+                .peekable();
+            if versions.peek().is_none() {
+                continue;
+            }
+            summary.first.get_or_insert(&row.number);
+            summary.last = Some(&row.number);
+            summary.total += 1;
+            if versions.any(|e| !e.translation.locked) {
+                summary.available += 1;
+            }
+        }
+        summary
+    }
     pub fn locate(&self, version: &Edition) -> Option<(usize, usize)> {
         self.chapters.iter().enumerate().find_map(|(row, entry)| {
             entry
@@ -94,7 +122,7 @@ pub async fn discover(
     seed: &SearchResult,
     preview: impl Fn(Book) + Sync,
 ) -> Book {
-    collect_sources(sources, seed, None, preview).await
+    collect_sources(sources, seed, None, &Default::default(), preview).await
 }
 
 pub async fn retry_sources(
@@ -102,13 +130,14 @@ pub async fn retry_sources(
     seed: &SearchResult,
     previous: Arc<Book>,
 ) -> Book {
-    collect_sources(sources, seed, Some(previous), |_| {}).await
+    collect_sources(sources, seed, Some(previous), &Default::default(), |_| {}).await
 }
 
-async fn collect_sources(
+pub async fn collect_sources(
     sources: Arc<SourceRegistry>,
     seed: &SearchResult,
     previous: Option<Arc<Book>>,
+    plan: &crate::library::EditionPlan,
     preview: impl Fn(Book) + Sync,
 ) -> Book {
     let mut providers: Vec<_> = sources
@@ -127,9 +156,12 @@ async fn collect_sources(
         .map(|(rank, source)| async move {
             let id = source.id();
             let result = timeout(Duration::from_secs(18), async {
-                let manga =
-                    timeout(Duration::from_secs(10), match_title(source.as_ref(), seed)).await??;
-                match manga {
+                let manga = if let Some(known) = plan.direct.iter().find(|m| m.source == id) {
+                    Some(known.clone())
+                } else {
+                    timeout(Duration::from_secs(10), match_title(source.as_ref(), seed)).await??
+                };
+                match manga.filter(|m| !plan.excluded.contains(m)) {
                     Some(manga) => source.get_chapters(&manga.external_id).await,
                     None => Ok(Vec::new()),
                 }
@@ -264,10 +296,12 @@ impl Entry {
                     0
                 } else if key.source == p.source && key.team.is_some() && key.team == p.team {
                     1
-                } else if key.source == p.source {
+                } else if key.team.is_some() && key.team == p.team {
                     2
-                } else {
+                } else if key.source == p.source {
                     3
+                } else {
+                    4
                 }
             })
         }
@@ -579,6 +613,36 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn coverage_counts_unique_rows_and_prefers_selected_team() {
+        let mut a = row("a", "1", "1", false);
+        a.translations.push(a.translations[0].clone());
+        let id = a.manga_id.clone();
+        let book = Book {
+            chapters: merge(vec![
+                a,
+                row("a", "2", "1", true),
+                row("b", "1", "1", false),
+                row("b", "2", "1", false),
+            ]),
+            ..Default::default()
+        };
+        let c = book.coverage(&id);
+        assert_eq!(
+            (c.first, c.last, c.total, c.available),
+            (Some("1"), Some("2"), 2, 1)
+        );
+        let p = Preference {
+            source: SourceId::new("b"),
+            team: Some("b".into()),
+            branch: "1".into(),
+        };
+        for chapter in &book.chapters {
+            let first = chapter.order(Some(&p))[0];
+            assert_eq!(chapter.editions[first].identity(), p);
+        }
+    }
+
     #[test]
     fn chapter_counts_ignore_duplicate_teams() {
         let mut ch = row("buff", "17", "1", false);

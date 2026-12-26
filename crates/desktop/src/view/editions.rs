@@ -1,0 +1,427 @@
+use super::*;
+use domain::MangaId;
+use std::collections::HashSet;
+
+pub(crate) struct Sources {
+    raw: Vec<SearchResult>,
+    seen: HashSet<MangaId>,
+    grouped: HashMap<MangaId, Vec<MangaId>>,
+    pub tab: Option<usize>,
+    input: Entity<InputState>,
+    job: Option<Job>,
+    message: String,
+    candidate: Option<(MangaId, String)>,
+}
+impl Sources {
+    pub fn new(window: &mut Window, cx: &mut Cx) -> Self {
+        Self {
+            raw: vec![],
+            seen: HashSet::new(),
+            grouped: HashMap::new(),
+            tab: None,
+            input: cx.new(|cx| InputState::new(window, cx).placeholder("Ссылка на произведение")),
+            job: None,
+            message: String::new(),
+            candidate: None,
+        }
+    }
+    pub fn ids(&self, id: &MangaId) -> &[MangaId] {
+        self.grouped.get(id).map_or(&[], Vec::as_slice)
+    }
+    pub fn reset(&mut self) {
+        self.raw.clear();
+        self.seen.clear();
+        self.grouped.clear();
+        self.cancel();
+    }
+    pub fn append(&mut self, rows: Vec<SearchResult>) {
+        self.raw
+            .extend(rows.into_iter().filter(|r| self.seen.insert(r.id.clone())));
+    }
+    pub fn cancel(&mut self) {
+        self.tab = None;
+        self.job = None;
+        self.candidate = None;
+        self.message.clear();
+    }
+}
+
+fn manga_link(raw: &str) -> Option<MangaId> {
+    let url = url::Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let path = url.path().trim_matches('/');
+    let parts = path.split('/').collect::<Vec<_>>();
+    let (site, slug) = match (url.host_str()?, parts.as_slice()) {
+        ("mangalib.me", ["ru", "manga", slug] | ["manga", slug] | ["ru", slug] | [slug]) => {
+            ("mangalib", *slug)
+        }
+        ("slashlib.me", ["ru", "manga", slug] | ["manga", slug] | ["ru", slug] | [slug]) => {
+            ("slashlib", *slug)
+        }
+        ("remanga.org", ["manga", slug]) => ("remanga", *slug),
+        ("mangabuff.ru", ["manga", slug]) => ("mangabuff", *slug),
+        ("readmanga.me", [slug]) => ("readmanga", *slug),
+        ("com-x.life", [slug])
+            if slug.ends_with(".html") && slug.split_once('-')?.0.parse::<u64>().is_ok() =>
+        {
+            ("com-x.life", *slug)
+        }
+        _ => return None,
+    };
+    if slug.is_empty()
+        || slug.len() > 256
+        || !slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    let external_id = match site {
+        "mangabuff" => format!("/manga/{slug}"),
+        "com-x.life" | "readmanga" => format!("/{slug}"),
+        _ => slug.to_string(),
+    };
+    Some(MangaId {
+        source: SourceId::new(site),
+        external_id,
+    })
+}
+
+impl Shell {
+    pub fn regroup(&mut self) {
+        self.results.clear();
+        self.editions.grouped.clear();
+        for group in self.library.group_results(&self.editions.raw) {
+            let item = group[0];
+            if group.len() > 1 {
+                self.editions.grouped.insert(
+                    item.id.clone(),
+                    group.iter().map(|t| t.id.clone()).collect(),
+                );
+            }
+            self.results.push(item.clone());
+        }
+    }
+
+    fn verify_link(&mut self, cx: &mut Cx) {
+        let raw = self.editions.input.read(cx).value();
+        self.editions.candidate = None;
+        self.editions.job = None;
+        let Some(id) = manga_link(&raw) else {
+            self.editions.message = "Нужна HTTPS-ссылка на карточку одного из шести сайтов".into();
+            cx.notify();
+            return;
+        };
+        let Some(site) = self.registry.get(&id.source) else {
+            return;
+        };
+        self.editions.message = "Проверяем карточку…".into();
+        self.editions.job = Some(self.run(
+            cx,
+            async move {
+                let info = site.get_info(&id.external_id).await.ok()?;
+                Some((id, info.title))
+            },
+            |s, result, _| {
+                s.editions.job = None;
+                s.editions.message = if result.is_some() {
+                    String::new()
+                } else {
+                    "Не удалось открыть карточку. Проверьте ссылку и доступ.".into()
+                };
+                s.editions.candidate = result;
+            },
+        ));
+        cx.notify();
+    }
+
+    fn refresh_editions(&mut self, cx: &mut Cx) {
+        let Some(index) = self.tabs.iter().position(|t| Some(t.id) == self.active) else {
+            return;
+        };
+        let old = self.tabs.remove(index);
+        self.regroup();
+        self.open(old.seed, cx);
+        if let Some(mut tab) = self.tabs.pop() {
+            tab.fixed = old.fixed;
+            self.editions.tab = Some(tab.id);
+            self.tab_scroll.scroll_to_item(index);
+            self.tabs.insert(index, tab);
+        }
+        self.persist(cx);
+    }
+
+    fn choose_priority(&mut self, pref: Option<Preference>, cx: &mut Cx) {
+        let Some(tab) = self.tab() else { return };
+        let seed = tab.seed.clone();
+        if let Some(book) = tab.book.clone() {
+            self.library.track(&seed, &book);
+        }
+        self.library.work_mut(&seed).priority = pref.clone();
+        for tab in &mut self.tabs {
+            if self
+                .library
+                .work(&seed.id)
+                .is_some_and(|w| w.matches(&tab.seed.id))
+            {
+                tab.preferred = pref.clone();
+            }
+        }
+        let mark_id = self.library.find(&seed.id).map(|m| m.id.clone());
+        if let Some(mark) = self
+            .library
+            .history
+            .iter_mut()
+            .find(|m| Some(&m.id) == mark_id.as_ref())
+        {
+            mark.preferred = pref;
+        }
+        self.persist(cx);
+    }
+
+    pub(super) fn edition_panel(&self, t: &Tab, cx: &mut Cx) -> Div {
+        let id = t.id;
+        let open = self.editions.tab == Some(id);
+        let mut box_ = col().gap_2().flex_shrink_0().child(
+            row().flex_wrap().child(
+                btn(
+                    "editions",
+                    if open {
+                        "Скрыть источники"
+                    } else {
+                        "Управление источниками"
+                    },
+                    open,
+                )
+                .bg(rgb(RAISED))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.editions.cancel();
+                    if !open {
+                        s.editions.tab = Some(id);
+                        s.editions.input.update(cx, |v, cx| v.set_value("", w, cx));
+                    }
+                    w.focus(&s.focus, cx);
+                    cx.notify()
+                })),
+            ),
+        );
+        if !open {
+            return box_;
+        }
+        let seed = t.seed.clone();
+        let work = self.library.work(&seed.id);
+        let selected = work.and_then(|w| w.priority.as_ref());
+        box_ = box_.bg(rgb(PANEL)).rounded_lg().p_2();
+        let mut ids = self
+            .library
+            .edition_plan(&seed.id, self.editions.ids(&seed.id))
+            .direct;
+        let mut teams = Vec::new();
+        if let Some(book) = &t.book {
+            for chapter in &book.chapters {
+                for e in &chapter.editions {
+                    let mid = &e.chapter.manga_id;
+                    if !ids.contains(mid) {
+                        ids.push(mid.clone());
+                    }
+                    if !e.translation.locked
+                        && e.translation
+                            .team
+                            .as_ref()
+                            .is_some_and(|name| !name.trim().is_empty())
+                    {
+                        let key = e.identity();
+                        if !teams
+                            .iter()
+                            .any(|p: &Preference| p.source == key.source && p.team == key.team)
+                        {
+                            teams.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        for (i, mid) in ids.into_iter().enumerate() {
+            let coverage = t
+                .book
+                .as_ref()
+                .map(|b| b.coverage(&mid))
+                .unwrap_or_default();
+            let text = match (coverage.first, coverage.last) {
+                (Some(a), Some(b)) => format!(
+                    "Гл. {a}–{b} · открыто {} из {}",
+                    coverage.available, coverage.total
+                ),
+                _ if t.discovering => "Загружаем…".to_string(),
+                _ => "Нет данных о главах".to_string(),
+            };
+            let primary = seed.id.source == mid.source;
+            let name = source(&mid.source);
+            let priority = Preference {
+                source: mid.source.clone(),
+                branch: String::new(),
+                team: None,
+            };
+            let active = selected == Some(&priority);
+            let seed = seed.clone();
+            box_ = box_.child(
+                col()
+                    .gap_1()
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .child(
+                                btn(
+                                    ("site-first", i),
+                                    format!("{}{}", if active { "✓ " } else { "" }, name),
+                                    active,
+                                )
+                                .tooltip(|w, cx| {
+                                    Tooltip::new("Использовать в первую очередь").build(w, cx)
+                                })
+                                .on_click(cx.listener(
+                                    move |s, _, _, cx| {
+                                        s.choose_priority(Some(priority.clone()), cx)
+                                    },
+                                )),
+                            )
+                            .when(!primary, |r| {
+                                r.child(btn(("detach", i), "Отделить", false).on_click(
+                                    cx.listener(move |s, _, _, cx| {
+                                        if s.library.detach(&seed, &mid) {
+                                            s.refresh_editions(cx)
+                                        }
+                                    }),
+                                ))
+                            }),
+                    )
+                    .child(label(text)),
+            );
+        }
+        let mut prefs = row().flex_wrap().gap_1().child(
+            btn("default-sources", "Авто", selected.is_none())
+                .on_click(cx.listener(|s, _, _, cx| s.choose_priority(None, cx))),
+        );
+        for (i, team) in teams.into_iter().enumerate() {
+            let active = selected.is_some_and(|p| p.source == team.source && p.team == team.team);
+            let name = format!(
+                "{}{} · {}",
+                if active { "✓ " } else { "" },
+                team.team.as_deref().unwrap_or_default(),
+                source(&team.source)
+            );
+            prefs = prefs.child(
+                btn(("team", i), name.clone(), active)
+                    .max_w_full()
+                    .truncate()
+                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+                    .on_click(
+                        cx.listener(move |s, _, _, cx| s.choose_priority(Some(team.clone()), cx)),
+                    ),
+            );
+        }
+        box_ = box_
+            .child(label("Сначала выбранный сайт или команда"))
+            .child(prefs)
+            .child(
+                row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.editions.input)),
+                    )
+                    .child(
+                        btn("lookup", "Проверить", false)
+                            .bg(rgb(RAISED))
+                            .on_click(cx.listener(|s, _, _, cx| s.verify_link(cx))),
+                    ),
+            );
+        if !self.editions.message.is_empty() {
+            box_ = box_.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child(self.editions.message.clone()),
+            );
+        }
+        if let Some((mid, title)) = &self.editions.candidate {
+            let mid = mid.clone();
+            box_ = box_
+                .child(
+                    div()
+                        .text_sm()
+                        .child(format!("{} · {title}", source(&mid.source))),
+                )
+                .child(
+                    btn("attach", "Это та же манга · связать", true)
+                        .max_w_full()
+                        .truncate()
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            if manga_link(&s.editions.input.read(cx).value()).as_ref() != Some(&mid)
+                            {
+                                s.verify_link(cx);
+                                return;
+                            }
+                            match s.library.attach(&seed, &mid) {
+                                Ok(()) => {
+                                    w.focus(&s.focus, cx);
+                                    s.refresh_editions(cx)
+                                }
+                                Err(e) => {
+                                    s.editions.message = e.into();
+                                    cx.notify()
+                                }
+                            }
+                        })),
+                );
+        }
+        box_
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::manga_link;
+    #[test]
+    fn only_known_title_links() {
+        for (link, site, id) in [
+            (
+                "https://mangalib.me/ru/manga/1--test?section=chapters",
+                "mangalib",
+                "1--test",
+            ),
+            ("https://slashlib.me/ru/1--test", "slashlib", "1--test"),
+            ("https://remanga.org/manga/test/", "remanga", "test"),
+            (
+                "https://com-x.life/123-test.html",
+                "com-x.life",
+                "/123-test.html",
+            ),
+            (
+                "https://mangabuff.ru/manga/laki-miya/",
+                "mangabuff",
+                "/manga/laki-miya",
+            ),
+            ("https://readmanga.me/test", "readmanga", "/test"),
+        ] {
+            let m = manga_link(link).unwrap();
+            assert_eq!(m.source.as_str(), site);
+            assert_eq!(m.external_id, id);
+        }
+        for link in [
+            "https://mangabuff.ru/manga/test/1/1",
+            "https://mangabuff.ru.fake/manga/test",
+            "https://a@remanga.org/manga/book",
+            "https://readmanga.me/a%2Fb",
+        ] {
+            assert!(manga_link(link).is_none());
+        }
+    }
+}

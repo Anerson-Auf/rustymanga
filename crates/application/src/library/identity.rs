@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
+pub(crate) fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
     if matches!((a.year, b.year), (Some(x), Some(y)) if x != y) {
         return false;
     }
@@ -38,7 +38,7 @@ fn union<T: Clone + Eq + std::hash::Hash>(to: &mut Vec<T>, from: &[T]) {
 }
 
 impl Work {
-    fn ids(&self) -> impl Iterator<Item = &MangaId> {
+    pub fn ids(&self) -> impl Iterator<Item = &MangaId> {
         std::iter::once(&self.item.id).chain(&self.aliases)
     }
     fn link(&mut self, id: &MangaId) {
@@ -67,6 +67,10 @@ impl Work {
             self.link(id);
         }
         self.enrich(&other.item);
+        union(&mut self.excluded, &other.excluded);
+        if self.priority.is_none() {
+            self.priority = other.priority.clone();
+        }
         self.watch |= other.watch;
         self.checked |= other.checked;
         self.completed |= other.completed;
@@ -93,7 +97,7 @@ impl Library {
         let mut candidates = works
             .iter()
             .enumerate()
-            .filter(|(_, w)| same_title(&w.item, item));
+            .filter(|(_, w)| !w.excluded.contains(&item.id) && same_title(&w.item, item));
         let (i, w) = candidates.next()?;
         if candidates.next().is_some() || w.ids().any(|id| id.source == item.id.source) {
             return None;
@@ -114,6 +118,9 @@ impl Library {
         self.work_mut(item);
         let mut collision = false;
         for id in ids {
+            if self.separated(&item.id, id) {
+                continue;
+            }
             if let Some(other) = self.work(id) {
                 if other.matches(&item.id) {
                     continue;
@@ -152,9 +159,9 @@ impl Library {
                 .iter()
                 .all(|&i| works[i].ids().all(|id| sources.insert(&id.source)))
                 && group.iter().enumerate().all(|(n, &i)| {
-                    group[..n]
-                        .iter()
-                        .all(|&j| same_title(&works[i].item, &works[j].item))
+                    group[..n].iter().all(|&j| {
+                        !works[i].excludes(&works[j]) && same_title(&works[i].item, &works[j].item)
+                    })
                 })
             {
                 links.extend(group[1..].iter().map(|&i| (group[0], i)));
@@ -232,5 +239,165 @@ impl Library {
         }
         self.history = history;
         changed
+    }
+}
+
+#[derive(Default)]
+pub struct EditionPlan {
+    pub direct: Vec<MangaId>,
+    pub excluded: Vec<MangaId>,
+}
+
+impl Work {
+    fn excludes(&self, other: &Work) -> bool {
+        self.ids().any(|id| other.excluded.contains(id))
+            || other.ids().any(|id| self.excluded.contains(id))
+    }
+}
+
+impl Library {
+    pub fn separated(&self, a: &MangaId, b: &MangaId) -> bool {
+        self.work(a).is_some_and(|w| w.excluded.contains(b))
+            || self.work(b).is_some_and(|w| w.excluded.contains(a))
+    }
+
+    pub fn edition_plan(&self, seed: &MangaId, candidates: &[MangaId]) -> EditionPlan {
+        let mut direct = vec![seed.clone()];
+        let mut excluded = vec![];
+        if let Some(w) = self.work(seed) {
+            union(&mut direct, &w.aliases);
+            if !direct.contains(&w.item.id) {
+                direct.push(w.item.id.clone());
+            }
+            excluded.clone_from(&w.excluded);
+        }
+        for w in &self.collection.works {
+            if w.excluded.iter().any(|id| direct.contains(id)) {
+                excluded.extend(w.ids().cloned());
+            }
+        }
+        for id in candidates {
+            if !direct.iter().any(|m| m.source == id.source) && !excluded.contains(id) {
+                direct.push(id.clone());
+            }
+        }
+        EditionPlan { direct, excluded }
+    }
+
+    pub fn attach(&mut self, seed: &SearchResult, id: &MangaId) -> Result<(), &'static str> {
+        if seed.id.source == id.source {
+            return Err("Выберите другой сайт");
+        }
+        let incoming = self.edition_plan(id, &[]).direct;
+        let known = self.edition_plan(&seed.id, &[]).direct;
+        if known.contains(id) {
+            return Err("Источник уже подключён");
+        }
+        if known
+            .iter()
+            .any(|a| incoming.iter().any(|b| a.source == b.source && a != b))
+        {
+            return Err("Сначала отделите другую версию с этого сайта");
+        }
+        if let Some(w) = self.collection.works.iter_mut().find(|w| w.matches(id)) {
+            Arc::make_mut(w).excluded.retain(|m| !known.contains(m));
+        }
+        let w = self.work_mut(seed);
+        w.excluded.retain(|m| !incoming.contains(m));
+        w.link(id);
+        self.reconcile();
+        Ok(())
+    }
+
+    pub fn detach(&mut self, seed: &SearchResult, id: &MangaId) -> bool {
+        if seed.id.source == id.source || self.separated(&seed.id, id) {
+            return false;
+        }
+        let w = self.work_mut(seed);
+        if w.item.id == *id {
+            w.item = seed.clone();
+            w.aliases.retain(|x| x != &seed.id);
+        }
+        w.aliases.retain(|x| x != id);
+        w.excluded.push(id.clone());
+        if w.priority.as_ref().is_some_and(|p| p.source == id.source) {
+            w.priority = None;
+        }
+        // Chapter keys from a detached translation must not generate notifications.
+        w.checked = false;
+        w.known.clear();
+        w.fresh.clear();
+        w.unread = 0;
+        true
+    }
+
+    /// Keep the first visible card stable while slower providers finish searching.
+    pub fn group_results<'a>(&self, rows: &'a [SearchResult]) -> Vec<Vec<&'a SearchResult>> {
+        let owners: HashMap<_, _> = self
+            .collection
+            .works
+            .iter()
+            .flat_map(|w| w.ids().map(move |id| (id, w.as_ref())))
+            .collect();
+        let mut groups: Vec<Vec<&SearchResult>> = Vec::new();
+        let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_work = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut counts = HashMap::new();
+        for row in rows {
+            if seen.insert(&row.id) {
+                *counts
+                    .entry((title_key(&row.title), &row.id.source))
+                    .or_insert(0usize) += 1;
+            }
+        }
+        seen.clear();
+        for row in rows {
+            if !seen.insert(&row.id) {
+                continue;
+            }
+            let key = title_key(&row.title);
+            let work = owners.get(&row.id).copied();
+            let exact = work.and_then(|w| by_work.get(&w.uid).copied());
+            let indices = by_title.entry(key.clone()).or_default();
+            let slot = exact
+                .or_else(|| {
+                    if counts[&(key.clone(), &row.id.source)] != 1 {
+                        return None;
+                    }
+                    let mut possible = indices.iter().copied().filter(|&n| {
+                        groups[n].iter().all(|other| {
+                            other.id.source != row.id.source
+                                && counts.get(&(key.clone(), &other.id.source)) == Some(&1)
+                                && equivalent(other, row)
+                                && compatible(other, row)
+                                && !work.is_some_and(|w| w.excluded.contains(&other.id))
+                                && !owners.get(&other.id).is_some_and(|w| {
+                                    w.excluded.contains(&row.id)
+                                        || w.ids()
+                                            .any(|id| id.source == row.id.source && id != &row.id)
+                                })
+                                && !work.is_some_and(|w| {
+                                    w.ids()
+                                        .any(|id| id.source == other.id.source && id != &other.id)
+                                })
+                        })
+                    });
+                    let first = possible.next()?;
+                    possible.next().is_none().then_some(first)
+                })
+                .unwrap_or_else(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+            if !indices.contains(&slot) {
+                indices.push(slot);
+            }
+            if let Some(w) = work {
+                by_work.insert(&w.uid, slot);
+            }
+            groups[slot].push(row);
+        }
+        groups
     }
 }
