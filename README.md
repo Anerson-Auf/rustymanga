@@ -1,52 +1,60 @@
-<img src="docs/readme/cover.webp" width="100%" alt="RustyManga — белая лиса читает мангу над крышами ночного города">
+<img src="docs/readme/cover.webp" width="100%" alt="RustyManga — a white fox reading manga above the rooftops at night">
 
 <p align="center">
-  <strong>Читалка манги для Windows и Android</strong><br>
-  Ищите сразу в шести каталогах, выбирайте перевод и читайте по страницам или лентой.
+  <strong>A manga reader for Windows and Android</strong><br>
+  Search six catalogs, pick a translation and read page by page or scroll.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Anerson-Auf/rustymanga/releases/latest"><img src="docs/readme/download.svg" width="226" alt="Скачать RustyManga"></a><br>
+  <a href="https://github.com/Anerson-Auf/rustymanga/releases/latest"><img src="docs/readme/download-en.svg" width="226" alt="Download RustyManga"></a><br>
   <sub>Windows x64 <code>setup.exe</code> &nbsp; · &nbsp; Android 8+ ARM64 <code>.apk</code></sub>
 </p>
 
 <p align="center">
-  <sub><a href="docs/reading.ru.md">Гид по Windows</a> · <a href="android/README.md">Гид по Android</a> · <a href="README.en.md" lang="en">English</a></sub>
+  <sub><a href="README.ru.md" lang="ru">Русский</a> · <a href="docs/reading.ru.md">Windows guide (RU)</a> · <a href="android/README.md">Android guide</a></sub>
 </p>
 
-<img src="docs/readme/windows.jpg" width="100%" alt="Раздел «Обзор» в RustyManga на Windows. Свежие главы, новые сезоны и популярная манга">
+<img src="docs/readme/windows.jpg" width="100%" alt="RustyManga on Windows showing the latest chapters, new seasons and trending titles">
 
-**Каталоги** · MangaLib, SlashLib, ReManga, MangaBuff, ReadManga и Com-X. Если нужной главы нет у одной команды, смените перевод прямо в списке глав.
+**Language** follows your system by default. Choose **Settings → Language** to switch between English and Russian. Titles and translations keep the language of their source.
 
-**Закладки** · Сохраните страницу с любимым кадром. Место, где вы остановились, читалка запомнит сама. История и библиотека хранятся на устройстве.
+**Search** covers MangaLib, SlashLib, ReManga, MangaBuff, ReadManga and Com-X. If one team skipped a chapter, you can switch translations in the chapter list.
 
-**В дорогу** · На Windows можно скачать главы заранее. В «Загрузках» открываются и свои файлы — папки с картинками и архивы CBZ, ZIP или CBR.
+**Bookmarks** take you back to a favorite panel. The reader saves your place automatically, and your library and history stay on your device.
+
+**Offline reading on Windows** works with chapters you download ahead of time. You can also open CBZ, ZIP and CBR archives or a folder of images.
 
 <details>
-<summary><strong>Горячие клавиши в Windows</strong></summary>
+<summary><strong>Reading controls and Windows shortcuts</strong></summary>
 
-| Действие | Клавиши |
+If a chapter requires an account, sign in to the source from RustyManga. Access depends on your account with that site.
+
+**Windows.** Click the left or right edge of a page to turn it. Click the team name above the page to switch translations. You can also [send a chapter from Chrome or Edge](docs/reading.ru.md#передача-главы-из-chrome-или-edge-на-windows).
+
+**Android.** Tap an edge to turn pages, tap the center for controls or pinch to zoom. Swipe between recent titles on Home and tap Continue to resume reading.
+
+| Action | Keys |
 | --- | --- |
-| Найти мангу | <kbd>Ctrl</kbd> + <kbd>F</kbd> |
-| Открыть меню команд | <kbd>Ctrl</kbd> + <kbd>K</kbd> |
-| Перейти к следующей вкладке | <kbd>Ctrl</kbd> + <kbd>Tab</kbd> |
-| Закрыть вкладку | <kbd>Ctrl</kbd> + <kbd>W</kbd> |
-| Вписать страницу по ширине | <kbd>Ctrl</kbd> + <kbd>0</kbd> |
-| Показать в исходном размере | <kbd>Ctrl</kbd> + <kbd>1</kbd> |
-| Переключить полноэкранный режим | <kbd>F11</kbd> |
-| Вернуться назад | <kbd>Esc</kbd> |
+| Search the catalog | <kbd>Ctrl</kbd> + <kbd>F</kbd> |
+| Open the command menu | <kbd>Ctrl</kbd> + <kbd>K</kbd> |
+| Next tab | <kbd>Ctrl</kbd> + <kbd>Tab</kbd> |
+| Close the current tab | <kbd>Ctrl</kbd> + <kbd>W</kbd> |
+| Fit to width | <kbd>Ctrl</kbd> + <kbd>0</kbd> |
+| Show at original size | <kbd>Ctrl</kbd> + <kbd>1</kbd> |
+| Toggle full screen | <kbd>F11</kbd> |
+| Go back | <kbd>Esc</kbd> |
 
 </details>
 
 <details>
-<summary><strong>Сборка из исходников</strong></summary>
+<summary><strong>Build from source</strong></summary>
 
-**Windows.** Установите Rust с toolchain MSVC, Visual Studio C++ Build Tools и Windows SDK. Запустите читалку из корня репозитория.
+**Windows.** Install the Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run this command from the repository root.
 
 ```powershell
 cargo run --locked -p rustymanga -j 2
 ```
 
-**Android.** [Как настроить SDK и NDK для сборки APK](android/README.md#сборка-на-windows).
+**Android.** [Set up the SDK and NDK and build the APK](android/README.md#build-on-windows).
 
 </details>

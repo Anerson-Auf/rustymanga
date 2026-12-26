@@ -1,25 +1,33 @@
-# Синхронизация RustyManga
+# RustyManga sync
 
-## Телефон и ПК
+[Русский](README.ru.md)
 
-Подключите устройства к одной доверенной сети Wi-Fi. На ПК откройте «Источники» → «Подключить по QR». На Android выберите «Настройки» → «Синхронизация» → «Компьютер» и отсканируйте код. Сверьте адрес и подтвердите обмен.
+## Pair a phone and PC
 
-При закрытом приложении на ПК прямая связь недоступна. После смены IP-адреса покажите QR заново. Кнопка «Отключить телефон» на ПК закрывает порт и удаляет ключ. Скрытие картинки через две минуты не отзывает доступ.
+Connect both devices to the same trusted local network. The PC can use Ethernet. On the PC, open the sources panel and display the pairing QR code. On Android, open **Settings → Sync → Computer**, scan the code, check the address and confirm.
 
-## Локальный аккаунт
+Keep RustyManga open on the PC for direct sync. If the IP address changes, pair again. The code disappears after two minutes, but access stays active until you disconnect the phone on the PC. That closes the port and removes the key.
 
-Один каталог и порт соответствуют одному аккаунту. В PowerShell из корня проекта выполните
+## Local account
+
+Each account uses its own directory and port. From the project root, run the server in PowerShell.
 
 ```powershell
 cargo run --locked -p library-bridge --bin library-server -- "$env:LOCALAPPDATA\RustyMangaServer\reader" 192.168.1.20:41828
 ```
 
-Замените адрес локальным IPv4 компьютера, на котором запущен сервер. Используйте постоянный адрес. При повторном запуске укажите ту же папку. Сервер берёт адрес из сохранённого файла доступа.
+Replace the example address with the server’s local IPv4 address. Use a stable address and the same directory on subsequent launches. The server reads its saved address from the key file.
 
-В «Источниках» выберите «Открыть ключ аккаунта» и укажите созданный сервером файл `account.rmkey`. На телефоне отсканируйте «QR аккаунта» в разделе «Аккаунт». Оба способа связи можно использовать одновременно. Android выполняет прямой обмен первым, затем проверяет сервер. Если оба устройства меняли одну позицию после предыдущего обмена, сервер сохраняет свою версию. Без сети локальные правки остаются до следующей синхронизации.
+Open the generated `account.rmkey` in the sources panel on Windows. On the phone, scan the account QR code under **Settings → Sync → Account**.
 
-Передаются позиции чтения, избранное, папки, статусы, подписки на произведения и закладки. Сеансы сайтов и загруженные страницы остаются на устройстве. После завершения чтения или при запуске Android запрашивает обмен. Для ручной проверки нажмите «Обновить».
+Direct sync and account sync can run together. Android syncs directly first, then checks the server. If both sides changed a reading position since the last sync, the server’s position wins. Offline edits stay local until the next sync.
 
-## Доступ
+## What syncs
 
-Ключ и QR дают полный доступ к этой библиотеке. Храните каталог сервера в личном профиле, отдельно от каталога приложения. Не публикуйте QR, не пересылайте файлы ключей и не открывайте порт в интернет. Для отзыва всех ключей остановите сервер, переместите `account.rmkey` в защищённый архив и запустите сервер снова с прежними параметрами. Файл `library.rmsync` содержит данные библиотеки. После замены ключа подключите устройства заново.
+Reading positions, favorites, folders, statuses, title subscriptions and bookmarks sync between devices. Site sessions and downloaded pages stay on each device. Android requests a sync at startup and after reading. Tap **Refresh** to sync manually.
+
+## Access
+
+The key and QR code grant full access to the library. Keep the server directory in your private profile, separate from the app directory. Keep QR codes and keys private and keep the port off the public internet.
+
+To revoke access, stop the server, move `account.rmkey` to a secure archive and restart with the same arguments. Preserve `library.rmsync`, which contains your library. Pair your devices again with the new key.
