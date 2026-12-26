@@ -184,10 +184,18 @@ pub struct Mobile {
 impl Mobile {
     #[uniffi::constructor]
     pub fn new(directory: String) -> Result<Arc<Self>, Failure> {
+        let mut registry = sources::registry().map_err(|_| Failure::Network)?;
+        // AndroidCAStore used by rustls does not include app network security overrides.
+        registry.register(
+            sources::remanga::ReMangaSource::with_api_root(include_bytes!(
+                "../../app/src/main/res/raw/globalsign_r46.pem"
+            ))
+            .map_err(|_| Failure::Network)?,
+        );
         Ok(Arc::new(Self {
             root: Path::new(&directory).join("links"),
             sync_lock: Mutex::new(()),
-            registry: Arc::new(sources::registry().map_err(|_| Failure::Network)?),
+            registry: Arc::new(registry),
             library: Mutex::new(Store::open(Path::new(&directory)).map_err(|_| Failure::Storage)?),
         }))
     }

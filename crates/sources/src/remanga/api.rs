@@ -31,7 +31,21 @@ impl ReMangaSource {
         Self::routed(None)
     }
     pub fn routed(proxy: Option<&str>) -> Result<Self, reqwest::Error> {
-        let client = crate::network::client(proxy)?
+        Self::from_builder(crate::network::client(proxy)?)
+    }
+
+    /// Dedicated HTTPS client for platforms whose trust store lacks the API's CA.
+    pub fn with_api_root(pem: &[u8]) -> Result<Self, reqwest::Error> {
+        Self::from_builder(
+            Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .tls_certs_only([reqwest::Certificate::from_pem(pem)?]),
+        )
+    }
+
+    fn from_builder(builder: reqwest::ClientBuilder) -> Result<Self, reqwest::Error> {
+        let client = builder
             .timeout(Duration::from_secs(15))
             .user_agent("MangaReader/0.1")
             .build()?;

@@ -1,6 +1,36 @@
 use super::*;
 use domain::{Chapter, Translation};
 
+#[test]
+#[ignore = "live ReManga API and certificate chain"]
+fn remanga_search_returns_shepherd_with_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Mobile::new(dir.path().to_str().unwrap().into()).unwrap();
+    let results = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(app.search(
+            "remanga".into(),
+            "Пастух".into(),
+            None,
+            CatalogFilters {
+                sort: 0,
+                hidden: vec![],
+                choices: vec![],
+            },
+            1,
+        ))
+        .unwrap();
+    assert!(results.titles.iter().any(|title| {
+        title.slug == "shepherd-wizard"
+            && title
+                .cover
+                .as_deref()
+                .is_some_and(|url| url.starts_with("https://"))
+    }));
+}
+
 fn title() -> Title {
     Title {
         site: "mangalib".into(),
