@@ -290,6 +290,10 @@ impl MangaSource for MangaLibSource {
                 }
             }
         }
+        // The catalogue defaults to OR within each category.
+        if !q.facets.is_empty() || q.include.len() > 1 {
+            request = request.query(&[("genres_mode", "and"), ("tags_mode", "and")]);
+        }
         for selection in &q.facets {
             let (field, id) =
                 facet_param(self.terms().await?, &selection.facet, selection.excluded)?;
