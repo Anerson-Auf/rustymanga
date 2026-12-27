@@ -860,9 +860,11 @@ impl Shell {
     }
     pub fn turn(&mut self, delta: isize, cx: &mut Cx) {
         let Some(id) = self.active else { return };
-        let spread = self
-            .tab()
-            .is_some_and(|t| self.spread(f32::from(t.viewport.bounds().size.width)));
+        let Some(t) = self.tab() else { return };
+        let spread = self.spread(f32::from(t.viewport.bounds().size.width));
+        let strip_finished = delta > 0 && self.strip_finished(t);
+        self.controls.scroll = 0.;
+        self.auto = None;
         let t = self.tab_mut(id).unwrap();
         if t.busy {
             return;
@@ -884,7 +886,11 @@ impl Shell {
         match step(
             t.chapter,
             book.chapters.len(),
-            if spread && delta > 0 { last } else { t.page },
+            if strip_finished || (spread && delta > 0) {
+                last
+            } else {
+                t.page
+            },
             reading.pages.len(),
             delta,
         ) {

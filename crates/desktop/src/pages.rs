@@ -58,10 +58,24 @@ fn display_width(available: f32, original: u32, dpi: f32, native: bool, zoom: i3
     (base * (1. + zoom.clamp(-6, 12) as f32 * 0.1)).round() / dpi
 }
 
-// Scroll momentum can carry past the start of a chapter. Only explicit
-// navigation (click, arrow or chapter list) may open the previous one.
-fn advance_at_end(dy: f32, offset: f32, end: f32, elapsed: Duration) -> bool {
-    dy > 0. && offset >= end && elapsed >= Duration::from_millis(320)
+// Scroll input only moves the reading position. A short last strip can
+// already be fully visible while the top of the viewport is several files back.
+fn strip_bottom(
+    heights: impl Iterator<Item = Option<f32>>,
+    gap: f32,
+    viewport: f32,
+) -> Option<f32> {
+    let mut heights = heights;
+    let first = heights.next()??;
+    let total = heights.try_fold(first, |sum, h| Some(sum + gap + h?))?;
+    Some((total - viewport).max(0.))
+}
+
+fn forward_step(dy: f32, offset: f32, bottom: Option<f32>) -> (f32, bool) {
+    match bottom {
+        Some(end) if offset + dy >= end => ((end - offset).max(0.), true),
+        _ => (dy, false),
+    }
 }
 
 // Logical pixels per second. Cap elapsed time after stalls so resuming
@@ -74,7 +88,7 @@ fn auto_step(distance: f32, elapsed: Duration) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, advance_at_end, display_width, strip_ahead};
+    use super::{Duration, display_width, forward_step, strip_ahead, strip_bottom};
 
     #[test]
     fn middle_scroll_follows_displacement_independent_of_refresh_rate() {
@@ -91,16 +105,28 @@ mod tests {
         assert!(super::auto_step(1600., Duration::from_secs(2)) <= 640.);
     }
     #[test]
-    fn strip_never_changes_chapter_on_upward_scroll() {
-        let elapsed = Duration::from_secs(2);
-        for end in [0., 8.] {
-            for dy in [-440., -0.01, 0.] {
-                assert!(!advance_at_end(dy, 0., end, elapsed));
-            }
-            assert!(!advance_at_end(90., end, end, Duration::from_millis(100)));
-            assert!(advance_at_end(90., end, end, elapsed));
+    fn strip_stops_with_the_last_panel_still_in_view() {
+        // Four normal strips followed by the 4px seam at the end of chapter 10.1.
+        let heights = [341., 341., 341., 341., 4.].map(|h| Some(h * 920. / 1440.));
+        let end = strip_bottom(heights.into_iter(), 0., 823.).unwrap();
+        assert!((end - 51.).abs() < 0.01);
+        assert_eq!(forward_step(440., 0., Some(end)), (end, true));
+        for dy in [0.01, 78., 440., 640., 1800.] {
+            assert_eq!(forward_step(dy, end, Some(end)), (0., true));
         }
-        assert!(!advance_at_end(440., 7.5, 8., elapsed));
+    }
+
+    #[test]
+    fn strip_handles_missing_images_and_short_or_tall_final_pages() {
+        let bottom = |a: &[Option<f32>]| strip_bottom(a.iter().copied(), 8., 800.);
+        assert_eq!(bottom(&[Some(800.), None]), None);
+        assert_eq!(bottom(&[Some(400.), Some(400.)]), Some(8.));
+        assert_eq!(bottom(&[Some(4.)]), Some(0.));
+        assert_eq!(bottom(&[Some(1200.)]), Some(400.));
+        assert_eq!(forward_step(78., 100., Some(400.)), (78., false));
+        assert_eq!(forward_step(90., 380., Some(400.)), (20., true));
+        assert_eq!(forward_step(90., 450., Some(400.)), (0., true));
+        assert_eq!(forward_step(90., 450., None), (90., false));
     }
     fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -> Vec<usize> {
         super::decode_order(page, 0, 16_000_000, dimensions)
@@ -197,7 +223,6 @@ impl Shell {
     pub fn show_page(&mut self, cx: &mut Cx) {
         let Some(t) = self.tab() else { return };
         let loaded = self.pages.contains_key(&t.page);
-        self.last_turn = Instant::now();
         if loaded {
             self.record(false, cx)
         }
@@ -395,6 +420,48 @@ impl Shell {
     fn ratio(&self, page: usize) -> Option<f32> {
         self.dimensions(page).map(|(w, h)| h as f32 / w as f32)
     }
+    // Measure the whole reader column, since adding the end controls to
+    // the column shrinks the page viewport. Keep that boundary stable.
+    fn strip_limit(&self, t: &Tab, visible_height: f32) -> Option<f32> {
+        let n = t.reading.as_ref()?.pages.len();
+        if n.saturating_sub(t.page) > MAX_STRIPS {
+            return None;
+        }
+        let size = self.controls.reader_area.bounds().size;
+        let width = f32::from(size.width);
+        let height = f32::from(size.height);
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        let footer = if t.archive.is_some() {
+            0.
+        } else if self.immersive() {
+            58. // End controls and overlay progress bar.
+        } else {
+            40.
+        };
+        strip_bottom(
+            (t.page..n).map(|i| Some(self.ratio(i)? * self.page_width(i, width))),
+            self.page_gap(),
+            // On narrow windows the controls can wrap to a second row.
+            (height - footer).min(visible_height),
+        )
+    }
+
+    pub(super) fn strip_finished(&self, t: &Tab) -> bool {
+        if !self.library.continuous {
+            return false;
+        }
+        let Some(limit) = self.strip_limit(t, f32::INFINITY) else {
+            return false;
+        };
+        let width = f32::from(self.controls.reader_area.bounds().size.width);
+        t.y * self.page_width(t.page, width) + 0.5 >= limit
+            && t.reading
+                .as_ref()
+                .is_some_and(|r| (t.page..r.pages.len()).all(|i| self.pages.contains_key(&i)))
+    }
+
     // y is the distance from the top of the current page in units of image width.
     // Using a local anchor avoids layout changes when earlier images finish decoding.
     pub fn scroll_by(&mut self, dy: f32, dx: f32, cx: &mut Cx) {
@@ -423,36 +490,48 @@ impl Shell {
             cx.notify();
             return;
         }
-        let height = height
-            + if page + 1 < count {
-                self.page_gap() / width
-            } else {
-                0.
-            };
-        let end = (height - viewport).max(0.);
-        let y = t.y + dy / width;
-        let mut next = y.clamp(0., end);
-        if dy > 0. && page + 1 < count {
-            next = y.min(height);
-            if y >= height
-                && (self.originals.contains_key(&(page + 1))
-                    || self.errors.contains_key(&(page + 1)))
-            {
+        let (step, stopped) = if dy > 0. {
+            forward_step(dy, t.y * width, self.strip_limit(t, f32::from(size.height)))
+        } else {
+            (dy, false)
+        };
+        let mut next = (t.y + step / width).max(0.);
+        if step > 0. {
+            // One wheel tick can cross several very short strips. Keep the
+            // anchor in the chapter, even when the next image is pending.
+            while page + 1 < count {
+                let w = self.page_width(page, available);
+                let Some(ratio) = self.ratio(page) else { break };
+                let extent = ratio + self.page_gap() / w;
+                if next < extent {
+                    break;
+                }
+                let next_width = self.page_width(page + 1, available);
+                if next_width <= 0. {
+                    next = extent;
+                    break;
+                }
                 page += 1;
-                next = (y - height) * width / self.page_width(page, available).max(1.);
+                next = (next - extent) * w / next_width;
             }
-        } else if dy < 0. && y < 0. && page > 0 {
-            if let Some(prev) = self.ratio(page - 1) {
-                page -= 1;
-                next = (prev
-                    + (self.page_gap() + y * width) / self.page_width(page, available).max(1.))
-                .max(0.);
+        } else if step < 0.
+            && t.y + step / width < 0.
+            && page > 0
+            && let Some(prev) = self.ratio(page - 1)
+        {
+            page -= 1;
+            next = (prev
+                + (self.page_gap() + t.y * width + step)
+                    / self.page_width(page, available).max(1.))
+            .max(0.);
+        }
+        if stopped {
+            self.controls.scroll = 0.;
+            self.auto = None;
+            if step == 0. && dx == 0. {
+                cx.notify();
+                return;
             }
-        } else if dy <= 0. && y >= 0. && page + 1 < count {
-            next = y;
-        } else if advance_at_end(dy, t.y, end, self.last_turn.elapsed()) {
-            self.turn(1, cx);
-            return;
         }
         if dy < 0. && page == 0 && next == 0. {
             self.controls.scroll = 0.;

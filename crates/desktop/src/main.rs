@@ -202,7 +202,6 @@ struct Shell {
     save_error: Arc<std::sync::atomic::AtomicBool>,
     sidebar: bool,
     update: Update,
-    last_turn: std::time::Instant,
 }
 fn main() {
     let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
@@ -399,7 +398,6 @@ fn main() {
                         save_error: errors,
                         sidebar: true,
                         update: Update::Idle,
-                        last_turn: std::time::Instant::now(),
                     };
                     #[cfg(all(windows, debug_assertions))]
                     if std::env::args().any(|a| a == "--probe-tray")

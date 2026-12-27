@@ -17,6 +17,7 @@ pub(crate) struct Controls {
     pub sample: Option<(usize, Texture)>,
     pub preview: Option<Job>,
     pub position: ScrollHandle,
+    pub reader_area: ScrollHandle,
     pub prefetch: Option<Job>,
     pub next: Option<(Edition, Reading, PageSource)>,
     pub save_timer: Option<Task<()>>,
@@ -38,6 +39,7 @@ impl Default for Controls {
             sample: None,
             preview: None,
             position: ScrollHandle::new(),
+            reader_area: ScrollHandle::new(),
             prefetch: None,
             next: None,
             save_timer: None,
@@ -887,6 +889,17 @@ impl Shell {
         ((f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.) * n as f32).max(0.) as usize)
             .min(n.saturating_sub(1))
     }
+    // Show completion without losing the top strip used to resume reading.
+    pub(super) fn progress_page(&self, t: &Tab) -> usize {
+        if let Some(r) = &t.reading
+            && self.strip_finished(t)
+        {
+            r.pages.len().saturating_sub(1)
+        } else {
+            t.page
+        }
+    }
+
     pub(super) fn progress(&self, t: &Tab, n: usize, cx: &mut Cx) -> Stateful<Div> {
         row()
             .id("position")
@@ -908,7 +921,7 @@ impl Shell {
                                 .controls
                                 .hovering
                                 .filter(|_| self.controls.seeking)
-                                .unwrap_or(t.page)
+                                .unwrap_or_else(|| self.progress_page(t))
                                 + 1) as f32
                                 / n.max(1) as f32,
                         )),

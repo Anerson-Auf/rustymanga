@@ -562,7 +562,7 @@ impl Shell {
             .library
             .find(&t.seed.id)
             .filter(|m| !m.number.is_empty())
-            .map(|_| t.page + 1);
+            .map(|_| self.progress_page(t) + 1);
         let closed = t
             .open_rows
             .as_ref()
@@ -840,7 +840,7 @@ impl Shell {
                         "Ch. {}    {} / {}",
                         "Гл. {}    {} / {}",
                         book.chapters[t.chapter].number,
-                        t.page + 1,
+                        self.progress_page(t) + 1,
                         r.pages.len()
                     ))
                     .flex_shrink_0(),
@@ -1057,8 +1057,6 @@ impl Shell {
                         let relative_x = f32::from(e.position().x - bounds.origin.x)
                             / f32::from(bounds.size.width).max(1.);
                         if let Some(delta) = click_direction(relative_x) {
-                            // A manual turn starts at the top even during wheel inertia.
-                            s.controls.scroll = 0.;
                             s.turn(delta, cx)
                         } else {
                             s.toggle_tools(cx)
@@ -1184,11 +1182,15 @@ impl Shell {
             let at_end = t.archive.is_none()
                 && !t.busy
                 && t.error.is_none()
-                && t.page + 1 + usize::from(spread) == r.pages.len()
-                && self.pages.contains_key(&(r.pages.len() - 1));
+                && if continuous {
+                    self.strip_finished(t)
+                } else {
+                    t.page + 1 + usize::from(spread) == r.pages.len()
+                        && self.pages.contains_key(&(r.pages.len() - 1))
+                };
             if continuous && self.controls.scrolled.is_some() && self.controls.hovering.is_none() {
                 page = page.child(
-                    label(format!("{} / {}", t.page + 1, r.pages.len()))
+                    label(format!("{} / {}", self.progress_page(t) + 1, r.pages.len()))
                         .absolute()
                         .bottom(px(26.))
                         .right_2()
@@ -1230,6 +1232,8 @@ impl Shell {
                 })
                 .child(
                     col()
+                        .id("reader-area")
+                        .track_scroll(&self.controls.reader_area)
                         .flex_1()
                         .when(show && !overlay, |b| b.min_w_0())
                         .child(page)
