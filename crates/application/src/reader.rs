@@ -83,6 +83,51 @@ pub struct Coverage<'a> {
 }
 
 impl Book {
+    /// Map redundant numeric parts to an open whole chapter. Merging sources
+    /// can remove the display volume, so compare the original editions too.
+    pub fn split_parents(&self) -> HashMap<usize, usize> {
+        let mut whole = HashMap::new();
+        for (i, row) in self.chapters.iter().enumerate() {
+            if row.number.is_empty() || !row.number.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            for e in row
+                .editions
+                .iter()
+                .filter(|e| !e.translation.access.locked())
+            {
+                whole.insert(
+                    (
+                        row.number.as_str(),
+                        e.chapter.volume.as_deref().map(numeric),
+                    ),
+                    i,
+                );
+            }
+        }
+        let mut hidden = HashMap::new();
+        for (i, row) in self.chapters.iter().enumerate() {
+            let Some((base, part)) = row.number.split_once('.') else {
+                continue;
+            };
+            if !part.bytes().all(|b| b.is_ascii_digit()) || part.trim_matches('0').is_empty() {
+                continue;
+            }
+            // If editions disagree on volume, do not hide a potentially unique part.
+            let mut parents = row.editions.iter().map(|e| {
+                whole
+                    .get(&(base, e.chapter.volume.as_deref().map(numeric)))
+                    .copied()
+            });
+            if let Some(Some(parent)) = parents.next()
+                && parents.all(|p| p == Some(parent))
+            {
+                hidden.insert(i, parent);
+            }
+        }
+        hidden
+    }
+
     pub fn coverage(&self, id: &MangaId) -> Coverage<'_> {
         let mut summary = Coverage::default();
         for row in &self.chapters {
@@ -369,7 +414,7 @@ fn numeric(s: &str) -> String {
         format!("{n}.{f}")
     }
 }
-fn key(n: &str) -> (u64, String) {
+pub(crate) fn key(n: &str) -> (u64, String) {
     let (a, b) = n.split_once('.').unwrap_or((n, ""));
     (a.parse().unwrap_or(u64::MAX), b.into())
 }
@@ -642,6 +687,90 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn splits_require_an_open_whole_in_the_same_volume() {
+        let book = Book {
+            chapters: merge(vec![
+                row("a", "2", "01", true),
+                row("b", "2.0", "1", false),
+                row("a", "2.1", "1", false),
+                row("a", "2.2", "1", false),
+                row("a", "2.3", "1", true),
+                row("a", "2.extra", "1", false),
+                row("a", "3", "1", true),
+                row("a", "3.1", "1", false),
+                row("a", "4.1", "1", false),
+                row("a", "5", "1", false),
+                row("a", "5.1", "2", false),
+            ]),
+            ..Default::default()
+        };
+        assert!(book.chapters.iter().all(|c| c.volume.is_none()));
+        let mut hidden = book
+            .split_parents()
+            .into_iter()
+            .map(|(i, j)| {
+                (
+                    book.chapters[i].number.as_str(),
+                    book.chapters[j].number.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        hidden.sort();
+        assert_eq!(hidden, [("2.1", "2"), ("2.2", "2"), ("2.3", "2")]);
+    }
+
+    #[test]
+    fn skipped_chapters_stay_read_when_revisiting_and_filtering() {
+        let chapters = (1..=21)
+            .map(|i| row("a", &i.to_string(), "1", false))
+            .chain([row("a", "21.1", "1", false), row("a", "22.1", "1", false)])
+            .collect();
+        let mut book = Book {
+            chapters: merge(chapters),
+            ..Default::default()
+        };
+        let mut state = Library::default();
+        let mut mark = Bookmark {
+            id: book.chapters[0].editions[0].chapter.manga_id.clone(),
+            title: "Test".into(),
+            number: "5".into(),
+            volume: None,
+            page: 0,
+            preferred: None,
+            cover: None,
+            kind: None,
+            favorite: false,
+        };
+        let item = mark.item();
+        state.record(mark.clone());
+        state.track(&item, &book);
+        let work = state.work_mut(&item);
+        work.watch = true;
+        work.exclude_splits = true;
+        work.fresh = ["6", "15", "20", "21", "21.1"].map(String::from).to_vec();
+        state.track_page(&item, &book, 19, 0, 0.);
+        state.track_page(&item, &book, 6, 3, 0.25);
+        mark.number = "7".into();
+        mark.page = 3;
+        state.record(mark);
+        let mut state: Library =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(state.find(&item.id).unwrap().number, "7");
+        assert_eq!(state.track(&item, &book), 0);
+        let work = state.work(&item.id).unwrap();
+        assert_eq!(work.read_through_index(&book), Some(19));
+        assert_eq!(work.unread, 2);
+        assert_eq!(work.fresh, ["21"]);
+        state.work_mut(&item).exclude_splits = false;
+        assert_eq!(state.track(&item, &book), 0);
+        assert_eq!(state.work(&item.id).unwrap().unread, 3);
+        book.chapters
+            .insert(7, merge(vec![row("a", "7.1", "1", false)]).remove(0));
+        assert_eq!(state.track(&item, &book), 0);
+        assert_eq!(state.work(&item.id).unwrap().fresh, ["21"]);
+    }
+
     #[test]
     fn team_label_preserves_original_preference() {
         let mut chapter = row("remanga", "17", "1", false);

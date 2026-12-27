@@ -66,6 +66,8 @@ impl Work {
     }
     fn absorb(&mut self, other: &Work) {
         self.merge_rating(other);
+        self.merge_read_through(other);
+        self.exclude_splits |= other.exclude_splits;
         for id in other.ids() {
             self.link(id);
         }

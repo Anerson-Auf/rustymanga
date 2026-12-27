@@ -28,6 +28,42 @@ fn book(read: u64, page: usize) -> Library {
     lib
 }
 #[test]
+fn sync_keeps_furthest_chapter_separate_from_resume_and_local_filters() {
+    use application::reader::{Book, Entry};
+    let chapters = Book {
+        chapters: (1..=20)
+            .map(|i| Entry {
+                number: i.to_string(),
+                volume: None,
+                editions: vec![],
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut pc = book(20, 7);
+    let mut phone = book(10, 4);
+    let item = pc.history[0].item();
+    pc.work_mut(&item).exclude_splits = true;
+    pc.track_page(&item, &chapters, 19, 0, 0.);
+    let base = Snapshot::from_library(&phone);
+    let mut result = base.clone();
+    result.merge(&Snapshot::from_library(&pc), &base, true);
+    result.apply(&mut phone);
+    let w = phone.work(&item.id).unwrap();
+    assert!(!w.exclude_splits);
+    assert_eq!(w.read_through_index(&chapters), Some(19));
+    phone.track_page(&item, &chapters, 6, 3, 0.);
+    phone.history[0].number = "7".into();
+    Snapshot::from_library(&phone).apply(&mut pc);
+    assert_eq!(pc.history[0].number, "7");
+    assert_eq!(
+        pc.work(&item.id).unwrap().read_through_index(&chapters),
+        Some(19)
+    );
+    assert!(pc.work(&item.id).unwrap().exclude_splits);
+}
+
+#[test]
 fn sync_repairs_missing_artwork_without_renaming_a_local_title() {
     let mut pc = book(20, 7);
     let id = pc.history[0].id.clone();

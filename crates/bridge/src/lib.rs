@@ -39,6 +39,7 @@ impl Snapshot {
             work.checked = false;
             work.fresh.clear();
             work.reader = None;
+            work.exclude_splits = false;
             // Decoded page lists are local to the selected translation.
             work.last_page_count = 0;
             let mark = lib.history.iter().find(|m| w.matches(&m.id)).cloned();
@@ -119,6 +120,7 @@ impl Snapshot {
                 }
             }
             w.merge_rating(&r.work);
+            w.merge_read_through(&r.work);
             w.status = r.work.status;
             w.folders.clone_from(&r.work.folders);
             w.watch = r.work.watch;
@@ -234,6 +236,7 @@ impl Snapshot {
             };
             left.work.fill_cover(&right.work.item);
             left.work.merge_rating(&right.work);
+            left.work.merge_read_through(&right.work);
             let old = base.matching(&right.work);
             let take = |local_changed: bool, remote_changed: bool| {
                 remote_changed

@@ -85,6 +85,10 @@ pub struct Work {
     personal_rating: Option<Box<interests::Rating>>,
     #[serde(default)]
     pub reader: Option<ReaderOptions>,
+    #[serde(default)]
+    pub exclude_splits: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_through: Option<(Option<String>, String)>,
     pub uid: String,
     pub item: SearchResult,
     #[serde(default)]
@@ -163,6 +167,48 @@ fn default_keys() -> [String; 4] {
     ["b", "m", "s", "c"].map(String::from)
 }
 impl Work {
+    // Resume position follows the last page opened. This separate boundary
+    // only advances, including when a previously skipped chapter is published.
+    fn advance_read_through(&mut self, volume: Option<&str>, number: &str) {
+        use crate::reader::key;
+        if number.is_empty() || key(number).0 == u64::MAX {
+            return;
+        }
+        if let Some((v, n)) = &self.read_through {
+            let order = match (volume, v.as_deref()) {
+                (Some(a), Some(b)) => key(a).cmp(&key(b)),
+                _ => std::cmp::Ordering::Equal,
+            };
+            if !order.then_with(|| key(number).cmp(&key(n))).is_gt() {
+                return;
+            }
+        }
+        self.read_through = Some((volume.map(str::to_owned), number.to_owned()));
+    }
+
+    pub fn merge_read_through(&mut self, other: &Self) {
+        if let Some((volume, number)) = &other.read_through {
+            self.advance_read_through(volume.as_deref(), number);
+        }
+    }
+
+    pub fn read_through_index(&self, book: &Book) -> Option<usize> {
+        use crate::reader::key;
+        let (volume, number) = self.read_through.as_ref()?;
+        let limit = key(number);
+        // Chapter rows are sorted by the same numeric keys in reader::merge.
+        book.chapters
+            .partition_point(|c| {
+                let order = match (&c.volume, volume) {
+                    (Some(a), Some(b)) => key(a).cmp(&key(b)),
+                    (Some(_), None) => return false,
+                    _ => std::cmp::Ordering::Equal,
+                };
+                order.then_with(|| key(&c.number).cmp(&limit)).is_le()
+            })
+            .checked_sub(1)
+    }
+
     // A linked edition can use a different CDN and Referer. Never copy its URL.
     pub fn fill_cover(&mut self, item: &SearchResult) {
         if self.item.id == item.id
@@ -336,6 +382,8 @@ impl Library {
             works.push(Arc::new(Work {
                 personal_rating: None,
                 reader: None,
+                exclude_splits: false,
+                read_through: None,
                 uid: uuid::Uuid::new_v4().to_string(),
                 item: item.clone(),
                 aliases: vec![],
@@ -366,30 +414,43 @@ impl Library {
         let mark = self
             .find(&item.id)
             .map(|b| (b.volume.clone(), b.number.clone()));
-        let mut present = vec![];
-        let mut closed = HashSet::new();
-        let mut unread = 0;
-        let mut past = mark.is_none();
-        for c in &book.chapters {
-            if c.accessible() {
-                present.push(chapter_key(c.volume.as_deref(), &c.number));
-                if past {
-                    unread += 1;
-                }
-            } else {
-                closed.insert(chapter_key(c.volume.as_deref(), &c.number));
-            }
-            if mark
-                .as_ref()
-                .is_some_and(|(v, n)| n == &c.number && (c.volume.is_none() || v == &c.volume))
-            {
-                past = true;
-            }
-        }
         let w = self.work_mut(item);
         if book.chapters.is_empty() {
             return 0;
         }
+        let saved = mark.as_ref().and_then(|(v, n)| {
+            book.chapters
+                .iter()
+                .position(|c| &c.number == n && (c.volume.is_none() || &c.volume == v))
+        });
+        if let Some(i) = saved {
+            let c = &book.chapters[i];
+            w.advance_read_through(c.volume.as_deref(), &c.number);
+        }
+        let through = w.read_through_index(book).max(saved);
+        let hidden = if w.exclude_splits {
+            book.split_parents()
+        } else {
+            Default::default()
+        };
+        let mut present = vec![];
+        let mut closed = HashSet::new();
+        let mut ignored = HashSet::new();
+        let mut unread = 0;
+        for (i, c) in book.chapters.iter().enumerate() {
+            let key = chapter_key(c.volume.as_deref(), &c.number);
+            if c.accessible() {
+                if through.is_some_and(|last| i <= last) || hidden.contains_key(&i) {
+                    ignored.insert(key.clone());
+                } else {
+                    unread += 1;
+                }
+                present.push(key);
+            } else {
+                closed.insert(key);
+            }
+        }
+        w.fresh.retain(|key| !ignored.contains(key));
         let initial = !w.checked && w.known.is_empty();
         // An unrelated catalogue failing its title search should not preserve stale
         // unread badges. A missing linked edition could still have a free version.
@@ -404,14 +465,21 @@ impl Library {
         w.checked = true;
         let known: HashSet<_> = w.known.iter().collect();
         let added: Vec<_> = present.into_iter().filter(|n| !known.contains(n)).collect();
-        let n = added.len();
-        if !initial && n > 0 {
-            w.updated = now();
-            if w.watch {
-                w.fresh.extend(added.iter().cloned());
+        // Remember hidden and previously skipped rows without reporting them
+        // as updates when the reader changes the filter or a source recovers.
+        let mut n = 0;
+        for key in added {
+            if !initial && !ignored.contains(&key) {
+                n += 1;
+                if w.watch {
+                    w.fresh.push(key.clone());
+                }
             }
+            w.known.push(key);
         }
-        w.known.extend(added);
+        if n > 0 {
+            w.updated = now();
+        }
         if initial { 0 } else { n }
     }
     pub fn track_page(
@@ -439,18 +507,30 @@ impl Library {
         }
         w.last_read = now();
         w.offset = y;
+        let Some(current) = book.chapters.get(chapter) else {
+            return;
+        };
+        w.advance_read_through(current.volume.as_deref(), &current.number);
+        let last = w.read_through_index(book).unwrap_or(chapter).max(chapter);
+        let hidden = if w.exclude_splits {
+            book.split_parents()
+        } else {
+            Default::default()
+        };
         w.unread = book
             .chapters
             .iter()
-            .skip(chapter + 1)
-            .filter(|c| c.accessible())
+            .enumerate()
+            .skip(last + 1)
+            .filter(|(i, c)| c.accessible() && !hidden.contains_key(i))
             .count();
         if !w.fresh.is_empty() {
             let seen: HashSet<_> = book
                 .chapters
                 .iter()
-                .take(chapter + 1)
-                .map(|c| chapter_key(c.volume.as_deref(), &c.number))
+                .enumerate()
+                .filter(|(i, _)| *i <= last || hidden.contains_key(i))
+                .map(|(_, c)| chapter_key(c.volume.as_deref(), &c.number))
                 .collect();
             w.fresh.retain(|c| !seen.contains(c));
         }
