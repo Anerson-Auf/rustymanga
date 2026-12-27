@@ -50,6 +50,27 @@ struct FileData {
     fresh: bool,
 }
 
+// MangaLib's public imageServers list identifies this host as "secondary".
+// Never forward signed URLs or credentials when switching CDNs.
+fn secondary_page(request: &ImageRequest, status: reqwest::StatusCode) -> Option<ImageRequest> {
+    let url = &request.url;
+    if !status.is_server_error()
+        || request.headers.get(REFERER)? != "https://mangalib.me/"
+        || !url.as_str().starts_with("https://img3.cdnlibs.org/manga/")
+        || !url.path().contains("/chapters/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut other = ImageRequest::new(url.clone());
+    other.url.set_host(Some("img3.cdnrulib.link")).ok()?;
+    other
+        .headers
+        .insert(REFERER, request.headers.get(REFERER)?.clone());
+    Some(other)
+}
+
 pub struct ImageEngine {
     loader: CachedImageLoader,
     disk: Option<Arc<Disk>>,
@@ -202,11 +223,25 @@ impl ImageEngine {
         let bytes = if let Some(data) = cached {
             data
         } else {
-            self.loader
-                .load(req.clone())
-                .await
-                .map_err(|_| "Не удалось загрузить страницу")?
-                .bytes
+            match self.loader.load(req.clone()).await {
+                Ok(data) => data.bytes,
+                Err(error) => {
+                    let fallback = match error.as_ref() {
+                        crate::ImageError::Http(http) => {
+                            http.status().and_then(|code| secondary_page(&req, code))
+                        }
+                        _ => None,
+                    }
+                    .ok_or("Не удалось загрузить страницу")?;
+                    let data = self
+                        .loader
+                        .uncached(fallback)
+                        .await
+                        .map_err(|_| "Не удалось загрузить страницу")?;
+                    self.loader.cache().insert(&req, data.clone());
+                    data.bytes
+                }
+            }
         };
         Ok((
             FileData {
@@ -258,6 +293,34 @@ impl ImageEngine {
 mod tests {
     use super::*;
     use std::{io::Cursor, time::Duration};
+
+    #[test]
+    fn mangalib_secondary_is_only_for_public_chapter_server_failures() {
+        use reqwest::{StatusCode, header::AUTHORIZATION};
+        let mut req = ImageRequest::new(
+            "https://img3.cdnlibs.org/manga/title/chapters/2/8.jpg"
+                .parse()
+                .unwrap(),
+        );
+        req.headers
+            .insert(REFERER, "https://mangalib.me/".parse().unwrap());
+        req.headers
+            .insert(AUTHORIZATION, "not-forwarded".parse().unwrap());
+        let down = StatusCode::SERVICE_UNAVAILABLE;
+        let alternate = secondary_page(&req, down).unwrap();
+        assert_eq!(
+            alternate.url.as_str(),
+            "https://img3.cdnrulib.link/manga/title/chapters/2/8.jpg"
+        );
+        assert!(!alternate.headers.contains_key(AUTHORIZATION));
+        assert!(secondary_page(&req, StatusCode::FORBIDDEN).is_none());
+        assert!(secondary_page(&req, StatusCode::TOO_MANY_REQUESTS).is_none());
+        req.url.set_query(Some("token=private"));
+        assert!(secondary_page(&req, down).is_none());
+        req.url.set_query(None);
+        req.headers.remove(REFERER);
+        assert!(secondary_page(&req, down).is_none());
+    }
 
     #[tokio::test]
     async fn cancellation_keeps_slot_until_tiles_finish() {
