@@ -14,7 +14,7 @@ fun WorkInfo.contains(key: String) = title.key == key || key in aliases
 fun Shelf?.work(key: String?) = if (key == null) null else this?.works?.find { it.contains(key) }
 fun WorkInfo?.edit() = WorkEdit(this?.status ?: statuses.first(), this?.folders.orEmpty(), this?.watch ?: false, this?.continuous)
 fun Title.names() = listOfNotNull(name, english, original).filter(String::isNotBlank)
-private fun String.normalized() = lowercase().replace('ё','е').filter(Char::isLetterOrDigit)
+internal fun String.normalized() = lowercase().replace('ё','е').filter(Char::isLetterOrDigit)
 fun mergeTitles(items: List<Title>): List<List<Title>> {
     val groups = mutableListOf<MutableList<Title>>()
     val lookup = mutableMapOf<String, MutableList<MutableList<Title>>>()

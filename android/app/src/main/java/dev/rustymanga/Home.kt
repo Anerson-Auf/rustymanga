@@ -40,11 +40,21 @@ fun Home(m: MangaModel) {
     var gallery by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<List<Saved>?>(null) }
     val request = notifications()
-    val merged = remember(m.results, m.hideRead, m.shelf) {
-        mergeTitles(m.results).filterNot { group -> m.hideRead && group.any { m.shelf.work(it.key)?.status == "Прочитано" } }
-    }
     val browsing = m.section == Section.Browse
     val lib = m.shelf!!
+    val groups = m.groups
+    if (browsing) LaunchedEffect(groups, lib) {
+        snapshotFlow { m.results }.collect { rows ->
+            groups.verify(m.mangaApp.core, rows, lib)
+        }
+    }
+    val merged by remember(groups, lib, browsing) {
+        derivedStateOf {
+            if (!browsing) emptyList() else groups.visible(m.results).filterNot { group ->
+                m.hideRead && group.any { lib.work(it.key)?.status == "Прочитано" }
+            }
+        }
+    }
     val home = m.section == Section.Home
     val interests = m.section == Section.Library && filter == "Интересы"
     if (interests) {
