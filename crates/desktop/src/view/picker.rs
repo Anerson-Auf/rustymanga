@@ -16,6 +16,9 @@ enum Category {
 pub(crate) struct Picker {
     pub open: bool,
     pub expanded: [Option<usize>; 2],
+    pub flexible: bool,
+    draft_flexible: bool,
+    support: HashMap<(FacetKind, String), String>,
     pub applied: Vec<FacetFilter>,
     draft: Vec<FacetFilter>,
     terms: Vec<(Facet, String)>,
@@ -139,15 +142,28 @@ impl Shell {
         if self.tag_job.is_some() || self.picker.ready() {
             return;
         }
-        let Some(site) = self.registry.get(&SourceId::new("mangalib")) else {
-            return;
-        };
+        let registry = self.registry.clone();
         self.tag_job = Some(self.run(
             cx,
-            async move { site.facets().await.unwrap_or_default() },
+            async move { application::timeline::terms(&registry).await },
             |s, terms, cx| {
                 s.tag_job = None;
-                s.picker.install(terms, &s.term_input.read(cx).value());
+                s.picker.support = terms
+                    .iter()
+                    .map(|(f, ids)| {
+                        (
+                            (f.kind, f.name.clone()),
+                            ids.iter()
+                                .map(|id| source(&SourceId::new(id.clone())))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        )
+                    })
+                    .collect();
+                s.picker.install(
+                    terms.into_iter().map(|(f, _)| f).collect(),
+                    &s.term_input.read(cx).value(),
+                );
             },
         ));
     }
@@ -174,6 +190,7 @@ impl Shell {
     }
 
     fn apply_filters(&mut self, cx: &mut Cx) {
+        self.picker.flexible = self.picker.draft_flexible;
         self.picker.applied.clone_from(&self.picker.draft);
         let title = self.input.read(cx).value().to_string();
         if self.section == Section::Catalog {
@@ -190,6 +207,7 @@ impl Shell {
     pub(super) fn open_picker(&mut self, w: &mut Window, cx: &mut Cx) {
         self.menu = None;
         self.picker.open = true;
+        self.picker.draft_flexible = self.picker.flexible;
         self.picker.draft.clone_from(&self.picker.applied);
         self.picker.category = Category::All;
         self.term_input.update(cx, |v, cx| v.set_value("", w, cx));
@@ -229,14 +247,20 @@ impl Shell {
         };
         let name = term.name.clone();
         let kind = i18n::metadata(term.kind.label());
-        let tip = format!("{name} · {hint}");
+        let sites = self
+            .picker
+            .support
+            .get(&(term.kind, name.clone()))
+            .cloned()
+            .unwrap_or_default();
+        let tip = format!("{name} · {sites} · {hint}");
         row()
             .id(("facet", row_index))
             .w_full()
-            .h(px(34.))
+            .h(px(48.))
             .px_2()
             .rounded_md()
-            .aria_label(format!("{kind} {name} · {hint}"))
+            .aria_label(format!("{kind} {name} · {sites} · {hint}"))
             .cursor_pointer()
             .when(self.picker.cursor == Some(row_index), |r| {
                 r.bg(rgb(0x263049))
@@ -258,12 +282,17 @@ impl Shell {
                     .child(symbol),
             )
             .child(
-                div()
-                    .truncate()
+                col()
                     .flex_1()
-                    .text_size(px(14.))
-                    .when(state.is_some(), |d| d.text_color(rgb(color)))
-                    .child(name),
+                    .justify_center()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.))
+                            .when(state.is_some(), |d| d.text_color(rgb(color)))
+                            .child(name),
+                    )
+                    .child(label(sites).text_size(px(12.))),
             )
             .child(label(kind))
             .on_click(cx.listener(move |s, _, w, cx| {
@@ -276,13 +305,13 @@ impl Shell {
     pub(super) fn picker_overlay(&self, size: Size<Pixels>, cx: &mut Cx) -> Div {
         let width = f32::from(size.width);
         let height = f32::from(size.height);
-        let top = 90.
-            + if width < 1370. { 40. } else { 0. }
-            + if self.tabs.is_empty() { 0. } else { 48. };
-        let right = if width < 1370. {
-            (width - 520.).max(20.)
-        } else {
+        let top =
+            90. + if width < 966. { 40. } else { 0. } + if self.tabs.is_empty() { 0. } else { 48. };
+        // The narrow header puts the search controls on their own row.
+        let right = if width < 966. {
             20.
+        } else {
+            100. + (width - 966.) * 0.5
         };
         let n = self.picker.draft.len();
         let mut categories = row().gap_1().flex_shrink_0();
@@ -337,6 +366,38 @@ impl Shell {
         } else {
             panel = panel
                 .child(div().flex_shrink_0().child(Input::new(&self.term_input)))
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(
+                            btn(
+                                "strict",
+                                tr!("Strict", "Строгий"),
+                                !self.picker.draft_flexible,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.picker.draft_flexible = false;
+                                cx.notify()
+                            })),
+                        )
+                        .child(
+                            btn(
+                                "flexible",
+                                tr!("Flexible", "Гибкий"),
+                                self.picker.draft_flexible,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.picker.draft_flexible = true;
+                                cx.notify()
+                            })),
+                        )
+                        .child(label(if self.picker.draft_flexible {
+                            tr!("Any genre · supported tags", "Любой жанр · доступные теги")
+                        } else {
+                            tr!("Match all filters", "Все условия обязательны")
+                        })),
+                )
                 .child(
                     label(tr!(
                         "Click once to include, twice to exclude, three times to clear",
@@ -398,6 +459,7 @@ impl Shell {
                         btn("reset-facets", tr!("Reset", "Сбросить"), false).on_click(cx.listener(
                             |s, _, w, cx| {
                                 s.picker.draft.clear();
+                                s.picker.draft_flexible = false;
                                 s.switch_category(Category::All, w, cx)
                             },
                         )),
@@ -463,6 +525,16 @@ impl Shell {
             .overflow_x_scroll()
             .flex_shrink_0()
             .gap_1();
+        if self.picker.flexible {
+            bar = bar.child(
+                btn("strict-again", tr!("Flexible  ×", "Гибкий  ×"), true).on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.picker.flexible = false;
+                        s.search_current(s.query.clone(), 1, cx);
+                    },
+                )),
+            );
+        }
         for (i, item) in self.picker.applied.iter().enumerate() {
             let name = format!(
                 "{} · {}{}  ×",
@@ -485,6 +557,7 @@ impl Shell {
                 btn("clear-facets", tr!("Clear all", "Сбросить все"), false).on_click(cx.listener(
                     |s, _, _, cx| {
                         s.picker.applied.clear();
+                        s.picker.flexible = false;
                         s.search_current(s.query.clone(), 1, cx);
                     },
                 )),

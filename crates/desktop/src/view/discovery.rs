@@ -312,7 +312,16 @@ impl Shell {
             None
         };
         let mark = pin.as_ref().or_else(|| self.library.find(&item.id));
-        let note = if self.section == Section::Shelf
+        let skipped = (self.section == Section::Catalog)
+            .then(|| self.editions.skipped.get(item.id.source.as_str()))
+            .flatten();
+        let show_site = self.section == Section::Catalog
+            && self.picker.flexible
+            && !self.picker.applied.is_empty()
+            && self.credit.is_none();
+        let note = if let Some(terms) = skipped {
+            format_ui!("Skipped · {}", "Не учтено · {}", terms.join(", "))
+        } else if self.section == Section::Shelf
             && let Some(n) = self.landing.available(&item.id)
         {
             format!(
@@ -371,12 +380,16 @@ impl Shell {
                     ]
                 )
             )
-        } else if self.section == Section::Home {
+        } else if self.section == Section::Home || show_site {
             meta(&item)
         } else {
             format!("{} · {}", meta(&item), source(&item.id.source))
         };
-        let tip = item.title.clone();
+        let tip = if skipped.is_some() {
+            format!("{} · {} · {}", item.title, source(&item.id.source), note)
+        } else {
+            item.title.clone()
+        };
         let context = item.clone();
         col()
             .id(("card", i))
@@ -394,7 +407,24 @@ impl Shell {
             .hover(|b| b.text_color(rgb(0x88b8ff)))
             .active(|b| b.opacity(0.8))
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-            .child(self.cover(&item, width, width * 1.43))
+            .child(
+                self.cover(&item, width, width * 1.43)
+                    .when(show_site, |card| {
+                        card.child(
+                            div()
+                                .absolute()
+                                .top_2()
+                                .right_2()
+                                .rounded_full()
+                                .px_2()
+                                .py_1()
+                                .text_size(px(12.))
+                                .text_color(rgb(TXT))
+                                .bg(rgba(0x090b12e0))
+                                .child(source(&item.id.source)),
+                        )
+                    }),
+            )
             .child(label(note).mt_1())
             .child(
                 div()

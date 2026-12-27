@@ -387,7 +387,7 @@ impl Shell {
             .flex_wrap()
             .gap(px(14.))
             .content_start();
-        if count == 0
+        if count <= self.offset
             && ((self.pending > 0 && self.section == Section::Catalog)
                 || (self.section == Section::Shelf && self.shelf_job.is_some())
                 || (self.section == Section::Collections && self.loading))
@@ -402,7 +402,11 @@ impl Shell {
                 )
             }
         } else if count == 0 {
-            grid = grid.child(label(if self.section == Section::Catalog {
+            grid = grid.child(label(if self.section == Section::Catalog && self.more {
+                tr!("No matches yet. Select Next to keep searching.", "Здесь совпадений нет. Нажмите «Далее», чтобы искать дальше.")
+            } else if self.section == Section::Catalog && !self.picker.flexible && self.credit.is_none() && self.picker.applied.iter().filter(|f|!f.excluded).count() > 1 {
+                tr!("No titles match all filters. Try Flexible in Filters.", "Нет совпадений по всем условиям. В фильтрах можно включить гибкий режим.")
+            } else if self.section == Section::Catalog {
                 tr!("No results. Check the title or try another tag.", "Ничего не найдено. Проверьте название или попробуйте другой тег.")
             } else {
                 match self.section {
@@ -452,7 +456,7 @@ impl Shell {
                 }),
             ))
         }
-        if count > 0 {
+        if count > self.offset {
             footer = footer.child(label(format_ui!(
                 "{}–{} of {}",
                 "{}–{} из {}",

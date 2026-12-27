@@ -59,6 +59,22 @@ impl Shell {
             facets: self.picker.applied.clone(),
             ..Default::default()
         };
+        if query.credit.is_none()
+            && (self.library.filters.sort == Sort::Updated || !query.facets.is_empty())
+        {
+            let feed = self.editions.feed.take().unwrap_or_else(|| {
+                application::timeline::Feed::new(
+                    &self.registry,
+                    query,
+                    self.library.filters.clone(),
+                    self.picker.flexible,
+                )
+            });
+            self.catalog_batch(feed, generation, 0, cx);
+            self.refresh_covers(cx);
+            cx.notify();
+            return;
+        }
         for source in self.registry.iter() {
             let filters = self.library.filters.clone();
             if !query.supported(source.as_ref(), &filters) {
@@ -107,6 +123,56 @@ impl Shell {
         }
         self.refresh_covers(cx);
         cx.notify()
+    }
+    fn catalog_batch(
+        &mut self,
+        mut feed: application::timeline::Feed,
+        generation: usize,
+        empty: u8,
+        cx: &mut Cx,
+    ) {
+        self.pending = 1;
+        let limit = (self.offset + self.per_page)
+            .saturating_sub(self.results.len())
+            .clamp(1, if self.results.is_empty() { 3 } else { 6 });
+        let job = self.run(
+            cx,
+            async move {
+                let batch = feed.next(limit).await;
+                (feed, batch)
+            },
+            move |s, (feed, batch), cx| {
+                if generation != s.search_id {
+                    return;
+                }
+                s.pending = 0;
+                s.more = batch.more;
+                s.failed = batch.failed;
+                s.editions.skipped = batch.skipped;
+                let old = s.results.len();
+                s.editions.append(batch.results);
+                s.regroup();
+                let empty = if old == s.results.len() { empty + 1 } else { 0 };
+                s.queries.clear();
+                if s.section == Section::Catalog
+                    && s.more
+                    && s.results.len() < s.offset + s.per_page
+                    && empty < 2
+                {
+                    s.catalog_batch(feed, generation, empty, cx);
+                } else {
+                    s.editions.feed = Some(feed);
+                    if s.section == Section::Catalog && s.offset >= s.results.len() && s.offset > 0
+                    {
+                        s.offset = s.results.len().saturating_sub(1) / s.per_page * s.per_page;
+                    }
+                }
+                if s.active.is_none() && s.section == Section::Catalog {
+                    s.refresh_covers(cx)
+                }
+            },
+        );
+        self.queries.push(job);
     }
     pub fn clear_covers(&mut self) {
         self.cover_jobs.clear();

@@ -3,6 +3,8 @@ use domain::MangaId;
 use std::collections::HashSet;
 
 pub(crate) struct Sources {
+    pub feed: Option<application::timeline::Feed>,
+    pub skipped: HashMap<String, Vec<String>>,
     raw: Vec<SearchResult>,
     seen: HashSet<MangaId>,
     grouped: HashMap<MangaId, Vec<MangaId>>,
@@ -15,6 +17,8 @@ pub(crate) struct Sources {
 impl Sources {
     pub fn new(window: &mut Window, cx: &mut Cx) -> Self {
         Self {
+            feed: None,
+            skipped: HashMap::new(),
             raw: vec![],
             seen: HashSet::new(),
             grouped: HashMap::new(),
@@ -31,6 +35,8 @@ impl Sources {
         self.grouped.get(id).map_or(&[], Vec::as_slice)
     }
     pub fn reset(&mut self) {
+        self.feed = None;
+        self.skipped.clear();
         self.raw.clear();
         self.seen.clear();
         self.grouped.clear();
@@ -100,6 +106,9 @@ fn manga_link(raw: &str) -> Option<MangaId> {
 // Keep one return point, even when following several recommendations in a row.
 // Move the existing catalog data here, retaining no rendered covers or page textures.
 pub(crate) struct Similar {
+    feed: Option<application::timeline::Feed>,
+    skipped: HashMap<String, Vec<String>>,
+    flexible: bool,
     pub seed: SearchResult,
     section: Section,
     query: String,
@@ -129,6 +138,9 @@ impl Shell {
         } else {
             Similar {
                 seed,
+                feed: self.editions.feed.take(),
+                skipped: std::mem::take(&mut self.editions.skipped),
+                flexible: self.picker.flexible,
                 section: self.section,
                 query: self.query.clone(),
                 text: self.input.read(cx).value().to_string(),
@@ -162,6 +174,9 @@ impl Shell {
         self.library.filters.sort = prior.sort;
         self.picker.applied = prior.facets;
         self.editions.reset();
+        self.editions.feed = prior.feed;
+        self.editions.skipped = prior.skipped;
+        self.picker.flexible = prior.flexible;
         prior.raw.retain(|t| self.allowed(t));
         self.editions.append(prior.raw);
         self.regroup();
