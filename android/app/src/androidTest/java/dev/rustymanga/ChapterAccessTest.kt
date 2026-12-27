@@ -61,7 +61,7 @@ class ChapterAccessTest {
             ui.onNodeWithText(current.caption).performScrollTo().assertIsDisplayed()
             ui.onNodeWithText(next.caption).assertDoesNotExist()
             val work = WorkInfo(title, listOf("remanga:test"), "Читаю", emptyList(), true,
-                emptyList(), 7, emptyList(), 0f, 0L, null)
+                emptyList(), 7, emptyList(), 0f, 0L, null, null, false, false)
             m.library.clearLocked(work, rows, listOf("remanga"))
             assertTrue(next.id in m.library.changes.getStringSet(key, null).orEmpty())
             m.library.clearLocked(work, rows, listOf("readmanga"))

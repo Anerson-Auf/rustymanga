@@ -84,6 +84,18 @@ class Library(context: Context) {
         get() = GestureMode.from(prefs.getInt("defaultGestures", -1)) ?: GestureMode.Edges
         set(value) { prefs.edit().putInt("defaultGestures", value.code).apply() }
 
+    fun migrateStars(core: Mobile): Shelf {
+        if (enabled("starsMigrated")) return core.shelf()
+        val stars = prefs.all.mapNotNull { (key, value) ->
+            if (!key.startsWith("work:") || value !is String) return@mapNotNull null
+            val old = runCatching { JSONObject(value).optInt("stars") }.getOrNull() ?: return@mapNotNull null
+            if (old in 1..5) key.removePrefix("work:") to old else null
+        }.toMap()
+        val state = if (stars.isEmpty()) core.shelf() else core.migrateStars(stars)
+        toggle("starsMigrated", true)
+        return state
+    }
+
     fun options(key: String) = if (!prefs.contains("work:$key")) Options() else prefs.objectAt("work:$key").run {
         Options(optBoolean("rtl"), optBoolean("trim"), optBoolean("smart", true), GestureMode.overrideFor(this),
             optString("site"), optString("team"), optInt("stars"), optString("note"),
@@ -134,7 +146,7 @@ class Library(context: Context) {
     fun related(shelf: Shelf, item: Title) = picks(shelf, item).map { it.first }
     fun picks(shelf: Shelf, item: Title? = null): List<Pair<Title, List<String>>> {
         val cached = known()
-        val library = shelf.works.flatMap { listOf(it.title.key) + it.aliases }.toSet()
+        val library = shelf.works.filterNot { it.ratingOnly }.flatMap { listOf(it.title.key) + it.aliases }.toSet()
         val weights = mutableMapOf<String, Int>()
         if (item == null) {
             shelf.works.filter { it.lastRead > 0 && it.status != "Брошено" }.forEach { w ->

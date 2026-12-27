@@ -30,6 +30,7 @@ fun Home(m: MangaModel) {
     var accounts by remember { mutableStateOf(false) }
     var personalize by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var interestQuery by rememberSaveable { mutableStateOf("") }
     var libraryQuery by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("Все") }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -45,6 +46,12 @@ fun Home(m: MangaModel) {
     val browsing = m.section == Section.Browse
     val lib = m.shelf!!
     val home = m.section == Section.Home
+    val interests = m.section == Section.Library && filter == "Интересы"
+    if (interests) {
+        LaunchedEffect(lib, m.interests.revision) {
+            m.interests.load(m.mangaApp.core, lib)
+        }
+    }
     val recent = remember(lib) { lib.history.filter { it.number.isNotEmpty() }.distinctBy { it.title.key }.take(12) }
     val fresh = remember(lib, m.checking) { lib.works.filter { updates(m, it).isNotEmpty() }.sortedByDescending { it.lastRead } }
     fun enabled(row: ShelfRow) = row.name !in m.hiddenShelves
@@ -208,20 +215,21 @@ fun Home(m: MangaModel) {
                 }
             } else {
                 val history = filter == "История"
-                val term = libraryQuery.trim()
+                val term = (if (interests) interestQuery else libraryQuery).trim()
                 fun Title.matchesQuery() = term.isEmpty() || names().any { it.contains(term, ignoreCase = true) }
                 val people = m.people.filter { it.name.contains(term, ignoreCase = true) }
                 item(span = full, key = "library-search") {
-                    SearchBox(libraryQuery, { libraryQuery = it }, tr(R.string.search_library))
+                    if (interests) SearchBox(interestQuery, { interestQuery = it }, tr(R.string.interest_search))
+                    else SearchBox(libraryQuery, { libraryQuery = it }, tr(R.string.search_library))
                 }
                 item(span = full) {
                     Column {
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            (listOf("Все", "История", "Избранное", "Закладки", "Загрузки", "Подписки") + statuses).forEach { label ->
+                            (listOf("Все", "Интересы", "История", "Избранное", "Закладки", "Загрузки", "Подписки") + statuses).forEach { label ->
                                 FilterChip(filter == label, { filter = label; folder = null; tag = null }, { Text(libraryLabel(label)) })
                             }
                         }
-                        if (filter !in listOf("История","Избранное","Закладки","Загрузки","Подписки")) {
+                        if (!interests && filter !in listOf("История","Избранное","Закладки","Загрузки","Подписки")) {
                             CollectionFilters(m, folder, tag, { folder = it }, { tag = it })
                         }
                         if (filter == "Подписки") {
@@ -239,7 +247,9 @@ fun Home(m: MangaModel) {
                         }
                     }
                 }
-                if (history || filter in listOf("Закладки","Избранное")) {
+                if (interests) {
+                    interestGrid(m.interests, lib, term) { m.book(it) }
+                } else if (history || filter in listOf("Закладки","Избранное")) {
                     val list = when {
                         history -> lib.history.filter { it.number.isNotEmpty() }
                         filter == "Закладки" -> lib.pins
@@ -281,7 +291,7 @@ fun Home(m: MangaModel) {
                             "Подписки" -> w.watch
                             else -> w.status == filter
                         }
-                        matching && w.title.matchesQuery() && (folder == null || folder in w.folders) &&
+                        !w.ratingOnly && matching && w.title.matchesQuery() && (folder == null || folder in w.folders) &&
                             (tag == null || tag in m.library.options(w.title.key).tags)
                     }.sortedByDescending { it.lastRead }
                     if (books.isEmpty() && (filter != "Подписки" || people.isEmpty())) item(span = full) {
@@ -290,8 +300,7 @@ fun Home(m: MangaModel) {
                     items(books, key = { it.title.key }) { work ->
                         Column {
                             Tile(work.title) { m.book(work.title) }
-                            val rating = m.library.options(work.title.key).stars
-                            Caption(libraryLabel(work.status) + if (rating > 0) " · ★ $rating" else "")
+                            Caption(libraryLabel(work.status) + (work.score?.let { " · ★ $it/10" } ?: ""))
                             if (work.unread > 0) Caption(tr(R.string.remaining, work.unread))
                         }
                     }

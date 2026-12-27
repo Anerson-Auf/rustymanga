@@ -31,6 +31,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod interests;
 mod library;
 mod sync;
 #[cfg(test)]

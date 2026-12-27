@@ -49,6 +49,7 @@ internal fun tr(@StringRes id: Int, vararg args: Any?) = Languages.resources.get
 
 internal fun libraryLabel(value: String) = when (value) {
     "Все" -> tr(R.string.all)
+    "Интересы" -> tr(R.string.interests)
     "История" -> tr(R.string.history)
     "Избранное" -> tr(R.string.favorites)
     "Закладки" -> tr(R.string.bookmarks)

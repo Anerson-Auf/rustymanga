@@ -48,6 +48,10 @@ fun BookScreen(m: MangaModel, item: Title) {
     var reveal by remember { mutableStateOf(false) }
     val mark = m.mark
     val details = m.details
+    val needsTerms = m.work?.needsRatingTerms == true
+    LaunchedEffect(item.key, needsTerms, details) {
+        if (needsTerms && details != null) m.fillRatingTerms(item, details)
+    }
     val catalogChoices = if (m.section == Section.Browse) m.choices else emptyList()
     val snapshot = m.selection
     val rows = snapshot?.rows.orEmpty()
@@ -129,6 +133,7 @@ fun BookScreen(m: MangaModel, item: Title) {
                             Text(if (it.completed) tr(R.string.finished) else tr(R.string.ongoing), color = Link, fontSize = 14.sp)
                         }
                         if (resume != null) Caption(tr(R.string.reading_position, resume.number, (mark?.page ?: 0) + 1), lines = 2)
+                        ScoreButton(m.work?.score, m::rate)
                     }
                 }
                 m.loading?.let { Row(verticalAlignment = Alignment.CenterVertically) {

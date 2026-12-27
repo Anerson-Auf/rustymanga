@@ -19,11 +19,33 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.*
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.Request
 
 private const val MaxBytes = 32L * 1024 * 1024
 private const val TileHeight = 768
+
+internal object MangaLibPageFallback : Interceptor {
+    private const val Origin = "https://mangalib.me/"
+    private val page = Regex("/manga/[^/]+/chapters/[^/]+/[^/]+")
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (response.code !in 500..599 || response.priorResponse != null) return response
+        val url = request.url
+        if (!url.isHttps || url.host != "img3.cdnlibs.org" || url.port != 443 ||
+            url.encodedUsername.isNotEmpty() || url.encodedPassword.isNotEmpty() ||
+            url.query != null || url.fragment != null || !page.matches(url.encodedPath) ||
+            request.method != "GET" || request.header("Referer") != Origin ||
+            request.header("Authorization") != null || request.header("Cookie") != null) return response
+        response.close()
+        val mirror = url.newBuilder().host("img3.cdnrulib.link").build()
+        return chain.proceed(Request.Builder().url(mirror).header("Referer", Origin).build())
+    }
+}
 
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 class PageImages(private val app: MangaApp) {
@@ -31,6 +53,7 @@ class PageImages(private val app: MangaApp) {
         .maxSizeBytes(192L * 1024 * 1024).build()
     private val client = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS)
         .followSslRedirects(false).build()
+    private val publicClient = client.newBuilder().addInterceptor(MangaLibPageFallback).build()
     private val locks = Array(16) { Mutex() }
     private val network = Semaphore(3)
     val decode = Semaphore(1)
@@ -66,7 +89,7 @@ class PageImages(private val app: MangaApp) {
                         if (referer.isNotBlank()) header("Referer", referer)
                     }.build()
                     require(request.url.isHttps)
-                    val call = client.newCall(request)
+                    val call = (if (privatePage) client else publicClient).newCall(request)
                     coroutineScope {
                         val guard = launch(start = CoroutineStart.UNDISPATCHED) {
                             try { awaitCancellation() } finally { call.cancel() }

@@ -14,6 +14,9 @@ pub struct WorkInfo {
     pub offset: f32,
     pub last_read: i64,
     pub continuous: Option<bool>,
+    pub score: Option<i32>,
+    pub needs_rating_terms: bool,
+    pub rating_only: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -105,6 +108,9 @@ impl Mobile {
                     fresh: w.fresh.clone(),
                     offset: w.offset,
                     last_read: w.last_read as i64,
+                    score: w.score().map(i32::from),
+                    needs_rating_terms: w.needs_rating_terms(),
+                    rating_only: w.rating_only(),
                     continuous: w.reader.as_ref().map(|r| r.continuous),
                 })
                 .collect(),

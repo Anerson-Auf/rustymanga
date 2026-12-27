@@ -30,7 +30,7 @@ class CatalogTest {
         val catalog = uniffi.rustymanga_mobile.Title("mangalib", "catalog", "Находка", null, null, "", null, null, null)
         fun work(name: String, english: String) = uniffi.rustymanga_mobile.WorkInfo(
             catalog.copy(slug = english, name = name, english = english), emptyList(), "Прочитано",
-            emptyList(), false, emptyList(), 0, emptyList(), 0f, 0L, null)
+            emptyList(), false, emptyList(), 0, emptyList(), 0f, 0L, null, null, false, false)
         val choice = CatalogChoice(CatalogTerm("Боевик", false), false)
         val results = listOf(catalog)
         ui.runOnIdle {
@@ -53,6 +53,13 @@ class CatalogTest {
         ui.onNodeWithText("Луна").assertIsDisplayed()
         ui.onNodeWithText("Солнце").assertDoesNotExist()
         capture("library-search")
+        ui.onNodeWithText(tr(R.string.interests)).performClick()
+        ui.onNodeWithText(tr(R.string.interest_search)).assertIsDisplayed()
+        ui.waitUntil(10000) { m.interests.profile != null }
+        val rated = requireNotNull(m.interests.profile).rated
+        ui.onNodeWithText(if (rated == 0) tr(R.string.interest_none) else tr(R.string.interest_count, rated)).assertIsDisplayed()
+        ui.onNodeWithText(libraryLabel("Все")).performClick()
+        ui.onNodeWithText("moon").assertIsDisplayed()
         ui.onNodeWithText(tr(R.string.catalog)).performClick()
         ui.onNodeWithText(catalog.name).assertIsDisplayed()
         ui.onNodeWithText("Наход").assertIsDisplayed()
