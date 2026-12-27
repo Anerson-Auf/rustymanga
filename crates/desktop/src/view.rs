@@ -1767,7 +1767,7 @@ impl Render for Shell {
                 s.pointer(e.position, w.viewport_size(), cx)
             }))
             .on_any_mouse_down(cx.listener(|s, _, _, cx| {
-                if s.preview.dismiss() {
+                if !s.preview.over_panel() && s.preview.dismiss() {
                     cx.notify();
                 }
             }))
@@ -1929,7 +1929,7 @@ impl Render for Shell {
                     || (!self.immersive() && !matches!(self.update, Update::Idle)),
                 |b| b.child(self.update_bar(cx)),
             )
-            .children(self.preview_panel(w))
+            .children(self.preview_panel(w, cx))
             .when(self.picker.open && self.active.is_none(), |b| {
                 b.child(self.picker_overlay(w.viewport_size(), cx))
             })

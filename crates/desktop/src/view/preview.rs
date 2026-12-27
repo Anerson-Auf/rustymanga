@@ -12,6 +12,9 @@ struct Target {
     bounds: Bounds<Pixels>,
     pointer: Pixels,
     visible: bool,
+    over_card: bool,
+    over_panel: bool,
+    close: Option<Task<()>>,
     job: Option<Job>,
     info: Option<MangaInfo>,
 }
@@ -29,6 +32,10 @@ fn prepare(mut info: MangaInfo) -> MangaInfo {
 }
 
 impl Preview {
+    pub(super) fn over_panel(&self) -> bool {
+        self.target.as_ref().is_some_and(|t| t.over_panel)
+    }
+
     pub(crate) fn dismiss(&mut self) -> bool {
         self.target.take().is_some_and(|t| t.visible)
     }
@@ -60,7 +67,42 @@ fn placement(view: f32, left: f32, right: f32, pointer: f32) -> (f32, f32, bool)
     }
 }
 
+// Include the gutter in the panel hitbox, except when the narrow-window
+// fallback positions the panel inside the card next to the pointer.
+fn gutter(bounds: Bounds<Pixels>, x: f32, width: f32, forward: bool) -> f32 {
+    if forward {
+        x - f32::from(bounds.right())
+    } else {
+        f32::from(bounds.left()) - (x + width)
+    }
+    .clamp(0., 10.)
+}
+
 impl Shell {
+    fn update_preview_hover(&mut self, cx: &mut Cx) {
+        let Some(t) = self.preview.target.as_mut() else {
+            return;
+        };
+        // GPUI can deliver enter and leave in either order. Keep the dismissal
+        // timer independent of the request so crossing never restarts it.
+        if t.over_card || t.over_panel {
+            t.close = None;
+        } else if !t.visible {
+            self.preview.dismiss();
+        } else if t.close.is_none() {
+            t.close = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let _ = weak.update(cx, |s, cx| {
+                    if s.preview.dismiss() {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+
     pub(super) fn preview_card(
         &self,
         card: Stateful<Div>,
@@ -77,17 +119,20 @@ impl Shell {
                     .inset_0(),
             )
             .on_hover(cx.listener(move |s, over: &bool, w, cx| {
-                if !over {
-                    if s.preview.target.as_ref().is_some_and(|t| {
-                        t.item.id == item.id
-                            && (t.bounds == bounds.get() || !t.bounds.contains(&w.mouse_position()))
-                    }) && s.preview.dismiss()
-                    {
-                        cx.notify();
-                    }
+                if let Some(t) = s.preview.target.as_mut()
+                    && t.item.id == item.id
+                    && (t.bounds == bounds.get()
+                        || (!over && !t.bounds.contains(&w.mouse_position())))
+                {
+                    t.over_card = *over;
+                    s.update_preview_hover(cx);
                     return;
                 }
-                if s.active.is_some() || s.menu.is_some() || s.picker.open || !w.is_window_active()
+                if !over
+                    || s.active.is_some()
+                    || s.menu.is_some()
+                    || s.picker.open
+                    || !w.is_window_active()
                 {
                     return;
                 }
@@ -103,6 +148,9 @@ impl Shell {
                     bounds: bounds.get(),
                     pointer: w.mouse_position().x,
                     visible: false,
+                    over_card: true,
+                    over_panel: false,
+                    close: None,
                     job: Some(delay),
                     info: None,
                 });
@@ -149,7 +197,11 @@ impl Shell {
         self.preview.target = Some(target);
     }
 
-    pub(super) fn preview_panel(&self, w: &Window) -> Option<impl IntoElement + use<>> {
+    pub(super) fn preview_panel(
+        &self,
+        w: &Window,
+        cx: &mut Cx,
+    ) -> Option<impl IntoElement + use<>> {
         let t = self.preview.target.as_ref().filter(|t| t.visible)?;
         let item = &t.item;
         let size = w.viewport_size();
@@ -269,13 +321,27 @@ impl Shell {
                 "Не удалось загрузить описание"
             )));
         }
-        // Keep the preview passive so moving across the row still hits the next poster.
         let y = t.bounds.top().max(px(42.));
+        let gap = gutter(t.bounds, x, width, forward);
+        let serial = self.preview.serial;
+        let hitbox = div()
+            .id(("preview-area", serial))
+            .occlude()
+            .when(forward, |b| b.pl(px(gap)))
+            .when(!forward, |b| b.pr(px(gap)))
+            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                if s.preview.serial == serial
+                    && let Some(t) = s.preview.target.as_mut().filter(|t| t.visible)
+                {
+                    t.over_panel = *over;
+                    s.update_preview_hover(cx);
+                }
+            }));
         Some(
             anchored()
-                .position(point(px(x), y))
+                .position(point(px(if forward { x - gap } else { x }), y))
                 .snap_to_window_with_margin(px(12.))
-                .child(div().child(panel.with_animation(
+                .child(hitbox.child(panel.with_animation(
                     ("title-preview", self.preview.serial),
                     Animation::new(Duration::from_millis(160)),
                     move |panel, progress| {
@@ -359,7 +425,16 @@ fn terms<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{placement, warning_term};
+    use super::{Bounds, gutter, placement, point, px, size, warning_term};
+
+    #[test]
+    fn gutter_connects_both_sides_without_covering_the_card() {
+        let card = Bounds::new(point(px(400.), px(10.)), size(px(180.), px(300.)));
+        assert_eq!(gutter(card, 590., 370., true), 10.);
+        assert_eq!(gutter(card, 20., 370., false), 10.);
+        assert_eq!(gutter(card, 500., 280., true), 0.);
+        assert_eq!(gutter(card, 210., 280., false), 0.);
+    }
 
     #[test]
     fn warnings_precede_ordinary_terms_without_reordering_them() {
