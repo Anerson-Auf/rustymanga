@@ -1,0 +1,240 @@
+use crate::{
+    SourceRegistry,
+    reader::{known_kind, title_key},
+};
+use domain::{MangaId, SearchResult};
+use futures::{StreamExt, stream};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+/// Lives for one search. No covers, descriptions or persistent library links.
+#[derive(Clone, Default)]
+pub struct EditionIndex {
+    names: HashMap<MangaId, Option<String>>,
+}
+
+fn original(name: &str) -> Option<String> {
+    let name = title_key(name);
+    let native = name
+        .chars()
+        .filter(|c| matches!(c, '가'..='힣' | '一'..='鿿' | 'ぁ'..='ヿ'));
+    (native.take(5).count() >= 5).then_some(name)
+}
+
+fn words(row: &SearchResult) -> HashSet<String> {
+    [
+        Some(&row.title),
+        row.english_title.as_ref(),
+        row.original_title.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
+    .filter(|s| s.chars().count() >= 3)
+    .map(str::to_lowercase)
+    .filter(|s| {
+        !matches!(
+            s.as_str(),
+            "and"
+                | "the"
+                | "from"
+                | "for"
+                | "with"
+                | "that"
+                | "как"
+                | "для"
+                | "что"
+                | "это"
+                | "или"
+        )
+    })
+    .take(40)
+    .collect()
+}
+
+pub(crate) fn compatible_format(a: &SearchResult, b: &SearchResult) -> bool {
+    !matches!((a.year,b.year), (Some(x),Some(y)) if x!=y)
+        && !matches!((known_kind(&a.kind), known_kind(&b.kind)), (Some(x),Some(y)) if x!=y)
+}
+
+impl EditionIndex {
+    pub fn original(&self, id: &MangaId) -> Option<&str> {
+        self.names.get(id)?.as_deref()
+    }
+
+    pub(crate) fn key(&self, row: &SearchResult) -> Option<String> {
+        row.original_title
+            .as_deref()
+            .and_then(original)
+            .or_else(|| self.original(&row.id).map(str::to_owned))
+    }
+
+    // Shared words are a reason to check metadata, never evidence to merge.
+    pub fn candidates(&self, rows: &[SearchResult]) -> Vec<MangaId> {
+        let mut postings: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut pairs = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            if !matches!(row.id.source.as_str(), "mangalib" | "remanga" | "slashlib") {
+                continue;
+            }
+            let mut hits = HashMap::new();
+            for word in words(row) {
+                let prior = postings.entry(word).or_default();
+                if prior.len() < 32 {
+                    for &j in prior.iter() {
+                        if row.id.source != rows[j].id.source {
+                            *hits.entry(j).or_insert(0) += 1;
+                        }
+                    }
+                    prior.push(i);
+                }
+            }
+            for (j, count) in hits {
+                let other = &rows[j];
+                if count >= 3
+                    && compatible_format(row, other)
+                    && title_key(&row.title) != title_key(&other.title)
+                    && ![row, other]
+                        .iter()
+                        .any(|r| self.names.get(&r.id).is_some_and(Option::is_none))
+                {
+                    pairs.push((std::cmp::Reverse(count), j, i));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        let mut ids = Vec::new();
+        for (_, j, i) in pairs {
+            for r in [&rows[j], &rows[i]] {
+                if self.key(r).is_none() && !ids.contains(&r.id) {
+                    ids.push(r.id.clone());
+                }
+            }
+            if ids.len() >= 3 {
+                break;
+            }
+        }
+        ids
+    }
+
+    pub async fn verify(&mut self, registry: &SourceRegistry, rows: &[SearchResult]) {
+        self.resolve(registry, self.candidates(rows)).await;
+    }
+
+    pub async fn resolve(&mut self, registry: &SourceRegistry, ids: Vec<MangaId>) {
+        let mut requests = stream::iter(ids)
+            .map(|id| async move {
+                let name = async {
+                    let source = registry.get(&id.source)?;
+                    let names = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        source.original_names(&id.external_id),
+                    )
+                    .await
+                    .ok()?
+                    .ok()?;
+                    let mut keys = names.iter().filter_map(|s| original(s));
+                    let first = keys.next()?;
+                    keys.all(|key| key == first).then_some(first)
+                }
+                .await;
+                (id, name)
+            })
+            .buffer_unordered(2);
+        while let Some((id, name)) = requests.next().await {
+            self.names.insert(id, name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::Library;
+    use domain::{MangaKind, SourceId};
+    fn title(site: &str, title: &str, english: &str) -> SearchResult {
+        SearchResult {
+            id: MangaId {
+                source: SourceId::new(site),
+                external_id: site.into(),
+            },
+            title: title.into(),
+            english_title: Some(english.into()),
+            original_title: None,
+            cover_url: None,
+            rating: None,
+            kind: Some(MangaKind::Manhwa),
+            year: Some(2026),
+        }
+    }
+
+    #[test]
+    fn translations_need_verification_and_keep_both_editions() {
+        let a = title(
+            "mangalib",
+            "Разнорабочий Ким наслаждается жизнью с авто-охотой",
+            "Laborer Kim Sucks Honey with Auto-Hunting",
+        );
+        let b = title(
+            "remanga",
+            "Ким-строитель кайфует благодаря автофарму",
+            "Nogada Kim, honey by automatic hunting",
+        );
+        let mut rows = [a, b];
+        let mut lib = Library::default();
+        let mut index = EditionIndex::default();
+        assert!(index.candidates(&rows[..1]).is_empty());
+        assert_eq!(index.candidates(&rows).len(), 2);
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+        let original_name = original("노가다 김씨, 자동사냥으로 꿀 빱니다");
+        index
+            .names
+            .insert(rows[0].id.clone(), original_name.clone());
+        index.names.insert(rows[1].id.clone(), None);
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+        index.names.insert(
+            rows[1].id.clone(),
+            original("노가다 김씨, 자동사냥으로 꿀 빱니다 2"),
+        );
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+        index
+            .names
+            .insert(rows[1].id.clone(), original_name.clone());
+        assert!(index.candidates(&rows).is_empty());
+        rows[0].year = None;
+        let groups = lib.group_catalog(&rows, &index);
+        assert_eq!(groups.len(), 1);
+        let ids = groups[0].iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids[0], rows[0].id);
+        assert_eq!(lib.edition_plan(&ids[0], &ids).direct.len(), 2);
+        assert!(lib.collection.works.is_empty());
+        rows.reverse();
+        assert_eq!(lib.group_catalog(&rows, &index)[0][0].id, rows[0].id);
+        rows[1].year = Some(2021);
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+        rows[1].year = None;
+        rows[1].kind = Some(MangaKind::Novel);
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+        rows[1].kind = Some(MangaKind::Manhwa);
+        let mut third = rows[0].clone();
+        third.id.external_id = "conflict".into();
+        index.names.insert(third.id.clone(), original_name);
+        assert_eq!(
+            lib.group_catalog(&[rows[0].clone(), rows[1].clone(), third], &index)
+                .len(),
+            3
+        );
+        lib.work_mut(&rows[0]).excluded.push(rows[1].id.clone());
+        assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
+    }
+    #[test]
+    fn no_lookup_for_weak_overlap_or_incompatible_formats() {
+        let index = EditionIndex::default();
+        let a = title("mangalib", "Легенда Кима", "Legend of Kim");
+        let mut b = title("remanga", "Герой Ким", "Hero Kim");
+        assert!(index.candidates(&[a.clone(), b.clone()]).is_empty());
+        b.english_title = Some("The Legend of Hero Kim".into());
+        b.kind = Some(MangaKind::Novel);
+        assert!(index.candidates(&[a, b]).is_empty());
+    }
+}

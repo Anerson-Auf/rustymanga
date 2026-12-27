@@ -390,6 +390,22 @@ impl MangaSource for MangaLibSource {
         SourceId::new(self.name)
     }
 
+    async fn original_names(&self, slug: &str) -> SourceResult<Vec<String>> {
+        #[derive(serde::Deserialize)]
+        struct Names {
+            #[serde(rename = "otherNames")]
+            names: Option<Vec<String>>,
+        }
+        let request = self
+            .client
+            .get(format!("{}/{slug}", Self::BASE_URL))
+            .query(&[("fields[]", "otherNames")]);
+        Ok(Self::execute::<Names>(request)
+            .await?
+            .names
+            .unwrap_or_default())
+    }
+
     async fn get_info(&self, slug: &str) -> SourceResult<MangaInfo> {
         let url = format!("{}/{slug}", Self::BASE_URL);
         let query: Vec<_> = Self::MANGA_FIELDS

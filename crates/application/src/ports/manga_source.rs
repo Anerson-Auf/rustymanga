@@ -11,6 +11,11 @@ pub trait MangaSource: Send + Sync {
 
     async fn get_info(&self, slug: &str) -> SourceResult<MangaInfo>;
 
+    /// Optional original-script titles for verifying a potential catalogue duplicate.
+    async fn original_names(&self, _slug: &str) -> SourceResult<Vec<String>> {
+        Ok(vec![])
+    }
+
     async fn get_chapters(&self, slug: &str) -> SourceResult<Vec<Chapter>>;
 
     async fn get_pages(

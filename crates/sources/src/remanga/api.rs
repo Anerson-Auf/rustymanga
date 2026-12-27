@@ -332,6 +332,15 @@ impl MangaSource for ReMangaSource {
         SourceId::new(Self::SOURCE_ID)
     }
 
+    async fn original_names(&self, slug: &str) -> SourceResult<Vec<String>> {
+        Ok(self
+            .get_title(slug)
+            .await?
+            .another_name
+            .into_iter()
+            .collect())
+    }
+
     async fn get_info(&self, slug: &str) -> SourceResult<MangaInfo> {
         let title = self.get_title(slug).await?;
 

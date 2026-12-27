@@ -1,3 +1,7 @@
+mod editions;
+pub use editions::EditionIndex;
+pub(crate) use editions::compatible_format;
+
 use domain::MangaKind;
 use serde::{Deserialize, Serialize};
 

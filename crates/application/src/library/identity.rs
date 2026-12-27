@@ -1,4 +1,5 @@
 use super::{Book, Library, Status, Work};
+use crate::catalog::{EditionIndex, compatible_format};
 use crate::reader::{equivalent, known_kind, title_key};
 use domain::{MangaId, SearchResult};
 use std::{
@@ -389,6 +390,14 @@ impl Library {
 
     /// Keep the first visible card stable while slower providers finish searching.
     pub fn group_results<'a>(&self, rows: &'a [SearchResult]) -> Vec<Vec<&'a SearchResult>> {
+        self.group_catalog(rows, &EditionIndex::default())
+    }
+
+    pub fn group_catalog<'a>(
+        &self,
+        rows: &'a [SearchResult],
+        index: &EditionIndex,
+    ) -> Vec<Vec<&'a SearchResult>> {
         let owners: HashMap<_, _> = self
             .collection
             .works
@@ -396,58 +405,75 @@ impl Library {
             .flat_map(|w| w.ids().map(move |id| (id, w.as_ref())))
             .collect();
         let mut groups: Vec<Vec<&SearchResult>> = Vec::new();
-        let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_title: HashMap<_, Vec<usize>> = HashMap::new();
         let mut by_work = HashMap::new();
         let mut seen = HashSet::new();
         let mut counts = HashMap::new();
-        for row in rows {
-            if seen.insert(&row.id) {
-                *counts
-                    .entry((title_key(&row.title), &row.id.source))
-                    .or_insert(0usize) += 1;
-            }
-        }
-        seen.clear();
-        for row in rows {
-            if !seen.insert(&row.id) {
-                continue;
-            }
-            let key = title_key(&row.title);
+        // Keep local names and verified native titles in distinct namespaces.
+        let entries = rows
+            .iter()
+            .filter(|row| seen.insert(&row.id))
+            .map(|row| {
+                let keys = [(false, title_key(&row.title))]
+                    .into_iter()
+                    .chain(index.key(row).map(|name| (true, name)))
+                    .collect::<Vec<_>>();
+                for key in &keys {
+                    *counts
+                        .entry((key.clone(), &row.id.source))
+                        .or_insert(0usize) += 1;
+                }
+                (row, keys)
+            })
+            .collect::<Vec<_>>();
+        for (row, keys) in entries {
             let work = owners.get(&row.id).copied();
             let exact = work.and_then(|w| by_work.get(&w.uid).copied());
-            let indices = by_title.entry(key.clone()).or_default();
             let slot = exact
                 .or_else(|| {
-                    if counts[&(key.clone(), &row.id.source)] != 1 {
-                        return None;
+                    let mut possible = HashSet::new();
+                    for key in &keys {
+                        if counts[&(key.clone(), &row.id.source)] != 1 {
+                            continue;
+                        }
+                        for &n in by_title.get(key).into_iter().flatten() {
+                            if groups[n].iter().all(|other| {
+                                other.id.source != row.id.source
+                                    && counts.get(&(key.clone(), &other.id.source)) == Some(&1)
+                                    && (if key.0 {
+                                        compatible_format(other, row)
+                                            && index.key(other).as_ref() == Some(&key.1)
+                                    } else {
+                                        equivalent(other, row) && compatible(other, row)
+                                    })
+                                    && !work.is_some_and(|w| w.excluded.contains(&other.id))
+                                    && !owners.get(&other.id).is_some_and(|w| {
+                                        w.excluded.contains(&row.id)
+                                            || w.ids().any(|id| {
+                                                id.source == row.id.source && id != &row.id
+                                            })
+                                    })
+                                    && !work.is_some_and(|w| {
+                                        w.ids().any(|id| {
+                                            id.source == other.id.source && id != &other.id
+                                        })
+                                    })
+                            }) {
+                                possible.insert(n);
+                            }
+                        }
                     }
-                    let mut possible = indices.iter().copied().filter(|&n| {
-                        groups[n].iter().all(|other| {
-                            other.id.source != row.id.source
-                                && counts.get(&(key.clone(), &other.id.source)) == Some(&1)
-                                && equivalent(other, row)
-                                && compatible(other, row)
-                                && !work.is_some_and(|w| w.excluded.contains(&other.id))
-                                && !owners.get(&other.id).is_some_and(|w| {
-                                    w.excluded.contains(&row.id)
-                                        || w.ids()
-                                            .any(|id| id.source == row.id.source && id != &row.id)
-                                })
-                                && !work.is_some_and(|w| {
-                                    w.ids()
-                                        .any(|id| id.source == other.id.source && id != &other.id)
-                                })
-                        })
-                    });
-                    let first = possible.next()?;
-                    possible.next().is_none().then_some(first)
+                    (possible.len() == 1).then(|| *possible.iter().next().unwrap())
                 })
                 .unwrap_or_else(|| {
                     groups.push(Vec::new());
                     groups.len() - 1
                 });
-            if !indices.contains(&slot) {
-                indices.push(slot);
+            for key in keys {
+                let indices = by_title.entry(key).or_default();
+                if !indices.contains(&slot) {
+                    indices.push(slot);
+                }
             }
             if let Some(w) = work {
                 by_work.insert(&w.uid, slot);

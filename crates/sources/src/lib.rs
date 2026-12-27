@@ -117,3 +117,40 @@ async fn timeline_live() {
         assert!(!batch.results.is_empty());
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "uses public MangaLib and ReManga catalogues"]
+async fn catalog_verified_editions_live() {
+    use application::{catalog::EditionIndex, reader::Library};
+    let registry = registry().unwrap();
+    let mut rows = vec![];
+    for (site, query, slug) in [
+        (
+            "mangalib",
+            "Разнорабочий Ким",
+            "272739--nogada-gimssi-jadongsanyang-eulo-kkul-ppabnida",
+        ),
+        (
+            "remanga",
+            "Ким-строитель",
+            "rmnogada-kim-honey-by-automatic-hunting",
+        ),
+    ] {
+        let source = registry.get(&domain::SourceId::new(site)).unwrap();
+        let page = source.search(query, 1).await.unwrap();
+        rows.push(
+            page.results
+                .into_iter()
+                .find(|r| r.id.external_id == slug)
+                .unwrap(),
+        );
+    }
+    let mut index = EditionIndex::default();
+    index.verify(&registry, &rows).await;
+    let library = Library::default();
+    let groups = library.group_catalog(&rows, &index);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].len(), 2);
+    assert!(index.candidates(&rows).is_empty());
+}
