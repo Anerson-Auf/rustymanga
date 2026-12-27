@@ -104,7 +104,7 @@ impl Work {
     }
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, PartialEq)]
 pub struct Affinity {
     pub name: String,
     pub count: usize,
@@ -118,7 +118,7 @@ impl Affinity {
     }
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, PartialEq)]
 pub struct Interests {
     pub rated: usize,
     pub average: f32,
@@ -192,13 +192,23 @@ impl Library {
             }
         }
         result.average /= result.rated.max(1) as f32;
-        for (group, out) in groups
-            .into_iter()
-            .zip([&mut result.genres, &mut result.tags])
-        {
+        let [genres, tags] = groups;
+        for (group, out, tags) in [
+            (genres, &mut result.genres, false),
+            (tags, &mut result.tags, true),
+        ] {
             for mut a in group.into_values() {
                 a.average /= a.count as f32;
                 out.push(a);
+            }
+            // Preserve all statistics, but break ties in favor of story tags over format.
+            if tags {
+                out.sort_by_cached_key(|a| {
+                    matches!(
+                        normalized(&a.name).as_str(),
+                        "в цвете" | "веб" | "web" | "full color" | "full colour" | "цветное"
+                    )
+                });
             }
             out.sort_by(|a, b| {
                 b.weight()
@@ -351,6 +361,33 @@ mod tests {
         assert!(!lib.interests().can_suggest());
         lib.work_mut(&item).rate(None, &[], &[]);
         assert_eq!(lib.interests().rated, 1);
+    }
+
+    #[test]
+    fn story_tags_win_ties_but_format_still_counts() {
+        let mut lib = Library::default();
+        lib.work_mut(&title("first")).rate(
+            Some(9),
+            &[],
+            &[
+                "Веб".into(),
+                "В цвете".into(),
+                "Магия".into(),
+                "ГГ имба".into(),
+            ],
+        );
+        let p = lib.interests();
+        assert_eq!(p.tags.len(), 4);
+        assert_eq!(
+            p.queries()
+                .into_iter()
+                .map(|(f, _)| f.name)
+                .collect::<Vec<_>>(),
+            ["ГГ имба", "Магия"]
+        );
+        lib.work_mut(&title("second"))
+            .rate(Some(10), &[], &["Веб".into()]);
+        assert_eq!(lib.interests().tags[0].name, "Веб");
     }
 
     #[test]
