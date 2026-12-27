@@ -436,6 +436,7 @@ impl Shell {
                 tr!("No results. Check the title or try another tag.", "Ничего не найдено. Проверьте название или попробуйте другой тег.")
             } else {
                 match self.section {
+                    section if section.mine() && !self.books.local_query.is_empty() => tr!("No matches in this list.", "В этом списке ничего не найдено."),
                     Section::News => tr!("No new chapters yet.", "Новых глав пока нет."),
                     Section::Library => tr!("Add manga to your library from a title page.", "Добавьте мангу в библиотеку из карточки."),
                     Section::Picks => tr!("Read and save more titles to improve recommendations.", "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации."),
@@ -1579,11 +1580,12 @@ impl Shell {
                 let mut terms = names
                     .into_iter()
                     .map(|name| {
-                        let selected = self.picker.applied.iter().any(|f| {
-                            !f.excluded
-                                && f.facet.kind == kind
-                                && normalized(&f.facet.name) == normalized(name)
-                        });
+                        let selected = !self.section.mine()
+                            && self.picker.applied.iter().any(|f| {
+                                !f.excluded
+                                    && f.facet.kind == kind
+                                    && normalized(&f.facet.name) == normalized(name)
+                            });
                         (name, selected)
                     })
                     .collect::<Vec<_>>();
@@ -1786,8 +1788,12 @@ impl Render for Shell {
                         s.activate(s.tabs[i].id, cx)
                     }
                     "f" if ctrl => {
-                        s.switch(Section::Catalog, cx);
-                        w.focus(&s.input.focus_handle(cx), cx)
+                        if s.active.is_none() && s.section.mine() {
+                            w.focus(&s.library_input.focus_handle(cx), cx)
+                        } else {
+                            s.switch(Section::Catalog, cx);
+                            w.focus(&s.input.focus_handle(cx), cx)
+                        }
                     }
                     "escape" if s.books.editor.is_some() => {
                         s.books.editor = None;
@@ -1897,12 +1903,16 @@ impl Render for Snow {
     }
 }
 
-#[test]
-fn chapter_visibility_and_dates() {
-    let open = [1, 3, 5];
-    assert_eq!(visible_position(Some(&open), 3), 1);
-    assert_eq!(visible_position(Some(&open), 6), 2);
-    assert_eq!(visible_position(Some(&[]), 4), 0);
-    assert_eq!(visible_position(None, 3), 3);
-    assert!(restriction(true, Some(1798750800)).ends_with("01.01.2027"));
+#[cfg(test)]
+mod tests {
+    use super::{restriction, visible_position};
+    #[test]
+    fn chapter_visibility_and_dates() {
+        let open = [1, 3, 5];
+        assert_eq!(visible_position(Some(&open), 3), 1);
+        assert_eq!(visible_position(Some(&open), 6), 2);
+        assert_eq!(visible_position(Some(&[]), 4), 0);
+        assert_eq!(visible_position(None, 3), 3);
+        assert!(restriction(true, Some(1798750800)).ends_with("01.01.2027"));
+    }
 }

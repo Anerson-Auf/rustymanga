@@ -108,7 +108,11 @@ impl Shell {
                             name
                         })
                     }
-                    if s.pending == 0 && s.offset >= s.results.len() && s.offset > 0 {
+                    if s.section == Section::Catalog
+                        && s.pending == 0
+                        && s.offset >= s.results.len()
+                        && s.offset > 0
+                    {
                         s.offset = s.results.len().saturating_sub(1) / s.per_page * s.per_page;
                     }
                     if s.active.is_none()

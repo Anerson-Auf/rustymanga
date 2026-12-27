@@ -9,6 +9,10 @@ impl Shell {
             gpui_kit::component::set_locale(tr!("en", "ru"));
             for (field, hint) in [
                 (&self.input, tr!("Search by title", "Поиск по названию")),
+                (
+                    &self.library_input,
+                    tr!("Search my library", "Поиск в моём списке"),
+                ),
                 (&self.folder_input, tr!("New folder", "Новая папка")),
                 (
                     &self.term_input,

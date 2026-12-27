@@ -100,8 +100,7 @@ impl Shell {
             &self.library.history
         };
         list.iter().filter(|m| {
-            (self.section != Section::Favorites || m.favorite)
-                && self.library.filters.allows(m.kind.as_ref())
+            (self.section != Section::Favorites || m.favorite) && self.books.matches(&m.title)
         })
     }
     pub fn mark(&self, i: usize) -> Option<&Bookmark> {
@@ -168,6 +167,9 @@ impl Shell {
         self.active = None;
         self.menu = None;
         self.offline.select = None;
+        if self.section == Section::Catalog {
+            self.catalog_offset = self.offset;
+        }
         self.section = section;
         self.books.editor = None;
         if section == Section::Picks {
@@ -176,7 +178,11 @@ impl Shell {
             self.request_picks(cx)
         }
         self.rebuild_list();
-        self.offset = 0;
+        self.offset = if section == Section::Catalog {
+            self.catalog_offset.min(self.count().saturating_sub(1)) / self.per_page * self.per_page
+        } else {
+            0
+        };
         self.clear_page();
         self.refresh_covers(cx);
         cx.notify()

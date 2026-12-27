@@ -3,6 +3,7 @@ use application::library::{Status, now};
 
 #[derive(Default)]
 pub(crate) struct Shelves {
+    pub local_query: String,
     pub filter: Option<Status>,
     pub sort: usize,
     pub folder: Option<String>,
@@ -16,7 +17,21 @@ pub(crate) struct Shelves {
     pub calendar: bool,
 }
 
+impl Shelves {
+    pub fn matches(&self, title: &str) -> bool {
+        self.local_query.is_empty() || normalized(title).contains(&self.local_query)
+    }
+}
 impl Shell {
+    pub fn update_library_search(&mut self, cx: &mut Cx) {
+        let query = normalized(&self.library_input.read(cx).value());
+        if self.books.local_query != query {
+            self.books.local_query = query;
+            self.offline.start = 0;
+            self.refresh_list(cx);
+        }
+    }
+
     pub fn request_picks(&mut self, cx: &mut Cx) {
         self.books.candidates.clear();
         self.books.pick_job = None;
@@ -103,13 +118,15 @@ impl Shell {
                 .works
                 .iter()
                 .filter(|w| {
-                    self.library.filters.allows(w.item.kind.as_ref())
-                        && if self.section == Section::News {
-                            w.watch && !w.fresh.is_empty()
-                        } else {
-                            ui.filter.is_none_or(|status| status == w.status)
-                                && ui.folder.as_ref().is_none_or(|f| w.folders.contains(f))
-                        }
+                    if self.section == Section::News {
+                        w.watch
+                            && !w.fresh.is_empty()
+                            && self.library.filters.allows(w.item.kind.as_ref())
+                    } else {
+                        ui.matches(&w.item.title)
+                            && ui.filter.is_none_or(|status| status == w.status)
+                            && ui.folder.as_ref().is_none_or(|f| w.folders.contains(f))
+                    }
                 })
                 .collect::<Vec<_>>();
             let order = if self.section == Section::News {
@@ -499,5 +516,28 @@ impl Shell {
         edit(w);
         self.rebuild_list();
         self.persist(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Section, Shelves, normalized};
+    #[test]
+    fn library_search_is_local() {
+        for s in [
+            Section::Library,
+            Section::Favorites,
+            Section::History,
+            Section::Pins,
+            Section::Downloads,
+        ] {
+            assert!(s.mine());
+        }
+        assert!(!Section::Catalog.mine());
+        let mut shelves = Shelves::default();
+        assert!(shelves.matches("Клинок возмездия"));
+        shelves.local_query = normalized("  ГеРоЮ   не ");
+        assert!(shelves.matches("Герою непозволителен отдых"));
+        assert!(!shelves.matches("Клинок возмездия"));
     }
 }

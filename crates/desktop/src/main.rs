@@ -121,6 +121,11 @@ enum Section {
     Downloads,
     Sources,
 }
+impl Section {
+    fn mine(self) -> bool {
+        view::home::primary(self) == Self::Library
+    }
+}
 struct Shell {
     language: i18n::Language,
     language_error: bool,
@@ -129,6 +134,8 @@ struct Shell {
     registry: Arc<SourceRegistry>,
     images: Arc<ImageEngine>,
     input: Entity<InputState>,
+    library_input: Entity<InputState>,
+    catalog_offset: usize,
     focus: FocusHandle,
     section: Section,
     landing: view::home::Landing,
@@ -274,6 +281,10 @@ fn main() {
                     InputState::new(window, cx)
                         .placeholder(tr!("Search by title", "Поиск по названию"))
                 });
+                let library_input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(tr!("Search my library", "Поиск в моём списке"))
+                });
                 cx.new(|cx: &mut Cx| {
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
@@ -281,6 +292,12 @@ fn main() {
                         if let InputEvent::PressEnter { .. } = event {
                             let q = this.input.read(cx).value().to_string();
                             this.search(q, 1, cx)
+                        }
+                    })
+                    .detach();
+                    cx.subscribe(&library_input, |s, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) && s.section.mine() {
+                            s.update_library_search(cx);
                         }
                     })
                     .detach();
@@ -294,6 +311,8 @@ fn main() {
                         images,
                         connection,
                         input,
+                        library_input,
+                        catalog_offset: 0,
                         focus,
                         section: Section::Home,
                         landing: Default::default(),

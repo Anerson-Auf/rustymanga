@@ -3,10 +3,13 @@ use super::*;
 impl Shell {
     pub(super) fn downloads(&self, cx: &mut Cx) -> Div {
         let d = &self.library.collection.downloads;
-        let page = self
-            .offline
-            .start
-            .min(d.saved.len().saturating_sub(1) / 20 * 20);
+        let saved = d
+            .saved
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| self.books.matches(&file.seed.title));
+        let count = saved.clone().count();
+        let page = self.offline.start.min(count.saturating_sub(1) / 20 * 20);
         let paused = self.offline.paused;
         let tools = row()
             .flex_wrap()
@@ -120,8 +123,13 @@ impl Shell {
                 "Select “Download” on a title page or open a local archive.",
                 "Выберите «Скачать» в карточке или откройте локальный архив."
             )))
+        } else if count == 0 {
+            rows = rows.child(label(tr!(
+                "No matches in this list.",
+                "В этом списке ничего не найдено."
+            )))
         }
-        for (i, download) in d.saved.iter().enumerate().skip(page).take(20) {
+        for (i, download) in saved.skip(page).take(20) {
             let file = download.clone();
             let id = file.id.clone();
             let confirm = self.offline.confirm.as_ref() == Some(&id);
@@ -206,7 +214,7 @@ impl Shell {
                             }),
                         ))
                     })
-                    .when(page + 20 < d.saved.len(), |b| {
+                    .when(page + 20 < count, |b| {
                         b.child(btn("next-downloads", tr!("Next", "Далее"), false).on_click(
                             cx.listener(move |s, _, _, cx| {
                                 s.offline.start = page + 20;

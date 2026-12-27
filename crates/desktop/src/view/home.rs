@@ -75,7 +75,7 @@ fn mine() -> [(Section, &'static str); 5] {
         (Section::Downloads, tr!("Downloads", "Загрузки")),
     ]
 }
-fn primary(section: Section) -> Section {
+pub(crate) fn primary(section: Section) -> Section {
     match section {
         Section::Pins | Section::Favorites | Section::History | Section::Downloads => {
             Section::Library
@@ -116,23 +116,48 @@ impl Shell {
         let search = row()
             .flex_1()
             .max_w(px(520.))
-            .when(compact, |b| b.flex_none().w_full().max_w_full())
-            .child(div().min_w_0().flex_1().child(Input::new(&self.input)))
-            .child(btn("find", tr!("Search", "Найти"), true).on_click(
-                cx.listener(|s, _, _, cx| s.search(s.input.read(cx).value().to_string(), 1, cx)),
-            ))
-            .child(
-                btn(
-                    "filters",
-                    if count == 0 {
-                        tr!("Filters", "Фильтры").to_owned()
-                    } else {
-                        format_ui!("Filters · {count}", "Фильтры · {count}")
-                    },
-                    self.picker.open || count > 0 || !self.library.filters.hidden.is_empty(),
+            .when(compact, |b| b.flex_none().w_full().max_w_full());
+        let search = if self.section.mine() {
+            search
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Input::new(&self.library_input)),
                 )
-                .on_click(cx.listener(|s, _, w, cx| s.open_picker(w, cx))),
-            );
+                .when(!self.books.local_query.is_empty(), |b| {
+                    b.child(
+                        btn("clear-library-search", tr!("Clear", "Очистить"), false).on_click(
+                            cx.listener(|s, _, w, cx| {
+                                s.library_input
+                                    .update(cx, |field, cx| field.set_value("", w, cx));
+                                s.update_library_search(cx);
+                                w.focus(&s.library_input.focus_handle(cx), cx)
+                            }),
+                        ),
+                    )
+                })
+        } else {
+            search
+                .child(div().min_w_0().flex_1().child(Input::new(&self.input)))
+                .child(btn("find", tr!("Search", "Найти"), true).on_click(
+                    cx.listener(|s, _, _, cx| {
+                        s.search(s.input.read(cx).value().to_string(), 1, cx)
+                    }),
+                ))
+                .child(
+                    btn(
+                        "filters",
+                        if count == 0 {
+                            tr!("Filters", "Фильтры").to_owned()
+                        } else {
+                            format_ui!("Filters · {count}", "Фильтры · {count}")
+                        },
+                        self.picker.open || count > 0 || !self.library.filters.hidden.is_empty(),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.open_picker(w, cx))),
+                )
+        };
         let tools = row()
             .gap_1()
             .flex_shrink_0()
