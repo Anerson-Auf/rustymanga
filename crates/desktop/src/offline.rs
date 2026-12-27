@@ -95,9 +95,11 @@ impl Shell {
         for entry in book
             .chapters
             .iter()
+            .enumerate()
             .take(end.saturating_add(1))
             .skip(start)
-            .filter(|e| e.accessible())
+            .filter(|(i, e)| !t.rows.parents.contains_key(i) && e.accessible())
+            .map(|(_, e)| e)
         {
             let same = |s: &SearchResult, n: &str, v: &Option<String>| {
                 s.id == t.seed.id && n == entry.number && v == &entry.volume
@@ -315,7 +317,7 @@ impl Shell {
                     info: None,
                     all_credits: false,
                     show_closed: false,
-                    open_rows: None,
+                    rows: ChapterRows::default(),
                     chapter: 0,
                     reading: Some(reading),
                     page: 0,
@@ -352,8 +354,10 @@ impl Shell {
         let index = t.chapter;
         let d = &self.library.collection.downloads;
         let count = d.auto.min(5) as usize;
-        if d.delete_read && index > 0 {
-            let prev = &book.chapters[index - 1];
+        if d.delete_read
+            && let Some(previous) = t.adjacent(-1)
+        {
+            let prev = &book.chapters[previous];
             if let Some(old) = d.saved.iter().find(|v| {
                 v.seed.id == t.seed.id && v.number == prev.number && v.volume == prev.volume
             }) && self
@@ -366,7 +370,15 @@ impl Shell {
             }
         }
         if count > 0 {
-            self.enqueue(index + 1, index + count, cx)
+            let Some(t) = self.tab() else { return };
+            let Some(book) = &t.book else { return };
+            if let Some(end) = (index + 1..book.chapters.len())
+                .filter(|i| !t.rows.parents.contains_key(i))
+                .take(count)
+                .last()
+            {
+                self.enqueue(index + 1, end, cx)
+            }
         }
     }
 }

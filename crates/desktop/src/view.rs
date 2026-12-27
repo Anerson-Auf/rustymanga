@@ -563,11 +563,12 @@ impl Shell {
             .find(&t.seed.id)
             .filter(|m| !m.number.is_empty())
             .map(|_| self.progress_page(t) + 1);
-        let closed = t
-            .open_rows
-            .as_ref()
-            .map_or(0, |r| book.chapters.len() - r.len());
-        let visible = t.open_rows.clone().filter(|_| !t.show_closed);
+        let through = self
+            .library
+            .work(&t.seed.id)
+            .and_then(|w| w.read_through_index(&book));
+        let closed = t.rows.closed;
+        let visible = t.rows.visible(t.show_closed).cloned();
         let len = visible.as_ref().map_or(book.chapters.len(), |r| r.len());
         let preferred = t.preferred.clone();
         let failed = t.denied.is_some();
@@ -584,6 +585,9 @@ impl Shell {
                         } else {
                             ch.number.clone()
                         };
+                        let read = i != current
+                            && ch.accessible()
+                            && through.is_some_and(|last| i <= last);
                         let count = ch.editions.len();
                         let anchor = ch
                             .editions
@@ -633,7 +637,12 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .max_w(relative(0.46))
-                                    .child(format_ui!("Chapter {number}", "Глава {number}")),
+                                    .when(read, |b| b.text_color(rgb(MUTED)))
+                                    .child(if read {
+                                        format_ui!("✓ Chapter {number}", "✓ Глава {number}")
+                                    } else {
+                                        format_ui!("Chapter {number}", "Глава {number}")
+                                    }),
                             )
                             .when(i == current, |b| {
                                 b.when_some(progress, |b, n| {
@@ -750,6 +759,52 @@ impl Shell {
                         )
                     }),
             )
+            .when(t.archive.is_none(), |b| {
+                let enabled = t.rows.exclude;
+                let title = tr!("Hide split chapters", "Исключить дробление");
+                let tip = tr!(
+                    "Hide parts such as 2.1 only when chapter 2 is available in the same volume",
+                    "Скрывать части вроде 2.1, только если в том же томе доступна целая глава 2"
+                );
+                b.child(
+                    row()
+                        .id("exclude-splits")
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .px_3()
+                        .rounded_md()
+                        .aria_label(format!(
+                            "{} · {}",
+                            title,
+                            if enabled {
+                                tr!("On", "Вкл.")
+                            } else {
+                                tr!("Off", "Выкл.")
+                            }
+                        ))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(rgb(RAISED)))
+                        .active(|r| r.bg(rgb(0x344263)))
+                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                        .child(
+                            row()
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if enabled { ACCENT } else { 0x737b90 }))
+                                .justify_center()
+                                .when(enabled, |r| {
+                                    r.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓")
+                                }),
+                        )
+                        .child(title)
+                        .when(enabled && !t.rows.parents.is_empty(), |r| {
+                            r.child(label(format!("−{}", t.rows.parents.len())).ml_auto())
+                        })
+                        .on_click(cx.listener(move |s, _, _, cx| s.toggle_splits(tab_id, cx))),
+                )
+            })
             .when(closed > 0, |b| {
                 let text = if t.show_closed {
                     format_ui!("Hide locked · {closed}", "Скрыть закрытые · {closed}")
@@ -766,7 +821,14 @@ impl Shell {
                                     t.book
                                         .as_ref()
                                         .and_then(|b| {
-                                            b.chapters.iter().position(|ch| !ch.accessible())
+                                            b.chapters
+                                                .iter()
+                                                .enumerate()
+                                                .position(|(i, ch)| {
+                                                    !t.rows.parents.contains_key(&i)
+                                                        && !ch.accessible()
+                                                })
+                                                .map(|i| t.row_position(i))
                                         })
                                         .unwrap_or(0)
                                 } else {
@@ -1411,11 +1473,18 @@ impl Shell {
             && let Some(book) = &t.book
             && let Some(ch) = book.chapters.get(t.chapter)
         {
+            let last = self
+                .library
+                .work(&t.seed.id)
+                .and_then(|w| w.read_through_index(book))
+                .unwrap_or(t.chapter)
+                .max(t.chapter);
             let next = book
                 .chapters
                 .iter()
-                .skip(t.chapter + 1)
-                .filter(|ch| ch.accessible())
+                .enumerate()
+                .skip(last + 1)
+                .filter(|(i, ch)| !t.rows.parents.contains_key(i) && ch.accessible())
                 .count();
             let mut spot = col().rounded_xl().bg(rgb(0x1e2b43)).p_3().gap_1().child(
                 div().font_weight(FontWeight::SEMIBOLD).child(format_ui!(
@@ -2007,6 +2076,24 @@ impl Render for Snow {
 #[cfg(test)]
 mod tests {
     use super::{restriction, visible_position};
+    #[test]
+    fn chapter_parts_are_skipped_in_both_directions_even_when_showing_locked() {
+        let rows = super::ChapterRows {
+            exclude: true,
+            parents: [(2, 1), (3, 1), (4, 1)].into(),
+            all: Some([0, 1, 5, 6].into()),
+            open: Some([0, 1, 5].into()),
+            closed: 1,
+        };
+        assert_eq!(rows.visible(false).unwrap().as_ref(), [0, 1, 5]);
+        assert_eq!(rows.visible(true).unwrap().as_ref(), [0, 1, 5, 6]);
+        assert_eq!(rows.adjacent(1, 1, 7), Some(5));
+        assert_eq!(rows.adjacent(5, -1, 7), Some(1));
+        assert_eq!(rows.adjacent(1, 1, 5), None);
+        assert_eq!(rows.resume(3, 14), (1, 0));
+        assert_eq!(rows.resume(5, 14), (5, 14));
+    }
+
     #[test]
     fn chapter_visibility_and_dates() {
         let open = [1, 3, 5];

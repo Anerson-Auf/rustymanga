@@ -119,7 +119,7 @@ impl Shell {
                 info: None,
                 all_credits: false,
                 show_closed: false,
-                open_rows: None,
+                rows: ChapterRows::default(),
                 archive: None,
                 chapter: 0,
                 reading: None,

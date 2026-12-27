@@ -246,6 +246,9 @@ impl Shell {
             }
             return;
         };
+        if t.discovering && t.rows.exclude {
+            return;
+        }
         if t.discovering
             && mark.preferred.as_ref().is_some_and(|pref| {
                 !book.chapters[idx]
@@ -260,8 +263,9 @@ impl Shell {
             let t = self.tab_mut(id).unwrap();
             let mark = t.jump.take().unwrap();
             t.reading = None;
+            let (idx, page) = t.rows.resume(idx, mark.page);
             t.chapter = idx;
-            t.page = mark.page;
+            t.page = page;
             t.preferred = mark.preferred;
             self.read(idx, None, true, cx)
         }

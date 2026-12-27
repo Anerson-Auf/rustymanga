@@ -67,7 +67,7 @@ struct Tab {
     info: Option<MangaInfo>,
     all_credits: bool,
     show_closed: bool,
-    open_rows: Option<Arc<[usize]>>,
+    rows: ChapterRows,
     fixed: bool,
     suspended: bool,
     reopen: bool,
@@ -91,12 +91,71 @@ struct Tab {
     y: f32,
     x: f32,
 }
+// Preserve the original chapter indices used by translation jobs, pins and downloads.
+#[derive(Default)]
+struct ChapterRows {
+    exclude: bool,
+    parents: HashMap<usize, usize>,
+    all: Option<Arc<[usize]>>,
+    open: Option<Arc<[usize]>>,
+    closed: usize,
+}
+
+impl ChapterRows {
+    fn new(book: &Book, exclude: bool) -> Self {
+        let parents = if exclude {
+            book.split_parents()
+        } else {
+            HashMap::new()
+        };
+        let visible = (0..book.chapters.len()).filter(|i| !parents.contains_key(i));
+        let all = (!parents.is_empty()).then(|| visible.clone().collect());
+        let open = visible
+            .filter(|&i| book.chapters[i].accessible())
+            .collect::<Vec<_>>();
+        let closed = book.chapters.len() - parents.len() - open.len();
+        let open = if closed == 0 { None } else { Some(open.into()) };
+        Self {
+            exclude,
+            parents,
+            all,
+            open,
+            closed,
+        }
+    }
+    fn visible(&self, show_closed: bool) -> Option<&Arc<[usize]>> {
+        if show_closed {
+            self.all.as_ref()
+        } else {
+            self.open.as_ref().or(self.all.as_ref())
+        }
+    }
+    fn adjacent(&self, chapter: usize, delta: isize, count: usize) -> Option<usize> {
+        if !matches!(delta, -1 | 1) {
+            return None;
+        }
+        let mut i = chapter.checked_add_signed(delta)?;
+        while self.parents.contains_key(&i) {
+            i = i.checked_add_signed(delta)?;
+        }
+        (i < count).then_some(i)
+    }
+    fn resume(&self, index: usize, page: usize) -> (usize, usize) {
+        self.parents
+            .get(&index)
+            .map_or((index, page), |&parent| (parent, 0))
+    }
+}
 impl Tab {
     fn row_position(&self, index: usize) -> usize {
         visible_position(
-            self.open_rows.as_deref().filter(|_| !self.show_closed),
+            self.rows.visible(self.show_closed).map(AsRef::as_ref),
             index,
         )
+    }
+    fn adjacent(&self, delta: isize) -> Option<usize> {
+        self.rows
+            .adjacent(self.chapter, delta, self.book.as_ref()?.chapters.len())
     }
 }
 fn visible_position(rows: Option<&[usize]>, index: usize) -> usize {

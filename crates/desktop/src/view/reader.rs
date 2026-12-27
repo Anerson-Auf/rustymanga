@@ -586,7 +586,7 @@ impl Shell {
             return;
         }
         let Some(book) = t.book.clone() else { return };
-        let index = t.chapter + 1;
+        let Some(index) = t.adjacent(1) else { return };
         if !book.chapters.get(index).is_some_and(Entry::accessible) {
             return;
         }
@@ -768,7 +768,8 @@ impl Shell {
             .bg(rgb(PANEL))
             .py_1()
             .gap_1();
-        if let Some(next) = book.chapters.get(index + 1) {
+        if let Some(next_index) = t.adjacent(1) {
+            let next = &book.chapters[next_index];
             line = line.child(
                 btn(
                     "next-chapter",
@@ -785,8 +786,8 @@ impl Shell {
                     true,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if let Some(idx) = s.tab().filter(|t| t.id == id).map(|t| t.chapter) {
-                        s.read(idx + 1, None, false, cx)
+                    if let Some(idx) = s.tab().filter(|t| t.id == id).and_then(|t| t.adjacent(1)) {
+                        s.read(idx, None, false, cx)
                     }
                 })),
             );

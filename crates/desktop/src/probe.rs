@@ -75,12 +75,12 @@ impl Shell {
         self.tabs.push(Tab {
             id: 1,
             seed,
+            rows: ChapterRows::new(&book, false),
             book: Some(Arc::new(book)),
             discovering: false,
             info: None,
             all_credits: false,
             show_closed: false,
-            open_rows: None,
             archive: None,
             fixed: false,
             suspended: false,

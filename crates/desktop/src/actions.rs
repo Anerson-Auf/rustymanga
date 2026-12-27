@@ -359,7 +359,7 @@ impl Shell {
             info: None,
             all_credits: false,
             show_closed: false,
-            open_rows: None,
+            rows: ChapterRows::default(),
             archive: None,
             fixed: false,
             suspended: false,
@@ -431,13 +431,15 @@ impl Shell {
                 .iter()
                 .position(|ch| ch.number == m.number && ch.volume == m.volume)
         });
-        let available = book
-            .chapters
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| c.accessible().then_some(i))
-            .collect::<Vec<_>>();
-        let mut index = saved.or_else(|| available.first().copied()).unwrap_or(0);
+        let rows = ChapterRows::new(
+            &book,
+            self.library
+                .work(&t.seed.id)
+                .is_some_and(|w| w.exclude_splits),
+        );
+        let mut index = saved
+            .or_else(|| rows.visible(false).and_then(|r| r.first().copied()))
+            .unwrap_or(0);
         if let (Some(prior), Some(r)) = (&t.book, &mut t.reading) {
             let Some((row, col)) = book.locate(&prior.chapters[t.chapter].editions[r.edition])
             else {
@@ -446,9 +448,9 @@ impl Shell {
             index = row;
             r.edition = col;
         } else if let Some(m) = mark {
-            t.page = if saved.is_some() { m.page } else { 0 };
+            (index, t.page) = rows.resume(index, if saved.is_some() { m.page } else { 0 });
         }
-        t.open_rows = (available.len() < book.chapters.len()).then(|| available.into());
+        t.rows = rows;
         if index > 0
             && (t.book.is_none() || (saved.is_some() && t.chapter != index && t.reading.is_none()))
         {
@@ -467,6 +469,25 @@ impl Shell {
             )
         }
         t.book = Some(book);
+    }
+    pub(super) fn toggle_splits(&mut self, id: usize, cx: &mut Cx) {
+        let Some(t) = self.tab().filter(|t| t.id == id && t.archive.is_none()) else {
+            return;
+        };
+        let Some(book) = t.book.clone() else { return };
+        let (seed, enabled, partial) = (t.seed.clone(), !t.rows.exclude, t.discovering);
+        self.library.work_mut(&seed).exclude_splits = enabled;
+        self.install(id, book, partial);
+        if let Some(t) = self.tab() {
+            t.scroll
+                .scroll_to_item(t.row_position(t.chapter), ScrollStrategy::Center);
+        }
+        self.controls.prefetch = None;
+        self.controls.next = None;
+        self.offline.select = None;
+        self.prefetch_chapter(cx);
+        self.rebuild_list();
+        self.persist(cx);
     }
     pub fn tab(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| Some(t.id) == self.active)
@@ -620,6 +641,14 @@ impl Shell {
         let offset = self
             .tab()
             .filter(|t| resume && t.chapter == idx)
+            .filter(|t| {
+                self.library.find(&t.seed.id).is_some_and(|mark| {
+                    t.book
+                        .as_ref()
+                        .and_then(|book| book.chapters.get(idx))
+                        .is_some_and(|c| c.volume == mark.volume && c.number == mark.number)
+                })
+            })
             .and_then(|t| self.library.work(&t.seed.id))
             .map_or(0., |w| w.offset);
         let tab = self.tab_mut(id).unwrap();
@@ -787,6 +816,7 @@ impl Shell {
                 t.load = None;
                 t.error = None;
                 t.reading = None;
+                (t.chapter, t.page) = t.rows.resume(t.chapter, t.page);
                 t.scroll
                     .scroll_to_item(t.row_position(t.chapter), ScrollStrategy::Center);
                 t.denied = None;
@@ -900,7 +930,11 @@ impl Shell {
                 t.x = 0.;
                 self.show_page(cx)
             }
-            Some(Turn::Chapter { index, from_end }) => self.read(index, None, from_end, cx),
+            Some(Turn::Chapter { from_end, .. }) => {
+                if let Some(index) = t.adjacent(delta) {
+                    self.read(index, None, from_end, cx)
+                }
+            }
             None => {}
         }
     }
