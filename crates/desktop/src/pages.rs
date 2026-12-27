@@ -61,10 +61,32 @@ fn advance_at_end(dy: f32, offset: f32, end: f32, elapsed: Duration) -> bool {
     dy > 0. && offset >= end && elapsed >= Duration::from_millis(320)
 }
 
+// Logical pixels per second. Cap elapsed time after stalls so resuming
+// rendering cannot skip a panel. Only pointer displacement sets the speed.
+fn auto_step(distance: f32, elapsed: Duration) -> f32 {
+    let d = (distance.abs() - 8.).max(0.);
+    let speed = (d * (9. + 0.065 * d)).min(16000.);
+    distance.signum() * speed * elapsed.as_secs_f32().min(0.040)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Duration, advance_at_end, display_width, strip_ahead};
 
+    #[test]
+    fn middle_scroll_follows_displacement_independent_of_refresh_rate() {
+        let step = |d| super::auto_step(d, Duration::from_millis(10));
+        assert_eq!(step(-8.), 0.);
+        assert_eq!(step(0.), 0.);
+        assert_eq!(step(250.), -step(-250.));
+        assert!(step(200.) > 2. * step(100.));
+        assert!(step(430.) > step(320.));
+        assert_eq!(
+            step(250.) * 2.,
+            super::auto_step(250., Duration::from_millis(20))
+        );
+        assert!(super::auto_step(1600., Duration::from_secs(2)) <= 640.);
+    }
     #[test]
     fn strip_never_changes_chapter_on_upward_scroll() {
         let elapsed = Duration::from_secs(2);
@@ -458,25 +480,14 @@ impl Shell {
             self.scroll_by(step, 0., cx);
             w.request_animation_frame();
         }
-        if self.auto.is_none() || self.tick {
-            return;
-        }
-        if let Some(start) = self.auto {
-            let distance = f32::from(w.mouse_position().y) - start;
-            if distance.abs() > 8. {
-                self.scroll_by(distance.clamp(-320., 320.) * 0.15, 0., cx)
+        if let Some((origin, previous)) = self.auto {
+            let now = Instant::now();
+            let step = auto_step(f32::from(w.mouse_position().y) - origin, now - previous);
+            self.auto = Some((origin, now));
+            if step != 0. {
+                self.scroll_by(step, 0., cx);
+                w.request_animation_frame();
             }
         }
-        self.tick = true;
-        cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let _ = weak.update(cx, |s, cx| {
-                s.tick = false;
-                cx.notify()
-            });
-        })
-        .detach();
     }
 }

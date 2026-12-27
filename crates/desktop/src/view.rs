@@ -1025,10 +1025,11 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        s.controls.scroll = 0.;
                         s.auto = if s.auto.is_some() {
                             None
                         } else {
-                            Some(f32::from(e.position.y))
+                            Some((f32::from(e.position.y), std::time::Instant::now()))
                         };
                         cx.notify()
                     }),
@@ -1763,6 +1764,9 @@ impl Render for Shell {
             .text_size(px(15.))
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if s.auto.is_some() {
+                    cx.notify();
+                }
                 s.move_seek(e.position.x, cx);
                 s.pointer(e.position, w.viewport_size(), cx)
             }))
