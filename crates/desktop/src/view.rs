@@ -1057,6 +1057,8 @@ impl Shell {
                         let relative_x = f32::from(e.position().x - bounds.origin.x)
                             / f32::from(bounds.size.width).max(1.);
                         if let Some(delta) = click_direction(relative_x) {
+                            // A manual turn starts at the top even during wheel inertia.
+                            s.controls.scroll = 0.;
                             s.turn(delta, cx)
                         } else {
                             s.toggle_tools(cx)
@@ -1066,17 +1068,15 @@ impl Shell {
             let snap = |v: f32| (v * self.dpi).round() / self.dpi;
             let viewport = f32::from(t.viewport.bounds().size.height);
             let mut y = -t.y * w;
-            'pages: for i in t.page
-                ..(t.page
-                    + if continuous {
-                        3
-                    } else if spread {
-                        2
-                    } else {
-                        1
-                    })
-                .min(r.pages.len())
-            {
+            let end = if continuous {
+                r.pages.len()
+            } else {
+                t.page + 1 + usize::from(spread)
+            };
+            'pages: for i in t.page..end {
+                if continuous && viewport > 0. && y >= viewport {
+                    break;
+                }
                 let w = self.page_width(i, available);
                 let offset = ((w - available) * 0.5).max(0.);
                 let x = if spread {

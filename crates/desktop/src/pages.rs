@@ -1,10 +1,13 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-// The top page anchors scrolling. Start decoding the next image before its
-// leading edge reaches the viewport, even if the anchor alone fills the cache.
+// A single printed page can consist of many strips, including 4px seams.
+// Bound the number of requests even for malformed or extremely small images.
+const MAX_STRIPS: usize = 32;
+
+// Include the first unknown strip. Its file header will trigger a new layout.
 fn strip_ahead(mut top: f32, viewport: f32, height: impl Fn(usize) -> Option<f32>) -> usize {
-    for offset in 0..2 {
+    for offset in 0..MAX_STRIPS {
         let Some(h) = height(offset) else {
             return offset;
         };
@@ -13,7 +16,7 @@ fn strip_ahead(mut top: f32, viewport: f32, height: impl Fn(usize) -> Option<f32
             return offset;
         }
     }
-    2
+    MAX_STRIPS - 1
 }
 
 fn decode_order(
@@ -113,16 +116,35 @@ mod tests {
                 assert_eq!(order, if ahead == 0 { vec![11] } else { vec![11, 12] });
             }
         }
-        let needed = strip_ahead(-300., 900., |_| Some(500.));
-        assert_eq!(
-            super::decode_order(11, needed, 8_000_000, dimensions),
-            [11, 12, 13]
-        );
+        let needed = strip_ahead(-300., 900., |i| (i < 2).then_some(500.));
+        assert_eq!(needed, 2);
         assert_eq!(strip_ahead(-300., 900., |i| (i == 0).then_some(500.)), 1);
         assert_eq!(
             super::decode_order(11, 1, 8_000_000, |i| (i == 11).then_some((800, 11500))),
             [11]
         );
+    }
+
+    #[test]
+    fn strip_fills_the_screen_after_click_scroll_and_resize() {
+        // ReManga chapter 550261, from page 54. Every seventh file is a seam.
+        let dimensions = |i: usize| Some((1440, if i % 7 == 0 { 4 } else { 341 }));
+        for (width, viewport, scrolled) in [
+            (920., 863., 0.),
+            (920., 863., 126.),
+            (920., 1035., 126.),
+            (368., 1035., 60.),
+        ] {
+            let height = |i| dimensions(53 + i).map(|(w, h)| width * h as f32 / w as f32);
+            let ahead = strip_ahead(-scrolled, viewport, height);
+            assert!(ahead > 2);
+            let covered = (0..=ahead).map(|i| height(i).unwrap()).sum::<f32>() - scrolled;
+            assert!(covered >= viewport * 1.5);
+            assert!(covered - height(ahead).unwrap() < viewport * 1.5);
+            let order = super::decode_order(53, ahead, 8_000_000, dimensions);
+            assert!(order.starts_with(&(53..=53 + ahead).collect::<Vec<_>>()));
+        }
+        assert_eq!(strip_ahead(0., 1080., |_| Some(1.)), super::MAX_STRIPS - 1);
     }
 
     #[test]
@@ -174,38 +196,37 @@ impl Shell {
     }
     pub fn show_page(&mut self, cx: &mut Cx) {
         let Some(t) = self.tab() else { return };
+        let loaded = self.pages.contains_key(&t.page);
+        self.last_turn = Instant::now();
+        if loaded {
+            self.record(false, cx)
+        }
+        self.decode_window = None;
+        self.prefetch_chapter(cx);
+        cx.notify()
+    }
+    fn fetch_window(&mut self, ahead: usize, cx: &mut Cx) {
+        let Some(t) = self.tab() else { return };
         let Some(r) = &t.reading else { return };
         let page = t.page;
         let referer = r.referer;
         let private = t.private;
         let archive = t.archive.clone();
-        let range = page_window(page, r.pages.len());
-        let queue = std::iter::once(page)
-            .chain(range.clone().filter(|i| *i != page))
+        let mut range = page_window(page, r.pages.len());
+        range.end = range.end.max(page + ahead + 1);
+        let queue = (page..range.end)
+            .chain(range.start..page)
+            .filter(|i| {
+                !self.originals.contains_key(i)
+                    && !self.page_jobs.contains_key(i)
+                    && !self.errors.contains_key(i)
+            })
             .map(|i| (i, r.pages[i].image_url.clone()))
             .collect::<Vec<_>>();
         self.page_jobs.retain(|i, _| range.contains(i));
         self.originals.retain(|i, _| range.contains(i));
         self.errors.retain(|i, _| range.contains(i));
-        self.pages.retain(|i, v| {
-            if range.contains(i) {
-                true
-            } else {
-                self.trash.extend(v.drain(..).map(|t| t.image));
-                false
-            }
-        });
-        self.last_turn = Instant::now();
-        if self.pages.contains_key(&page) {
-            self.record(false, cx)
-        }
         for (i, url) in queue {
-            if self.originals.contains_key(&i)
-                || self.page_jobs.contains_key(&i)
-                || self.errors.contains_key(&i)
-            {
-                continue;
-            }
             let engine = self.images.clone();
             let rev = self.page_rev;
             let priority = if private {
@@ -246,9 +267,6 @@ impl Shell {
             );
             self.page_jobs.insert(i, job);
         }
-        self.decode_window = None;
-        self.prefetch_chapter(cx);
-        cx.notify()
     }
     pub(super) fn decode_visible(&mut self, width: f32, height: f32, cx: &mut Cx) {
         let Some(t) = self.tab() else { return };
@@ -256,8 +274,27 @@ impl Shell {
         let page = t.page;
         let available = self.reader_width(t, width);
         let ahead = if self.library.continuous {
-            strip_ahead(-t.y * self.page_width(page, available), height, |i| {
-                Some(self.ratio(page + i)? * self.page_width(page + i, available) + self.page_gap())
+            // Use source metadata to request adjacent strips in parallel. Once
+            // a file arrives its measured dimensions take precedence.
+            let dimensions = |i: usize| {
+                self.dimensions(i).or_else(|| {
+                    let p = r.pages.get(i)?;
+                    p.width.zip(p.height).filter(|&(w, h)| w > 0 && h > 0)
+                })
+            };
+            let scaled = |w| {
+                display_width(
+                    available,
+                    w,
+                    self.dpi,
+                    self.library.native_size,
+                    self.library.zoom,
+                )
+            };
+            let width = dimensions(page).map_or(0., |(w, _)| scaled(w));
+            strip_ahead(-t.y * width, height, |offset| {
+                let (w, h) = dimensions(page + offset)?;
+                Some(h as f32 / w as f32 * scaled(w) + self.page_gap())
             })
         } else {
             usize::from(self.spread(available))
@@ -267,6 +304,7 @@ impl Shell {
             return;
         }
         self.decode_window = Some((page, ahead));
+        self.fetch_window(ahead, cx);
         let budget = if connection::low_memory() {
             8_000_000
         } else {
