@@ -1,4 +1,4 @@
-use super::{Library, Status, now};
+use super::{Library, Status, Work, now};
 use domain::{
     SearchResult, SourceId,
     manga::{Credit, Role},
@@ -143,7 +143,7 @@ impl Library {
                 .filter(|(b, item)| {
                     *b == block
                         && self.filters.allows(item.kind.as_ref())
-                        && self.work(&item.id).is_none()
+                        && self.work(&item.id).is_none_or(Work::rating_only)
                 })
                 .map(|(_, item)| item.clone())
                 .collect::<Vec<_>>();

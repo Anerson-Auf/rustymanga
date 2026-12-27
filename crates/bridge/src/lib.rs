@@ -118,6 +118,7 @@ impl Snapshot {
                     w.excluded.push(id.clone());
                 }
             }
+            w.merge_rating(&r.work);
             w.status = r.work.status;
             w.folders.clone_from(&r.work.folders);
             w.watch = r.work.watch;
@@ -232,6 +233,7 @@ impl Snapshot {
                 continue;
             };
             left.work.fill_cover(&right.work.item);
+            left.work.merge_rating(&right.work);
             let old = base.matching(&right.work);
             let take = |local_changed: bool, remote_changed: bool| {
                 remote_changed

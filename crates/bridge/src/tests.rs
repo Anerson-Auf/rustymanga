@@ -224,3 +224,28 @@ fn direct_and_account_exchange_keep_server_progress_on_conflict() {
     assert_eq!(client.history[0].page, 3);
     assert_eq!(client.accounts.len(), 1);
 }
+
+#[test]
+fn personal_rating_sync_is_independent_of_progress_and_remembers_removal() {
+    let mut pc = book(20, 7);
+    let mut phone = book(10, 4);
+    let item = pc.history[0].item();
+    let old = Snapshot::from_library(&phone);
+    phone
+        .work_mut(&item)
+        .rate(Some(9), &["Action".into()], &["Magic".into()]);
+    let mut result = Snapshot::from_library(&pc);
+    result.merge(&Snapshot::from_library(&phone), &old, true);
+    result.apply(&mut pc);
+    assert_eq!(pc.interests().tags[0].name, "Magic");
+    assert_eq!(pc.history[0].page, 7);
+    old.apply(&mut pc);
+    assert_eq!(pc.work(&item.id).unwrap().score(), Some(9));
+    pc.work_mut(&item).rate(None, &[], &[]);
+    let mut merged = Snapshot::from_library(&phone);
+    merged.merge(&Snapshot::from_library(&pc), &result, false);
+    merged.apply(&mut phone);
+    result.apply(&mut phone);
+    assert!(phone.work(&item.id).unwrap().has_rating_record());
+    assert_eq!(phone.interests().rated, 0);
+}

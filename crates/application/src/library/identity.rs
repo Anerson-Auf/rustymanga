@@ -64,6 +64,7 @@ impl Work {
             .or_else(|| item.original_title.clone());
     }
     fn absorb(&mut self, other: &Work) {
+        self.merge_rating(other);
         for id in other.ids() {
             self.link(id);
         }

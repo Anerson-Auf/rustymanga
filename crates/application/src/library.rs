@@ -1,5 +1,6 @@
 pub mod home;
 mod identity;
+pub mod interests;
 pub mod picks;
 use crate::reader::{Book, Library, known_kind};
 use domain::{MangaId, SearchResult};
@@ -80,6 +81,8 @@ impl Default for ReaderOptions {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Work {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal_rating: Option<Box<interests::Rating>>,
     #[serde(default)]
     pub reader: Option<ReaderOptions>,
     pub uid: String,
@@ -177,6 +180,16 @@ impl Work {
         }
     }
     pub fn describe(&mut self, info: &domain::MangaInfo) {
+        if self.needs_rating_terms() {
+            self.fill_rating_terms(
+                &info
+                    .genres
+                    .iter()
+                    .map(|g| g.name.clone())
+                    .collect::<Vec<_>>(),
+                &info.tags.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+            );
+        }
         self.tags = info
             .genres
             .iter()
@@ -257,7 +270,10 @@ impl Library {
             ),
         };
         for w in &self.collection.works {
-            if !self.filters.allows(w.item.kind.as_ref()) || w.status == Status::Dropped {
+            if w.rating_only()
+                || !self.filters.allows(w.item.kind.as_ref())
+                || w.status == Status::Dropped
+            {
                 continue;
             }
             let matched = match category {
@@ -277,7 +293,7 @@ impl Library {
         if category < 3 {
             for t in cached {
                 if self.filters.allows(t.kind.as_ref())
-                    && self.work(&t.id).is_none()
+                    && self.work(&t.id).is_none_or(Work::rating_only)
                     && seen.insert(t.id.clone())
                 {
                     rows.push(t.clone());
@@ -318,6 +334,7 @@ impl Library {
         let works = &mut self.collection.works;
         let i = existing.unwrap_or_else(|| {
             works.push(Arc::new(Work {
+                personal_rating: None,
                 reader: None,
                 uid: uuid::Uuid::new_v4().to_string(),
                 item: item.clone(),
