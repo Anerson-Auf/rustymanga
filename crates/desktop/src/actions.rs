@@ -101,6 +101,7 @@ impl Shell {
                         s.more |= page.has_next;
                         s.editions.append(page.results);
                         s.regroup();
+                        s.verify_editions(cx);
                     } else {
                         s.failed.push(if matches!(page, Err(true)) {
                             format_ui!("{name} · rate limit reached", "{name} · лимит запросов")
@@ -128,7 +129,7 @@ impl Shell {
         self.refresh_covers(cx);
         cx.notify()
     }
-    fn catalog_batch(
+    pub(crate) fn catalog_batch(
         &mut self,
         mut feed: application::timeline::Feed,
         generation: usize,
@@ -156,6 +157,7 @@ impl Shell {
                 let old = s.results.len();
                 s.editions.append(batch.results);
                 s.regroup();
+                s.verify_editions(cx);
                 let empty = if old == s.results.len() { empty + 1 } else { 0 };
                 s.queries.clear();
                 if s.section == Section::Catalog

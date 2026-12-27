@@ -416,7 +416,15 @@ impl Shell {
                                 .text_size(px(12.))
                                 .text_color(rgb(TXT))
                                 .bg(rgba(0x090b12e0))
-                                .child(source(&item.id.source)),
+                                .child({
+                                    let site = source(&item.id.source);
+                                    let other = self.editions.ids(&item.id).len().saturating_sub(1);
+                                    if other == 0 {
+                                        site
+                                    } else {
+                                        format!("{site} +{other}")
+                                    }
+                                }),
                         )
                     }),
             )

@@ -1,8 +1,11 @@
 use super::*;
+use application::catalog::EditionIndex;
 use domain::MangaId;
 use std::collections::HashSet;
 
 pub(crate) struct Sources {
+    index: EditionIndex,
+    verification: Option<Job>,
     pub feed: Option<application::timeline::Feed>,
     pub skipped: HashMap<String, Vec<String>>,
     raw: Vec<SearchResult>,
@@ -17,6 +20,8 @@ pub(crate) struct Sources {
 impl Sources {
     pub fn new(window: &mut Window, cx: &mut Cx) -> Self {
         Self {
+            index: EditionIndex::default(),
+            verification: None,
             feed: None,
             skipped: HashMap::new(),
             raw: vec![],
@@ -35,6 +40,8 @@ impl Sources {
         self.grouped.get(id).map_or(&[], Vec::as_slice)
     }
     pub fn reset(&mut self) {
+        self.verification = None;
+        self.index = EditionIndex::default();
         self.feed = None;
         self.skipped.clear();
         self.raw.clear();
@@ -133,6 +140,7 @@ fn manga_link(raw: &str) -> Option<MangaId> {
 // Keep one return point, even when following several recommendations in a row.
 // Move the existing catalog data here, retaining no rendered covers or page textures.
 pub(crate) struct Similar {
+    index: EditionIndex,
     feed: Option<application::timeline::Feed>,
     skipped: HashMap<String, Vec<String>>,
     flexible: bool,
@@ -165,6 +173,7 @@ impl Shell {
         } else {
             Similar {
                 seed,
+                index: std::mem::take(&mut self.editions.index),
                 feed: self.editions.feed.take(),
                 skipped: std::mem::take(&mut self.editions.skipped),
                 flexible: self.picker.flexible,
@@ -201,6 +210,7 @@ impl Shell {
         self.library.filters.sort = prior.sort;
         self.picker.applied = prior.facets;
         self.editions.reset();
+        self.editions.index = prior.index;
         self.editions.feed = prior.feed;
         self.editions.skipped = prior.skipped;
         self.picker.flexible = prior.flexible;
@@ -211,6 +221,7 @@ impl Shell {
         self.batch = prior.batch;
         self.more = prior.more;
         self.section = prior.section;
+        self.verify_editions(cx);
         self.rebuild_list();
         self.offset = prior
             .offset
@@ -223,10 +234,58 @@ impl Shell {
         self.landing.catalog_scroll = prior.scroll;
         self.persist(cx);
     }
+    // Search results and the reader remain usable while possible alternate titles
+    // are verified. Resetting the search drops the job and its callback.
+    pub(crate) fn verify_editions(&mut self, cx: &mut Cx) {
+        if self.editions.verification.is_some() {
+            return;
+        }
+        let count = self.editions.raw.len();
+        let ids = self.editions.index.candidates(&self.editions.raw);
+        if ids.is_empty() {
+            return;
+        }
+        let registry = self.registry.clone();
+        let mut index = self.editions.index.clone();
+        self.editions.verification = Some(self.run(
+            cx,
+            async move {
+                index.resolve(&registry, ids).await;
+                index
+            },
+            move |s, index, cx| {
+                s.editions.verification = None;
+                s.editions.index = index;
+                let old = s.results.len();
+                s.regroup();
+                if s.section == Section::Catalog && s.results.len() != old {
+                    if s.more
+                        && s.pending == 0
+                        && s.results.len() < s.offset + s.per_page
+                        && let Some(feed) = s.editions.feed.take()
+                    {
+                        s.catalog_batch(feed, s.search_id, 0, cx);
+                    } else if s.offset >= s.results.len() && s.pending == 0 {
+                        s.offset = s.results.len().saturating_sub(1) / s.per_page * s.per_page;
+                    }
+                    if s.active.is_none() {
+                        s.refresh_covers(cx);
+                    }
+                }
+                if s.editions.raw.len() > count {
+                    s.verify_editions(cx);
+                }
+            },
+        ));
+    }
+
     pub fn regroup(&mut self) {
         self.results.clear();
         self.editions.grouped.clear();
-        for group in self.library.group_results(&self.editions.raw) {
+        for group in self
+            .library
+            .group_catalog(&self.editions.raw, &self.editions.index)
+        {
             if let Some(Similar { seed, .. }) = &self.landing.similar
                 && group.iter().any(|entry| {
                     entry.id == seed.id
