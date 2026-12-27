@@ -243,8 +243,10 @@ private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (next != null) {
             Button({ hide(); m.step(1, true) }, shape = Shape, enabled = m.opening == null) {
+                if (!next.available) Icon(Icons.Default.Lock, null, Modifier.size(16.dp))
                 Text(tr(R.string.next_number, next.number))
             }
+            if (!next.available) Caption(next.accessLabel(), lines = 3)
         } else {
             when {
                 selection.offline -> TextButton(m::closeReader) { Text(tr(R.string.downloaded_chapters)) }

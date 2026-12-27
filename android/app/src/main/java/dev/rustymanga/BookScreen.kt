@@ -21,7 +21,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import uniffi.rustymanga_mobile.*
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
+private val releaseFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm", Locale.ROOT)
+    .withZone(ZoneOffset.ofHours(3))
+
+private fun Choice.releaseLabel(): String? = opensAt?.let {
+    tr(if (paid) R.string.free_from else R.string.chapter_opens, releaseFormat.format(Instant.ofEpochSecond(it)))
+}
+
+internal fun Row.accessLabel(): String {
+    val first = choices.filter { it.opensAt != null }.minByOrNull { it.opensAt!! }
+    return first?.releaseLabel() ?: tr(if (choices.any { it.paid }) R.string.paid_access else R.string.access_restricted_by_the_site)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BookScreen(m: MangaModel, item: Title) {
     var manage by remember { mutableStateOf(false) }
@@ -35,7 +52,8 @@ fun BookScreen(m: MangaModel, item: Title) {
     val snapshot = m.selection
     val rows = snapshot?.rows.orEmpty()
     val resume = rows.firstOrNull { mark?.matches(it) == true }
-    val start = resume ?: rows.firstOrNull { row -> row.choices.any { !it.locked } } ?: rows.firstOrNull()
+    val start = resume ?: rows.firstOrNull { it.available }
+    var showLocked by rememberSaveable(item.key) { mutableStateOf(false) }
     var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
     var ascending by rememberSaveable(item.key) { mutableStateOf(false) }
     var site by rememberSaveable(item.key) { mutableStateOf<String?>(null) }
@@ -44,15 +62,25 @@ fun BookScreen(m: MangaModel, item: Title) {
     var participants by remember { mutableStateOf(false) }
     val choices = remember(rows) { rows.flatMap { it.choices } }
     val read = remember(mark, rows, m.shelf) { m.library.read.getStringSet(m.workKey, emptySet()).orEmpty() }
-    val changed = remember(m.shelf) { m.library.changes.getStringSet("changed:${m.workKey}", emptySet()).orEmpty() }
-    val skipped = remember(rows, mark, read) { if (read.isEmpty()) emptySet() else rows.takeWhile { mark?.matches(it) == false }.map { it.id }.filterNot { it in read }.toSet() }
-    val visible = remember(rows, site, team, ascending, gapsOnly, skipped, changed) {
+    val changed = remember(rows, m.shelf, m.workKey) {
+        val ids = m.library.changes.getStringSet("changed:${m.workKey}", emptySet()).orEmpty()
+        if (ids.isEmpty()) emptySet() else rows.filter { it.available && it.id in ids }.map { it.id }.toSet()
+    }
+    val skipped = remember(rows, mark, read) {
+        if (read.isEmpty()) emptySet() else rows.takeWhile { mark?.matches(it) == false }
+            .filter { it.available && it.id !in read }.map { it.id }.toSet()
+    }
+    val filtered = remember(rows, site, team, ascending, gapsOnly, skipped, changed) {
         rows.mapNotNull { row ->
             if (gapsOnly && row.id !in skipped && row.id !in changed) return@mapNotNull null
+            if (site == null && team == null) return@mapNotNull row
             val selected = row.choices.filter { (site == null || site == it.site) && (team == null || team == it.label) }
             if (selected.isEmpty()) null else row.copy(choices = selected)
         }.let { if (ascending) it else it.asReversed() }
     }
+    val available = remember(filtered) { filtered.filter { it.available } }
+    val lockedCount = filtered.size - available.size
+    val visible = if (showLocked) filtered else available
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var located by rememberSaveable(item.key) { mutableStateOf<String?>(null) }
@@ -73,7 +101,7 @@ fun BookScreen(m: MangaModel, item: Title) {
                 Text(m.work?.status?.takeUnless { it == statuses.first() }?.let(::libraryLabel) ?: tr(R.string.add_to_library), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (snapshot?.offline == true) TextButton({ m.book(item) }) { Text(tr(R.string.online)) }
-            else if (start != null) Tool(tr(R.string.download_chapters), { download = true }) { Symbol(Glyph.Download) }
+            else if (start?.available == true) Tool(tr(R.string.download_chapters), { download = true }) { Symbol(Glyph.Download) }
             val favorite = mark?.favorite == true
             Tool(if (favorite) tr(R.string.remove_from_favorites) else tr(R.string.add_to_favorites), { m.favorite(item) }) {
                 Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
@@ -147,12 +175,19 @@ fun BookScreen(m: MangaModel, item: Title) {
                     }
                 }
                 HorizontalDivider(Modifier.padding(top = 10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading(tr(R.string.chapters))
-                    Text("  ${visible.size}", color = Muted)
-                    Spacer(Modifier.weight(1f))
-                    Tool(if (ascending) tr(R.string.newest_first) else tr(R.string.oldest_first), { ascending = !ascending }) {
-                        Symbol(Glyph.Sort, if (ascending) Link else TextMain)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Heading(tr(R.string.chapters) + " · ${available.size}", Modifier.align(Alignment.CenterVertically))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (lockedCount > 0) FilterChip(showLocked, { showLocked = !showLocked },
+                            label = { Text(tr(R.string.locked_chapters, lockedCount)) },
+                            leadingIcon = { Icon(Icons.Default.Lock, null, Modifier.size(15.dp)) },
+                            trailingIcon = {
+                                Icon(if (showLocked) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    null, Modifier.size(16.dp))
+                            })
+                        Tool(if (ascending) tr(R.string.newest_first) else tr(R.string.oldest_first), { ascending = !ascending }) {
+                            Symbol(Glyph.Sort, if (ascending) Link else TextMain)
+                        }
                     }
                 }
                 if (rows.isNotEmpty()) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,7 +198,7 @@ fun BookScreen(m: MangaModel, item: Title) {
                     Picker(tr(R.string.translation), team, choices.filter { site == null || it.site == site }.map { it.label }.distinct(),
                         Modifier.weight(1f)) { team = it }
                 }
-                if (visible.isEmpty() && gapsOnly) TextButton({ gapsOnly = false }) { Text(tr(R.string.show_all_chapters)) }
+                if (filtered.isEmpty() && gapsOnly) TextButton({ gapsOnly = false }) { Text(tr(R.string.show_all_chapters)) }
                 if (m.discovering) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { RunningFox(tr(R.string.finding_chapters)) }
                 } else if (rows.isEmpty()) {
@@ -185,14 +220,14 @@ fun BookScreen(m: MangaModel, item: Title) {
                     Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(row.caption, color = if (current) Link else TextMain, fontWeight = FontWeight.SemiBold)
                         if (!m.spoilers && (resume == null || row.id in read) && !row.heading.isNullOrBlank()) Caption(row.heading!!, lines = 2)
-                        if (row.id in changed) Text(tr(R.string.updated), color = Link, fontSize = 12.sp)
-                        if (row.id in skipped) Caption(tr(R.string.skipped))
+                        if (!choice.locked && row.id in changed) Text(tr(R.string.updated), color = Link, fontSize = 12.sp)
+                        if (!choice.locked && row.id in skipped) Caption(tr(R.string.skipped))
                         when {
                             current -> Caption(tr(R.string.page_number, (mark?.page ?: 0) + 1))
                             row.id in read -> Caption(tr(R.string.status_completed))
                         }
                     }
-                    if (choice.locked) Icon(Icons.Default.Lock, tr(R.string.access_on_website), tint = Muted)
+                    if (choice.locked) Icon(Icons.Default.Lock, null, tint = Muted, modifier = Modifier.size(17.dp))
                     val original = rows[row.index]
                     TextButton({
                         options = snapshot?.let { original to it }
@@ -200,16 +235,17 @@ fun BookScreen(m: MangaModel, item: Title) {
                         Text(translations(original.choices.size))
                     }
                 }
+                if (choice.locked) Caption(row.accessLabel(), Modifier.padding(start = 8.dp, bottom = 10.dp), lines = 3)
                 HorizontalDivider()
             }
         }
         if (start != null) Button({
-            if (start.choices.all { it.locked }) options = snapshot?.let { start to it }
+            if (!start.available) options = snapshot?.let { start to it }
             else m.open(start, start = if (resume != null) mark?.page ?: 0 else 0)
         }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
             enabled = m.opening == null, shape = Shape,
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xff326adb), contentColor = Color.White)) {
-            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+            Icon(if (start.available) Icons.Default.PlayArrow else Icons.Default.Lock, null, Modifier.size(20.dp))
             Text(if (resume == null) tr(R.string.start) else tr(R.string.continue_chapter, resume.number), maxLines = 2)
         }
     }
@@ -259,7 +295,7 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item {
                 Heading(row.caption)
-                if (failed) Caption(when {
+                if (failed && row.available) Caption(when {
                     row.choices.none { it.site == "mangabuff" } -> tr(R.string.chapter_error)
                     m.buffSignedIn == true -> tr(R.string.buff_pages_error)
                     else -> tr(R.string.possible_login)
@@ -269,7 +305,10 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
                 val selected = preferred == choice.index
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Text(choice.label, fontWeight = FontWeight.Bold)
-                    if (choice.locked) Caption(tr(R.string.access_restricted_by_the_site))
+                    if (choice.locked) {
+                        Caption(tr(if (choice.paid) R.string.paid_access else R.string.access_restricted_by_the_site), lines = 2)
+                        choice.releaseLabel()?.let { Caption(it, lines = 3) }
+                    }
                     if ((failed || choice.locked) && choice.site == "mangabuff" && choice.link != null && snapshot != null) {
                         TextButton({
                             close()
@@ -302,7 +341,7 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (snapshot?.offline == false && !failed) {
+                    if (snapshot?.offline == false && !failed && row.available) {
                         TextButton({ m.download(row, 1); close() }) { Text(tr(R.string.download_chapter)) }
                     }
                     TextButton(close) { Text(tr(R.string.close)) }

@@ -8,6 +8,7 @@ import uniffi.rustymanga_mobile.*
 import java.time.LocalDate
 
 val statuses = listOf("Без статуса", "Читаю", "В планах", "Прочитано", "Отложено", "Брошено")
+internal val Row.available get() = choices.any { !it.locked }
 val Row.id get() = volume?.let { "$it:$number" } ?: number
 fun WorkInfo.contains(key: String) = title.key == key || key in aliases
 fun Shelf?.work(key: String?) = if (key == null) null else this?.works?.find { it.contains(key) }
@@ -55,7 +56,7 @@ data class Options(
     val stars: Int = 0, val note: String = "", val tags: List<String> = emptyList(),
     val auto: Int = 0
 ) {
-    fun preferred(row: Row): Int? = row.choices.firstOrNull { it.label == team }?.index
+    fun preferred(row: Row): Int? = row.choices.firstOrNull { !it.locked && it.label == team }?.index
         ?: row.choices.firstOrNull { it.site == site && !it.locked }?.index
 }
 
