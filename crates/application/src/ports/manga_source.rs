@@ -25,6 +25,26 @@ pub trait MangaSource: Send + Sync {
     async fn catalog(&self, _tags: &[String], _page: u32) -> SourceResult<SearchPage> {
         Err("Нет каталога по тегам".into())
     }
+    fn supports_updates(&self) -> bool {
+        false
+    }
+    async fn candidates(
+        &self,
+        query: &crate::catalog::Query,
+        filters: &crate::catalog::Filters,
+        page: u32,
+    ) -> SourceResult<crate::timeline::Candidates> {
+        Ok(self.filtered(query, filters, page).await?.into())
+    }
+    /// Resolve only the front of a sorted stream if its catalogue omits timestamps.
+    async fn resolve(
+        &self,
+        _slug: &str,
+        _query: &crate::catalog::Query,
+        _dated: bool,
+    ) -> SourceResult<Option<i64>> {
+        Err("Missing update timestamp".into())
+    }
     fn advanced_search(&self) -> bool {
         false
     }

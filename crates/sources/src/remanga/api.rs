@@ -1,3 +1,8 @@
+use super::dto::{ReMangaNamedEntity, ReMangaSearchItem};
+use application::{
+    catalog::{Facet, FacetKind, Filters, Query, Sort},
+    timeline::{Candidates, matches_terms, matches_title},
+};
 use std::{collections::HashSet, error::Error, time::Duration};
 
 use application::ports::{MangaSource, SourceResult};
@@ -23,6 +28,7 @@ const PAGE_SIZE: u32 = 40;
 
 pub struct ReMangaSource {
     client: Client,
+    terms: tokio::sync::OnceCell<Vec<(Facet, u64)>>,
 }
 
 impl ReMangaSource {
@@ -50,7 +56,10 @@ impl ReMangaSource {
             .user_agent("MangaReader/0.1")
             .build()?;
 
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            terms: Default::default(),
+        })
     }
 
     pub(super) async fn get<T>(&self, url: Url) -> Result<T, Box<dyn Error + Send + Sync>>
@@ -70,6 +79,24 @@ impl ReMangaSource {
         .await?)
     }
 
+    async fn terms(&self) -> SourceResult<&Vec<(Facet, u64)>> {
+        self.terms
+            .get_or_try_init(|| async {
+                let base = Url::parse(BASE_URL)?;
+                let (genres, tags) = tokio::try_join!(
+                    self.get::<Vec<ReMangaNamedEntity>>(base.join("api/v2/titles/genres/")?),
+                    self.get::<Vec<ReMangaNamedEntity>>(base.join("api/v2/titles/categories/")?)
+                )?;
+                Ok([(FacetKind::Genre, genres), (FacetKind::Tag, tags)]
+                    .into_iter()
+                    .flat_map(|(kind, list)| {
+                        list.into_iter()
+                            .map(move |t| (Facet { kind, name: t.name }, t.id))
+                    })
+                    .collect())
+            })
+            .await
+    }
     pub async fn get_title(
         &self,
         slug: &str,
@@ -164,6 +191,125 @@ impl ReMangaSource {
 
 #[async_trait]
 impl MangaSource for ReMangaSource {
+    fn supports_updates(&self) -> bool {
+        true
+    }
+    async fn facets(&self) -> SourceResult<Vec<Facet>> {
+        Ok(self.terms().await?.iter().map(|t| t.0.clone()).collect())
+    }
+    async fn candidates(
+        &self,
+        q: &Query,
+        filters: &Filters,
+        page: u32,
+    ) -> SourceResult<Candidates> {
+        #[derive(serde::Deserialize)]
+        struct Card {
+            #[serde(flatten)]
+            item: ReMangaSearchItem,
+            genres: Vec<ReMangaNamedEntity>,
+            categories: Vec<ReMangaNamedEntity>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Catalog {
+            next: Option<String>,
+            results: Vec<Card>,
+        }
+        let mut url = Url::parse(BASE_URL)?.join("api/v2/search/catalog/")?;
+        let order = match filters.sort {
+            Sort::Updated => "-chapter_date",
+            Sort::Rating => "-avg_rating",
+            Sort::Newest => "-id",
+            Sort::Popular => "-total_views",
+        };
+        url.query_pairs_mut()
+            .append_pair("ordering", order)
+            .append_pair("count", "40")
+            .append_pair("page", &page.to_string());
+        let multiple = q.any_genre
+            && q.facets
+                .iter()
+                .filter(|f| !f.excluded && f.facet.kind == FacetKind::Genre)
+                .count()
+                > 1;
+        for f in &q.facets {
+            if f.excluded || multiple && f.facet.kind == FacetKind::Genre {
+                continue;
+            }
+            let key = if f.facet.kind == FacetKind::Genre {
+                "genres"
+            } else {
+                "categories"
+            };
+            let (_, id) = self
+                .terms()
+                .await?
+                .iter()
+                .find(|t| t.0 == f.facet)
+                .ok_or("Unknown facet")?;
+            url.query_pairs_mut().append_pair(key, &id.to_string());
+        }
+        let dto: Catalog = self.get(url).await?;
+        let rows = dto
+            .results
+            .into_iter()
+            .filter(|card| {
+                matches_terms(q, |f| {
+                    let list = if f.kind == FacetKind::Genre {
+                        &card.genres
+                    } else {
+                        &card.categories
+                    };
+                    list.iter().any(|e| e.name == f.name)
+                })
+            })
+            .map(|r| domain::SearchResult::from(r.item))
+            .filter(|r| matches_title(q, r))
+            .map(|r| (r, None))
+            .collect();
+        Ok(Candidates {
+            rows,
+            more: dto.next.is_some(),
+            verify: false,
+        })
+    }
+    async fn resolve(&self, slug: &str, _: &Query, _: bool) -> SourceResult<Option<i64>> {
+        #[derive(serde::Deserialize)]
+        struct Upload {
+            upload_date: Option<String>,
+            is_published: bool,
+        }
+        #[derive(serde::Deserialize)]
+        struct Recent {
+            results: Vec<Upload>,
+        }
+        let title = self.get_title(slug).await?;
+        let times = stream::iter(title.branches.into_iter().filter(|b| b.count_chapters > 0))
+            .map(|branch| async move {
+                let mut url = Url::parse(BASE_URL)?.join(CHAPTERS_ENDPOINT)?;
+                url.query_pairs_mut()
+                    .append_pair("branch_id", &branch.id.to_string())
+                    .append_pair("ordering", "-upload_date")
+                    .append_pair("count", "1");
+                let recent: Recent = self.get(url).await?;
+                Ok(recent
+                    .results
+                    .into_iter()
+                    .filter(|r| r.is_published)
+                    .filter_map(|r| crate::dates::timestamp(r.upload_date.as_deref()?))
+                    .max())
+            })
+            .buffer_unordered(2)
+            .collect::<Vec<SourceResult<Option<i64>>>>()
+            .await;
+        Ok(times
+            .into_iter()
+            .collect::<SourceResult<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .max())
+    }
+
     fn referer(&self) -> &'static str {
         "https://remanga.org/"
     }

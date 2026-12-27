@@ -143,6 +143,7 @@ pub struct ReMangaSearchMeta {
 
 #[derive(Debug, Deserialize)]
 pub struct ReMangaSearchItem {
+    #[serde(default, deserialize_with = "rating")]
     pub avg_rating: Option<String>,
     pub issue_year: Option<u32>,
     pub id: u64,
@@ -154,4 +155,12 @@ pub struct ReMangaSearchItem {
 
     #[serde(rename = "type")]
     pub manga_type: Option<ReMangaNamedEntity>,
+}
+
+fn rating<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
 }

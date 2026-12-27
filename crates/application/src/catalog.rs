@@ -76,6 +76,7 @@ impl Facet {
 
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Query {
+    pub any_genre: bool,
     pub facets: Vec<FacetFilter>,
     pub credit: Option<(domain::SourceId, domain::manga::Credit)>,
     pub title: String,

@@ -120,6 +120,7 @@ pub struct MangaLibSearchMeta {
 
 #[derive(Debug, Deserialize)]
 pub struct MangaLibSearchItem {
+    pub last_item_at: Option<String>,
     pub rating: Option<SearchRating>,
     #[serde(rename = "releaseDateString")]
     pub released: Option<String>,

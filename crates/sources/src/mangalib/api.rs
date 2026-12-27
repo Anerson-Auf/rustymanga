@@ -221,6 +221,70 @@ impl MangaSource for MangaLibSource {
         )
         .await
     }
+    fn supports_updates(&self) -> bool {
+        true
+    }
+    async fn candidates(
+        &self,
+        q: &application::catalog::Query,
+        filters: &application::catalog::Filters,
+        page: u32,
+    ) -> SourceResult<application::timeline::Candidates> {
+        if filters.sort != application::catalog::Sort::Updated
+            || (!q.facets.is_empty()
+                || !q.title.is_empty()
+                || !q.include.is_empty()
+                || !q.exclude.is_empty())
+        {
+            return Ok(self.filtered(q, filters, page).await?.into());
+        }
+        let dto: MangaLibSearchResponse = send(
+            self.client
+                .get("https://api.cdnlibs.org/api/latest-updates")
+                .query(&[("page", page)]),
+        )
+        .await?
+        .json()
+        .await?;
+        let dates = dto
+            .data
+            .iter()
+            .map(|r| r.last_item_at.as_deref().and_then(crate::dates::timestamp))
+            .collect::<Vec<_>>();
+        let data = self.mapped(dto);
+        Ok(application::timeline::Candidates {
+            rows: data.results.into_iter().zip(dates).collect(),
+            more: data.has_next,
+            verify: false,
+        })
+    }
+    async fn resolve(
+        &self,
+        slug: &str,
+        _: &application::catalog::Query,
+        _: bool,
+    ) -> SourceResult<Option<i64>> {
+        #[derive(serde::Deserialize)]
+        struct Branch {
+            created_at: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Row {
+            branches: Vec<Branch>,
+        }
+        let mut url = reqwest::Url::parse(Self::BASE_URL)?;
+        url.path_segments_mut()
+            .map_err(|_| "Invalid URL")?
+            .pop_if_empty()
+            .push(slug)
+            .push("chapters");
+        let chapters: Vec<Row> = Self::execute(self.client.get(url)).await?;
+        Ok(chapters
+            .into_iter()
+            .flat_map(|r| r.branches)
+            .filter_map(|b| crate::dates::timestamp(b.created_at.as_deref()?))
+            .max())
+    }
     fn advanced_search(&self) -> bool {
         true
     }
@@ -292,7 +356,10 @@ impl MangaSource for MangaLibSource {
         }
         // The catalogue defaults to OR within each category.
         if !q.facets.is_empty() || q.include.len() > 1 {
-            request = request.query(&[("genres_mode", "and"), ("tags_mode", "and")]);
+            request = request.query(&[
+                ("genres_mode", if q.any_genre { "or" } else { "and" }),
+                ("tags_mode", "and"),
+            ]);
         }
         for selection in &q.facets {
             let (field, id) =

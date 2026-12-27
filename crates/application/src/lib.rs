@@ -8,3 +8,4 @@ pub mod catalog;
 pub mod library;
 pub mod reader;
 pub mod storage;
+pub mod timeline;
