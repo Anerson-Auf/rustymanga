@@ -315,3 +315,34 @@ async fn custom_headers_are_forwarded() {
 
     assert!(loader.load(request).await.is_ok());
 }
+
+#[tokio::test]
+async fn binary_cover_requires_recognizable_image() {
+    let server = MockServer::start().await;
+    let mut webp = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(1, 1)
+        .write_to(&mut webp, image::ImageFormat::WebP)
+        .unwrap();
+    for (route, bytes) in [
+        ("/cover", webp.into_inner()),
+        ("/error", b"<html>blocked</html>".to_vec()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(bytes, "application/octet-stream"),
+            )
+            .mount(&server)
+            .await;
+    }
+    let loader = ImageLoader::new(LoaderConfig::default()).unwrap();
+    let request = |path| ImageRequest::new(Url::parse(&format!("{}{path}", server.uri())).unwrap());
+    assert_eq!(
+        loader.load(request("/cover")).await.unwrap().content_type,
+        "image/webp"
+    );
+    assert!(matches!(
+        loader.load(request("/error")).await,
+        Err(ImageError::InvalidContentType(_))
+    ));
+}

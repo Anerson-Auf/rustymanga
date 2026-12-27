@@ -110,7 +110,7 @@ impl ReMangaChapter {
                 access: if self.is_paid && !self.is_bought {
                     domain::Access::Closed {
                         paid: true,
-                        opens_at: None,
+                        opens_at: self.pub_date.as_deref().and_then(crate::dates::timestamp),
                     }
                 } else {
                     domain::Access::Open

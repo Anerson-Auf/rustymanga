@@ -81,9 +81,16 @@ pub struct ReMangaFirstChapter {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PageLink {
+    Number(u32),
+    Url(String),
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ReMangaPage<T> {
-    pub next: Option<String>,
-    pub previous: Option<String>,
+    pub next: Option<PageLink>,
+    pub previous: Option<PageLink>,
     pub results: Vec<T>,
 }
 

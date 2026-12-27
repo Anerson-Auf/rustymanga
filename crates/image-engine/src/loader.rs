@@ -115,14 +115,18 @@ impl ImageLoader {
             .await?
             .error_for_status()?;
 
-        let content_type = response
+        let mut content_type = response
             .headers()
             .get(CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_owned();
 
-        if !content_type.to_ascii_lowercase().starts_with("image/") {
+        let binary = content_type
+            .split(';')
+            .next()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/octet-stream"));
+        if !binary && !content_type.to_ascii_lowercase().starts_with("image/") {
             return Err(ImageError::InvalidContentType(content_type));
         }
 
@@ -149,6 +153,20 @@ impl ImageLoader {
 
         if buffer.is_empty() {
             return Err(ImageError::EmptyBody);
+        }
+
+        if binary {
+            // Some CDNs serve WebP as generic binary data. Only cache supported images.
+            let Ok(
+                format @ (image::ImageFormat::WebP
+                | image::ImageFormat::Png
+                | image::ImageFormat::Jpeg
+                | image::ImageFormat::Gif),
+            ) = image::guess_format(&buffer)
+            else {
+                return Err(ImageError::InvalidContentType(content_type));
+            };
+            content_type = format.to_mime_type().to_owned();
         }
 
         Ok(ImageData {

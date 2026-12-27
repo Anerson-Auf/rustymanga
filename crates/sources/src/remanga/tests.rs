@@ -219,3 +219,28 @@ async fn search_invalid_page() {
 
     assert!(source.search("chainsaw", 0).await.is_err());
 }
+
+#[test]
+fn remanga_pagination_formats() {
+    use super::dto::{PageLink, ReMangaPage};
+    let read = |s| serde_json::from_str::<ReMangaPage<u32>>(s).unwrap();
+    let first = read(r#"{"next":2,"previous":null,"results":[56]}"#);
+    assert!(matches!(first.next, Some(PageLink::Number(2))));
+    let last = read(r#"{"next":null,"previous":1,"results":[1]}"#);
+    assert!(last.next.is_none());
+    assert!(matches!(last.previous, Some(PageLink::Number(1))));
+    let linked = read(r#"{"next":"/api/v2/titles/chapters/?page=2","results":[]}"#);
+    assert!(matches!(linked.next, Some(PageLink::Url(_))));
+}
+
+#[tokio::test]
+#[ignore = "live ReManga"]
+async fn remanga_pagination_live() {
+    let source = ReMangaSource::new().unwrap();
+    let rows = application::ports::MangaSource::get_chapters(&source, "the-cost-of-violence")
+        .await
+        .unwrap();
+    assert!(rows.len() >= 56);
+    assert!(rows.iter().any(|c| c.number == "1"));
+    assert!(rows.iter().any(|c| c.number == "56"));
+}

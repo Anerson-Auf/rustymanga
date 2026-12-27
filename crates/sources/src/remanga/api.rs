@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use domain::{Chapter, MangaId, MangaInfo, SearchPage, SourceId};
 use futures::{StreamExt, stream};
 
-use super::dto::{ReMangaChapter, ReMangaPage, ReMangaTitle};
+use super::dto::{PageLink, ReMangaChapter, ReMangaPage, ReMangaTitle};
 use crate::remanga::dto::{ReMangaChapterContent, ReMangaSearchResponse};
 use domain::{ChapterPage, Translation};
 use reqwest::{
@@ -120,15 +120,18 @@ impl ReMangaSource {
         branch_id: u64,
         page: u32,
     ) -> Result<ReMangaPage<ReMangaChapter>, Box<dyn Error + Send + Sync>> {
-        let mut url = Url::parse(BASE_URL)?.join(CHAPTERS_ENDPOINT)?;
+        self.get(Self::chapters_url(branch_id, page)?).await
+    }
 
+    fn chapters_url(branch_id: u64, page: u32) -> SourceResult<Url> {
+        let mut url = Url::parse(BASE_URL)?.join(CHAPTERS_ENDPOINT)?;
         url.query_pairs_mut()
             .append_pair("branch_id", &branch_id.to_string())
             .append_pair("page", &page.to_string())
             .append_pair("count", &PAGE_SIZE.to_string())
             .append_pair("ordering", "-index");
 
-        self.get(url).await
+        Ok(url)
     }
 
     pub async fn get_chapters(
@@ -138,7 +141,7 @@ impl ReMangaSource {
         let mut chapters = Vec::new();
 
         let mut seen_chapters = HashSet::new();
-        let mut visited_pages = HashSet::new();
+        let mut visited_pages = HashSet::from([Self::chapters_url(branch_id, 1)?]);
 
         let base = Url::parse(BASE_URL)?;
         let mut page = self.get_chapters_page(branch_id, 1).await?;
@@ -154,7 +157,13 @@ impl ReMangaSource {
                 break;
             };
 
-            let url = base.join(&next)?;
+            let url = match next {
+                PageLink::Number(n) => Self::chapters_url(branch_id, n)?,
+                PageLink::Url(link) => match link.parse::<u32>() {
+                    Ok(n) => Self::chapters_url(branch_id, n)?,
+                    Err(_) => base.join(&link)?,
+                },
+            };
 
             if url.origin() != base.origin() {
                 return Err("Unexpected pagination origin".into());
@@ -215,7 +224,7 @@ impl MangaSource for ReMangaSource {
         }
         #[derive(serde::Deserialize)]
         struct Catalog {
-            next: Option<String>,
+            next: Option<PageLink>,
             results: Vec<Card>,
         }
         let mut url = Url::parse(BASE_URL)?.join("api/v2/search/catalog/")?;
