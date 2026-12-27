@@ -30,6 +30,7 @@ fun Home(m: MangaModel) {
     var accounts by remember { mutableStateOf(false) }
     var personalize by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var libraryQuery by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("Все") }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -48,7 +49,16 @@ fun Home(m: MangaModel) {
     val fresh = remember(lib, m.checking) { lib.works.filter { updates(m, it).isNotEmpty() }.sortedByDescending { it.lastRead } }
     fun enabled(row: ShelfRow) = row.name !in m.hiddenShelves
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    val state = rememberLazyGridState()
+    val homeState = rememberLazyGridState()
+    val browseState = rememberLazyGridState()
+    val libraryState = rememberLazyGridState()
+    val newState = rememberLazyGridState()
+    val state = when (m.section) {
+        Section.Home -> homeState
+        Section.Browse -> browseState
+        Section.Library -> libraryState
+        Section.New -> newState
+    }
     if (settings) {
         SettingsScreen(m, onSites = { accounts = true }, onSync = { sync = true }) { settings = false }
     } else Column {
@@ -118,7 +128,15 @@ fun Home(m: MangaModel) {
                         }
                     }
                 }
-                item(span = full) { SearchBox(m) { filters = true } }
+                item(span = full, key = "catalog-search") {
+                    val focus = LocalFocusManager.current
+                    SearchBox(m.query, { m.query = it }, tr(R.string.title_or_tags), { m.search() }) {
+                        Tool(tr(R.string.filters), { focus.clearFocus(); filters = true }) {
+                            val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead || m.flexible
+                            Symbol(Glyph.Filter, if (active) Link else TextMain)
+                        }
+                    }
+                }
                 if (m.choices.isNotEmpty() || (m.flexible && m.byline == null)) item(span = full) {
                     SelectedTerms(m.choices, m.flexible && m.byline == null, {
                         m.flexible = false
@@ -190,7 +208,12 @@ fun Home(m: MangaModel) {
                 }
             } else {
                 val history = filter == "История"
-                val favorites = lib.history.filter { it.favorite }
+                val term = libraryQuery.trim()
+                fun Title.matchesQuery() = term.isEmpty() || names().any { it.contains(term, ignoreCase = true) }
+                val people = m.people.filter { it.name.contains(term, ignoreCase = true) }
+                item(span = full, key = "library-search") {
+                    SearchBox(libraryQuery, { libraryQuery = it }, tr(R.string.search_library))
+                }
                 item(span = full) {
                     Column {
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -203,7 +226,7 @@ fun Home(m: MangaModel) {
                         }
                         if (filter == "Подписки") {
                             TextButton(m::checkUpdates, enabled = !m.checking) { Text(if (m.checking) tr(R.string.checking) else tr(R.string.check_for_updates)) }
-                            m.people.forEach { by ->
+                            people.forEach { by ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f).clickable { m.browse(by) }) { Text(by.name); Caption(by.roleLabel) }
                                     Tool(tr(R.string.unfollow_name, by.name), { m.follow(by) }) { Icon(Icons.Default.Close, null) }
@@ -220,10 +243,11 @@ fun Home(m: MangaModel) {
                     val list = when {
                         history -> lib.history.filter { it.number.isNotEmpty() }
                         filter == "Закладки" -> lib.pins
-                        else -> favorites
-                    }
+                        else -> lib.history.filter { it.favorite }
+                    }.filter { it.title.matchesQuery() }
                     if (list.isEmpty()) item(span = full) {
                         Caption(when {
+                            term.isNotEmpty() -> tr(R.string.no_matches)
                             history -> tr(R.string.history_empty)
                             filter == "Закладки" -> tr(R.string.bookmarks_empty)
                             else -> tr(R.string.favorites_empty)
@@ -236,8 +260,11 @@ fun Home(m: MangaModel) {
                         }
                     }
                 } else if (filter == "Загрузки") {
-                    if (m.stored.isEmpty()) item(span = full) { Caption(tr(R.string.downloads_empty), lines = 3) }
-                    items(m.stored.groupBy { it.title.key }.values.toList(), key = { it.first().title.key }) { files ->
+                    val downloads = m.stored.groupBy { it.title.key }.values.filter { it.first().title.matchesQuery() }
+                    if (downloads.isEmpty()) item(span = full) {
+                        Caption(tr(if (term.isEmpty()) R.string.downloads_empty else R.string.no_matches), lines = 3)
+                    }
+                    items(downloads, key = { it.first().title.key }) { files ->
                         val title = files.first().title
                         Column {
                             Tile(title) { m.offline(title) }
@@ -254,11 +281,11 @@ fun Home(m: MangaModel) {
                             "Подписки" -> w.watch
                             else -> w.status == filter
                         }
-                        matching && (folder == null || folder in w.folders) &&
+                        matching && w.title.matchesQuery() && (folder == null || folder in w.folders) &&
                             (tag == null || tag in m.library.options(w.title.key).tags)
                     }.sortedByDescending { it.lastRead }
-                    if (books.isEmpty() && (filter != "Подписки" || m.people.isEmpty())) item(span = full) {
-                        Caption(tr(R.string.library_empty), lines = 3)
+                    if (books.isEmpty() && (filter != "Подписки" || people.isEmpty())) item(span = full) {
+                        Caption(tr(if (term.isEmpty()) R.string.library_empty else R.string.no_matches), lines = 3)
                     }
                     items(books, key = { it.title.key }) { work ->
                         Column {
@@ -312,7 +339,7 @@ fun Home(m: MangaModel) {
         text = { Text(tr(R.string.delete_chapters_body, files.size)) },
         confirmButton = { TextButton({ m.remove(files); confirm = null }) { Text(tr(R.string.delete)) } },
         dismissButton = { TextButton({ confirm = null }) { Text(tr(R.string.cancel)) } }) }
-    if (filters) Filters(m) { filters = false }
+    if (browsing && filters) Filters(m) { filters = false }
     if (sync) LinkDialog(m.links) { sync = false }
     if (accounts) AlertDialog(
         onDismissRequest = { accounts = false }, title = { Text(tr(R.string.sign_in_to_sites)) },
@@ -347,30 +374,28 @@ internal fun Tile(item: Title, click: () -> Unit) {
 }
 
 @Composable
-private fun SearchBox(m: MangaModel, filters: () -> Unit) {
+private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String,
+                      search: () -> Unit = {}, filters: (@Composable () -> Unit)? = null) {
     val focus = LocalFocusManager.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(Shape).background(Panel).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Tool(tr(R.string.search), { focus.clearFocus(); m.search() }) { Icon(Icons.Default.Search, null) }
-            BasicTextField(m.query, { m.query = it }, Modifier.weight(1f), singleLine = true,
+            Tool(tr(R.string.search), { focus.clearFocus(); search() }) { Icon(Icons.Default.Search, null) }
+            BasicTextField(value, onChange, Modifier.weight(1f), singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = TextMain),
                 cursorBrush = SolidColor(Link),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); m.search() }),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); search() }),
                 decorationBox = { inner ->
-                    Box { if (m.query.isEmpty()) Text(tr(R.string.title_or_tags), color = Muted, maxLines = 1); inner() }
+                    Box { if (value.isEmpty()) Text(hint, color = Muted, maxLines = 1); inner() }
                 })
-            if (m.query.isNotEmpty()) Tool(tr(R.string.clear), { m.query = ""; m.search() }) {
+            if (value.isNotEmpty()) Tool(tr(R.string.clear), { onChange(""); search() }) {
                 Icon(Icons.Default.Close, null)
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.background(Panel, Shape)) {
-            Tool(tr(R.string.filters), { focus.clearFocus(); filters() }) {
-                val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead || m.flexible
-                Symbol(Glyph.Filter, if (active) Link else TextMain)
-            }
+        if (filters != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.background(Panel, Shape)) { filters() }
         }
     }
 }

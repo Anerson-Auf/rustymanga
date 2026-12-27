@@ -58,6 +58,25 @@ class LibraryJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean { task?.cancel(); return true }
 }
 
+internal fun Library.updateChanges(key: String, remove: Set<String> = emptySet(), add: List<String> = emptyList()) {
+    if (remove.isEmpty() && add.isEmpty()) return
+    synchronized(changes) {
+        val name = "changed:$key"
+        val previous = changes.getStringSet(name, emptySet()).orEmpty()
+        if (add.isEmpty() && remove.none { it in previous }) return
+        val next = (previous - remove) + add
+        if (next.isEmpty()) changes.edit().remove(name).apply()
+        else changes.edit().putStringSet(name, next).apply()
+    }
+}
+
+internal fun Library.clearLocked(work: WorkInfo, rows: List<Row>, failed: List<String>) {
+    val key = work.title.key
+    if (!changes.contains("changed:$key")) return
+    if (work.title.site in failed || work.aliases.any { it.substringBefore(':') in failed }) return
+    updateChanges(key, rows.filterNot { it.available }.mapTo(mutableSetOf()) { it.id })
+}
+
 private fun fingerprint(row: Row) = row.choices.filterNot { it.locked }.map { it.label }.distinct().sorted()
 private fun versions(rows: List<Row>, old: JSONObject) = old.apply {
     for (row in rows) {
@@ -82,6 +101,7 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
             val volume = app.core.discover(w.title, object: Preview { override fun update(volume: Volume) { volume.close() } })
             val rows = volume.rows()
             if (rows.isEmpty()) { failed++; continue }
+            lib.clearLocked(w, rows, volume.unavailable())
             val old = lib.changes.objectAt(key)
             val added = if (old.length() == 0) emptyList() else rows.filter { row ->
                 val labels = old.optJSONArray(row.id)?.strings().orEmpty()
@@ -93,14 +113,14 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
                 val row = added.first()
                 val label = if (old.has(row.id)) tr(R.string.new_translation) else tr(R.string.new_chapter)
                 app.alert(w.title, "$label · ${row.number}" + if (added.size > 1) "  +${added.size - 1}" else "", row)
-                lib.changes.edit().putStringSet("changed:$key", lib.changes.getStringSet("changed:$key",emptySet()).orEmpty() + added.map { it.id }).apply()
+                lib.updateChanges(key, add = added.map { it.id })
             }
             lib.changes.put(key, versions(rows, old))
             val options = lib.options(key)
             if (options.auto > 0 && app.canPrefetch() && !lib.enabled("economy")) {
                 val mark = updated.history.find { w.contains(it.title.key) }
                 val start = rows.indexOfFirst { mark?.matches(it) == true } + 1
-                app.vault.download(w.title, Selection(volume, rows, emptyList()), rows.drop(start).take(options.auto), options)
+                app.vault.download(w.title, Selection(volume, rows, emptyList()), rows.drop(start).take(options.auto).takeWhile { it.available }, options)
             }
         } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
     }

@@ -24,6 +24,49 @@ class CatalogTest {
         }
     }
 
+    @Test fun independentLibrarySearch() {
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(35000) { m.shelf != null && !m.searching }
+        val catalog = uniffi.rustymanga_mobile.Title("mangalib", "catalog", "Находка", null, null, "", null, null, null)
+        fun work(name: String, english: String) = uniffi.rustymanga_mobile.WorkInfo(
+            catalog.copy(slug = english, name = name, english = english), emptyList(), "Прочитано",
+            emptyList(), false, emptyList(), 0, emptyList(), 0f, 0L, null)
+        val choice = CatalogChoice(CatalogTerm("Боевик", false), false)
+        val results = listOf(catalog)
+        ui.runOnIdle {
+            m.shelf = m.shelf!!.copy(works = listOf(work("Луна", "Moon"), work("Солнце", "Sun")))
+            m.navigate(Section.Browse)
+            m.query = "Наход"
+            m.sort = 1
+            m.hideRead = true
+            m.flexible = true
+            m.choices = listOf(choice)
+            m.results = results
+        }
+        ui.onNodeWithText(catalog.name).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.my_library)).performClick()
+        ui.onNodeWithText("Луна").assertIsDisplayed()
+        ui.onNodeWithText("Солнце").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.search_library)).assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).performTextInput("moon")
+        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.onNodeWithText("Луна").assertIsDisplayed()
+        ui.onNodeWithText("Солнце").assertDoesNotExist()
+        capture("library-search")
+        ui.onNodeWithText(tr(R.string.catalog)).performClick()
+        ui.onNodeWithText(catalog.name).assertIsDisplayed()
+        ui.onNodeWithText("Наход").assertIsDisplayed()
+        ui.runOnIdle {
+            assertSame(results, m.results)
+            assertEquals(listOf(choice), m.choices)
+            assertTrue(m.hideRead && m.flexible)
+            assertEquals(1, m.sort)
+        }
+        ui.onNodeWithText(tr(R.string.my_library)).performClick()
+        ui.onNodeWithText("moon").assertIsDisplayed()
+        ui.onNodeWithText("Солнце").assertDoesNotExist()
+    }
+
     @Test fun combineGenreAndTag() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
         val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }

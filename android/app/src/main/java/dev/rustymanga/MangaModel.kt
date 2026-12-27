@@ -562,9 +562,14 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val final = withContext(Dispatchers.Default) { volume.snapshot() }
                 complete = true
                 show(final)
-                lengths = lengths + (item.key to final.rows.count { row -> row.choices.any { !it.locked } })
+                lengths = lengths + (item.key to final.rows.count { it.available })
                 measured = measured + item.key
-                if (work != null) write { core.inspectBook(volume, emptyList()) }
+                work?.let { current ->
+                    write {
+                        library.clearLocked(current, final.rows, final.failed)
+                        core.inspectBook(volume, emptyList())
+                    }
+                }
                 if (target != null) issue = tr(R.string.missing_chapter)
             } catch (e: Exception) {
                 ensureActive()
@@ -613,13 +618,21 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         } }
         if (s.offline && (local == null || savedChoice == null)) { issue = tr(R.string.download_not_found); return }
         pageJob?.cancel()
+        if (!row.available && savedChoice == null && row.choices.none { it.site == "mangabuff" && it.link != null }) {
+            opening = null
+            failedStart = start
+            failedSelection = s
+            failedRow = row
+            return
+        }
         opening = row
         failedRow = null
         pageJob = viewModelScope.launch {
             try {
                 val choice = selected
                 val buff = row.choices.firstOrNull {
-                    it.site == "mangabuff" && it.link != null && (choice == null || choice == it.index)
+                    it.site == "mangabuff" && it.link != null && (choice == null || choice == it.index) &&
+                        (!it.locked || choice != null || !row.available)
                 }
                 val preferBuff = buff != null && (choice != null ||
                     (reading?.edition?.site ?: title?.site) == "mangabuff")
@@ -719,7 +732,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val s = selection ?: r.selection
         val index = s.rows.indexOfFirst { it.id == r.row.id }
         val row = s.rows.getOrNull(index + 1) ?: return
-        if (index < 0 || warmTarget?.first === s || row.choices.none { !it.locked }) return
+        if (index < 0 || warmTarget?.first === s || !row.available) return
         val prefer = options.preferred(row)
         if (row.choices.any { it.site == "mangabuff" } && (r.edition.site == "mangabuff" || prefer != null)) return
         prefetch?.cancel()
@@ -780,8 +793,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val read = library.read.getStringSet(key, emptySet()).orEmpty()
                 if (r.row.id !in read) library.read.edit().putStringSet(key, read + r.row.id).apply()
             }
-            val changed = library.changes.getStringSet("changed:$key",emptySet()).orEmpty()
-            if (r.row.id in changed) library.changes.edit().putStringSet("changed:$key", changed - r.row.id).apply()
+            library.updateChanges(key, remove = setOf(r.row.id))
             widget(mangaApp, next)
             next
         }

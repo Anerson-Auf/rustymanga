@@ -235,6 +235,9 @@
     <string name="page_preview">"Page preview"</string>
     <string name="pages">"Pages"</string>
     <string name="pages_mode_help">"Turn one page at a time."</string>
+    <string name="locked_chapters">Locked · %1$d</string>
+    <string name="chapter_opens">Opens %1$s MSK</string>
+    <string name="free_from">Free from %1$s MSK</string>
     <string name="paid_access">"Paid access"</string>
     <string name="pair_warning">"Only connect your own device. It will receive your history, bookmarks, folders and subscriptions."</string>
     <string name="paired_suffix">" · connected"</string>
@@ -288,6 +291,7 @@
     <string name="scan_qr_code">"Scan QR code"</string>
     <string name="scan_the_rustymanga_qr_code">"Scan the RustyManga QR code"</string>
     <string name="scroll">"Scroll"</string>
+    <string name="search_library">Search your library</string>
     <string name="search">"Search"</string>
     <string name="seconds">"%1$s sec"</string>
     <string name="select_title">"Select · %1$s"</string>
