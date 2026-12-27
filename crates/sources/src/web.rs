@@ -1,4 +1,6 @@
+use application::catalog::{Facet, FacetKind, Filters, Query, Sort};
 use application::ports::{MangaSource, SourceResult};
+use application::timeline::{Candidates, matches_terms, matches_title};
 use domain::*;
 use regex::Regex;
 use reqwest::{Client, Url};
@@ -20,6 +22,7 @@ pub struct WebSource {
     site: Site,
     http: Client,
     routed: bool,
+    terms: tokio::sync::OnceCell<Vec<(Facet, u64)>>,
 }
 fn select(s: &str) -> Selector {
     Selector::parse(s).expect("static selector")
@@ -61,6 +64,16 @@ fn public_buff_metadata(url: &Url) -> bool {
             && url
                 .query_pairs()
                 .all(|(key, _)| matches!(key.as_ref(), "q" | "page")))
+            || (url.path() == "/manga"
+                && url.query_pairs().all(|(k, v)| match k.as_ref() {
+                    "page" | "genres[]" | "tags[]" => v.parse::<u64>().is_ok(),
+                    "genres_mode" => matches!(v.as_ref(), "all" | "any"),
+                    "sort" => matches!(
+                        v.as_ref(),
+                        "real_views" | "updated_at" | "rating" | "created_at"
+                    ),
+                    _ => false,
+                }))
             || (url.query().is_none()
                 && url
                     .path()
@@ -121,6 +134,7 @@ impl WebSource {
             site,
             com_catalog: None,
             routed: proxy.is_some(),
+            terms: Default::default(),
             http: crate::network::client(proxy)?
                 .cookie_store(site == Buff)
                 .user_agent("RustyManga/0.1")
@@ -202,6 +216,120 @@ impl WebSource {
         }
         Ok(String::from_utf8(body)?)
     }
+    async fn terms(&self) -> SourceResult<&Vec<(Facet, u64)>> {
+        self.terms
+            .get_or_try_init(|| async {
+                let mut list = vec![];
+                match self.site {
+                    Com => return Ok(list),
+                    Read => {
+                        let html = tokio::time::timeout(
+                            Duration::from_secs(4),
+                            self.get(self.url("/list")?),
+                        )
+                        .await??;
+                        let (_, tail) = html
+                            .split_once("window.__FILTERS.genre")
+                            .ok_or("Missing genres")?;
+                        let (_, tail) = tail.split_once('=').ok_or("Missing genre list")?;
+                        let dict = serde_json::Deserializer::from_str(tail)
+                            .into_iter::<std::collections::BTreeMap<String, String>>()
+                            .next()
+                            .ok_or("Empty genres")??;
+                        for (id, name) in dict {
+                            list.push((
+                                Facet {
+                                    kind: FacetKind::Genre,
+                                    name,
+                                },
+                                id.parse()?,
+                            ))
+                        }
+                    }
+                    Buff => {
+                        let html = self.get(self.url("/manga")?).await?;
+                        let doc = Html::parse_document(&html);
+                        for (kind, selector) in [
+                            (FacetKind::Genre, "#filter-genres option"),
+                            (FacetKind::Tag, "#filter-tags option"),
+                        ] {
+                            for opt in doc.select(&select(selector)) {
+                                if let Some(id) = opt.attr("value").and_then(|v| v.parse().ok()) {
+                                    list.push((
+                                        Facet {
+                                            kind,
+                                            name: opt.text().collect::<String>().trim().to_string(),
+                                        },
+                                        id,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if list.is_empty() {
+                    return Err("Empty filter dictionary".into());
+                }
+                Ok(list)
+            })
+            .await
+    }
+    async fn read_catalog(&self, q: &Query, sort: Sort, page: u32) -> SourceResult<Candidates> {
+        let mut url = self.url("/api/catalog/search")?;
+        let order = match sort {
+            Sort::Updated => "DATE_UPDATE",
+            Sort::Newest => "DATE_CREATE",
+            Sort::Rating => "USER_RATING",
+            Sort::Popular => "RATING",
+        };
+        url.query_pairs_mut()
+            .append_pair("sortType", order)
+            .append_pair("offset", &((u64::from(page) - 1) * 50).to_string())
+            .append_pair("q", &q.title);
+        let body = tokio::time::timeout(Duration::from_secs(5), self.get(url)).await??;
+        self.read_rows(q, sort, &body)
+    }
+    fn read_rows(&self, q: &Query, sort: Sort, body: &str) -> SourceResult<Candidates> {
+        let data: Value = serde_json::from_str(body)?;
+        let mut rows = vec![];
+        for r in data["list"].as_array().ok_or("Missing results")? {
+            let (Some(name), Some(path)) =
+                (r["name"].as_str(), r["elementId"]["linkName"].as_str())
+            else {
+                continue;
+            };
+            if !q.facets.is_empty()
+                && !r["elements"].as_array().is_some_and(|terms| {
+                    matches_terms(q, |f| {
+                        terms
+                            .iter()
+                            .any(|t| t["typeName"] == "genre" && t["name"] == f.name)
+                    })
+                })
+            {
+                continue;
+            }
+            let mut item = self.item(format!("/{path}"), name.to_owned(), r["picUrl"].as_str());
+            item.kind = r["category"]["name"].as_str().map(|name| match name {
+                "Манга" => MangaKind::Manga,
+                "Манхва" => MangaKind::Manhwa,
+                "Маньхуа" => MangaKind::Manhua,
+                other => MangaKind::Other(other.to_string()),
+            });
+            let stamp = r["lastUpdate"].as_str().and_then(crate::dates::timestamp);
+            if sort != Sort::Updated || stamp.is_some() {
+                rows.push((item, stamp))
+            }
+        }
+        let more = data["offset"].as_u64().unwrap_or_default() + 50
+            < data["total"].as_u64().unwrap_or_default();
+        Ok(Candidates {
+            rows,
+            more,
+            verify: false,
+        })
+    }
+
     fn cards(&self, body: &str, page: u32) -> SourceResult<SearchPage> {
         let mut results = vec![];
         let has_next = if self.site == Read {
@@ -465,6 +593,128 @@ impl WebSource {
 }
 #[async_trait::async_trait]
 impl MangaSource for WebSource {
+    fn supports_updates(&self) -> bool {
+        self.site != Com
+    }
+    async fn facets(&self) -> SourceResult<Vec<Facet>> {
+        Ok(self.terms().await?.iter().map(|t| t.0.clone()).collect())
+    }
+    async fn candidates(
+        &self,
+        q: &Query,
+        filters: &Filters,
+        page: u32,
+    ) -> SourceResult<Candidates> {
+        if self.site == Read {
+            return self.read_catalog(q, filters.sort, page).await;
+        }
+        if self.site != Buff {
+            return Err("Catalogue unavailable".into());
+        }
+        if !q.title.is_empty() {
+            // The title endpoint ranks by relevance. Resolve a bounded page before merging it.
+            use futures::{StreamExt, stream};
+            let cards = self.search(&q.title, page).await?;
+            let mut rows = stream::iter(cards.results.into_iter().filter(|r| matches_title(q, r)))
+                .map(|r| async move {
+                    let stamp = self
+                        .resolve(&r.id.external_id, q, filters.sort == Sort::Updated)
+                        .await?;
+                    Ok((r, stamp))
+                })
+                .buffered(2)
+                .collect::<Vec<SourceResult<_>>>()
+                .await
+                .into_iter()
+                .collect::<SourceResult<Vec<_>>>()?;
+            rows.retain(|(_, t)| t.is_some());
+            rows.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+            return Ok(Candidates {
+                rows,
+                more: cards.has_next,
+                verify: false,
+            });
+        }
+        let mut url = self.url("/manga")?;
+        let order = match filters.sort {
+            Sort::Updated => "updated_at",
+            Sort::Newest => "created_at",
+            Sort::Rating => "rating",
+            Sort::Popular => "real_views",
+        };
+        url.query_pairs_mut()
+            .append_pair("sort", order)
+            .append_pair("page", &page.to_string());
+        url.query_pairs_mut()
+            .append_pair("genres_mode", if q.any_genre { "any" } else { "all" });
+        for f in &q.facets {
+            if f.excluded {
+                continue;
+            }
+            let key = if f.facet.kind == FacetKind::Genre {
+                "genres[]"
+            } else {
+                "tags[]"
+            };
+            let (_, id) = self
+                .terms()
+                .await?
+                .iter()
+                .find(|t| t.0 == f.facet)
+                .ok_or("Unknown facet")?;
+            url.query_pairs_mut().append_pair(key, &id.to_string());
+        }
+        let cards = self.cards(&self.get(url).await?, page)?;
+        let mut data = Candidates::from(cards);
+        data.verify = q.facets.iter().any(|f| f.excluded);
+        Ok(data)
+    }
+
+    async fn resolve(&self, slug: &str, q: &Query, dated: bool) -> SourceResult<Option<i64>> {
+        let body = match self.get(self.url(slug)?).await {
+            Err(e)
+                if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
+                    == Some(reqwest::StatusCode::NOT_FOUND) =>
+            {
+                return Ok(None);
+            }
+            other => other?,
+        };
+        let doc = Html::parse_document(&body);
+        let terms = doc
+            .select(&select("a.tags__item"))
+            .filter_map(|a| {
+                let href = a.attr("href")?;
+                let kind = if href.contains("/genres/") {
+                    FacetKind::Genre
+                } else if href.contains("tags[]=") {
+                    FacetKind::Tag
+                } else {
+                    return None;
+                };
+                Some(Facet {
+                    kind,
+                    name: a.text().collect::<String>().trim().to_owned(),
+                })
+            })
+            .collect::<Vec<_>>();
+        if (!q.facets.is_empty() && terms.is_empty()) || !matches_terms(q, |f| terms.contains(f)) {
+            return Ok(None);
+        }
+        if !dated {
+            return Ok(Some(0));
+        }
+        // Buff supplies a calendar day only. Use its lower bound in Moscow.
+        Ok(doc
+            .select(&select("a.chapters__item[data-chapter-date]"))
+            .filter_map(|a| {
+                let mut parts = a.attr("data-chapter-date")?.split('.');
+                let (d, m, y) = (parts.next()?, parts.next()?, parts.next()?);
+                crate::dates::timestamp(&format!("{y}-{m}-{d}T00:00:00+03:00"))
+            })
+            .max())
+    }
+
     fn id(&self) -> SourceId {
         SourceId::new(match self.site {
             Buff => "mangabuff",
@@ -639,6 +889,7 @@ mod tests {
     fn only_public_metadata_can_use_windows_transport() {
         for path in [
             "/search?q=title&page=1",
+            "/manga?genres%5B%5D=2&tags%5B%5D=7709&page=1&sort=updated_at&genres_mode=any",
             "/manga/laki-miya",
             "/manga/laki-miya/",
         ] {
@@ -649,6 +900,8 @@ mod tests {
         for url in [
             "https://mangabuff.ru/manga/laki-miya/1/17",
             "https://mangabuff.ru/login",
+            "https://mangabuff.ru/manga?token=x",
+            "https://mangabuff.ru/manga?genres%5B%5D=text",
             "https://mangabuff.ru/search?token=1",
             "https://mangabuff.ru/manga/a%2Fb",
             "https://example.org/search",
@@ -690,6 +943,26 @@ mod tests {
             "https://img.com-x.life/comix/a.jpg"
         );
         assert!(s.pages("verification").is_err());
+    }
+    #[test]
+    fn timeline_readmanga() {
+        let src = WebSource::new(Read).unwrap();
+        let mut q = Query::default();
+        Facet {
+            kind: FacetKind::Genre,
+            name: "Боевик".into(),
+        }
+        .cycle(&mut q.facets);
+        let batch=src.read_rows(&q,Sort::Updated,r#"{"offset":0,"total":55,"list":[
+            {"elementId":{"linkName":"a"},"name":"A","lastUpdate":"2026-12-27T02:01:06Z","category":{"name":"Манхва"},"elements":[{"typeName":"genre","name":"Боевик"}]},
+            {"elementId":{"linkName":"b"},"name":"B","lastUpdate":"2026-12-27T02:01:06Z","elements":[{"typeName":"tag","name":"Боевик"}]},
+            {"elementId":{"linkName":"c"},"name":"C","elements":[{"typeName":"genre","name":"Боевик"}]}
+        ]}"#).unwrap();
+        assert_eq!(batch.rows.len(), 1);
+        assert!(batch.more);
+        assert_eq!(batch.rows[0].0.title, "A");
+        assert!(matches!(batch.rows[0].0.kind, Some(MangaKind::Manhwa)));
+        assert!(batch.rows[0].1.is_some());
     }
     #[test]
     fn readmanga_data() {

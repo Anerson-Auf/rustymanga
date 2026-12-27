@@ -32,3 +32,88 @@ pub fn registry_with(
     }
     Ok(registry)
 }
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "uses public source catalogues"]
+async fn timeline_live() {
+    use application::{catalog::*, timeline::*};
+    let registry = registry().unwrap();
+    let filters = Filters {
+        sort: Sort::Updated,
+        hidden: vec![],
+    };
+    let all = terms(&registry).await;
+    for (facet, sites) in all.iter().filter(|(t, _)| {
+        matches!(
+            t.name.to_lowercase().as_str(),
+            "гг имба" | "боевик" | "экшен"
+        )
+    }) {
+        println!("{facet:?} {sites:?}");
+    }
+    let checks = registry
+        .iter()
+        .filter(|s| s.supports_updates())
+        .map(|s| async {
+            let q = Query::default();
+            let data = s.candidates(&q, &filters, 1).await;
+            let name = s.id();
+            match data {
+                Ok(rows) => {
+                    if let Some((r, t)) = rows.rows.first() {
+                        let time = if let Some(t) = t {
+                            Ok(Some(*t))
+                        } else {
+                            s.resolve(&r.id.external_id, &q, true).await
+                        };
+                        println!(
+                            "{name:?} {} {:?} {time:?} more={}",
+                            rows.rows.len(),
+                            r.id.external_id,
+                            rows.more
+                        );
+                    } else {
+                        println!("empty {name:?}")
+                    }
+                }
+                Err(err) => println!("{name:?} {err:?}"),
+            }
+        });
+    futures::future::join_all(checks).await;
+    for flexible in [false, true] {
+        let mut query = Query::default();
+        for (kind, name) in [
+            (FacetKind::Genre, "Боевик"),
+            (FacetKind::Tag, "ГГ имба"),
+            (FacetKind::Genre, "Экшен"),
+        ] {
+            if flexible || name != "Экшен" {
+                Facet {
+                    kind,
+                    name: name.into(),
+                }
+                .cycle(&mut query.facets)
+            }
+        }
+        let mut feed = Feed::new(&registry, query, filters.clone(), flexible);
+        let batch = feed.next(5).await;
+        println!(
+            "{flexible} {:?} failed {:?} skipped {:?} more={}",
+            batch
+                .results
+                .iter()
+                .map(|r| r.id.source.as_str())
+                .collect::<Vec<_>>(),
+            batch.failed,
+            batch.skipped,
+            batch.more
+        );
+        assert!(
+            !batch
+                .failed
+                .iter()
+                .any(|id| id == "remanga" || id == "mangalib")
+        );
+        assert!(!batch.results.is_empty());
+    }
+}

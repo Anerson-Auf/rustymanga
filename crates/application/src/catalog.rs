@@ -32,7 +32,7 @@ pub fn kind_label(k: &MangaKind) -> &str {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum FacetKind {
     Genre,
     Tag,

@@ -32,7 +32,8 @@ impl From<SearchPage> for Candidates {
 pub async fn terms(registry: &SourceRegistry) -> Vec<(Facet, Vec<String>)> {
     let mut all = BTreeMap::new();
     let mut sites = registry.iter().collect::<Vec<_>>();
-    sites.sort_by_key(|s| s.id().as_str().to_owned());
+    // Keep existing MangaLib spelling when loading a saved facet.
+    sites.sort_by_key(|s| (s.id().as_str() != "mangalib", s.id().as_str().to_owned()));
     for (site, terms) in join_all(sites.into_iter().map(|s| async move {
         (
             s.id(),
@@ -76,6 +77,31 @@ fn project(q: &Query, supported: &[Facet], flexible: bool) -> Option<(Query, Vec
             skipped.push(f.facet.name.clone());
         } else {
             return None;
+        }
+    }
+    for (excluded, names) in [
+        (false, std::mem::take(&mut query.include)),
+        (true, std::mem::take(&mut query.exclude)),
+    ] {
+        for name in names {
+            let key = normalized(&name);
+            if let Some(term) = supported
+                .iter()
+                .filter(|t| normalized(&t.name) == key)
+                .min_by_key(|t| t.kind)
+            {
+                let filter = crate::catalog::FacetFilter {
+                    facet: term.clone(),
+                    excluded,
+                };
+                if !query.facets.contains(&filter) {
+                    query.facets.push(filter)
+                }
+            } else if flexible && !excluded {
+                skipped.push(name);
+            } else {
+                return None;
+            }
         }
     }
     if !skipped.is_empty() && query.facets.iter().all(|f| f.excluded) {
@@ -138,7 +164,10 @@ impl Lane {
         budget: &mut usize,
     ) -> SourceResult<()> {
         if !self.planned {
-            if !self.query.facets.is_empty() {
+            if !self.query.facets.is_empty()
+                || !self.query.include.is_empty()
+                || !self.query.exclude.is_empty()
+            {
                 let terms = self.source.facets().await?;
                 let Some((q, skipped)) = project(&self.query, &terms, flexible) else {
                     self.more = false;

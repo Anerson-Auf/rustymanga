@@ -35,6 +35,21 @@ fn strict_and_flexible() {
     assert!(!matches_terms(&q, |_| true));
 }
 
+#[test]
+fn legacy_query_keeps_exclusions_and_genres_separate() {
+    let q = Query::parse("test #ГГ имба #Боевик #-Ужасы");
+    let terms = vec![
+        condition(FacetKind::Tag, "ГГ имба", false).facet,
+        condition(FacetKind::Genre, "Ужасы", true).facet,
+    ];
+    assert!(project(&q, &terms, false).is_none());
+    let (plan, skipped) = project(&q, &terms, true).unwrap();
+    assert_eq!(plan.title, "test");
+    assert_eq!(skipped, ["Боевик"]);
+    assert!(plan.include.is_empty() && plan.exclude.is_empty());
+    assert!(plan.facets[1].excluded);
+    assert!(project(&q, &terms[..1], true).is_none());
+}
 struct Mock(&'static str, Vec<Vec<i64>>);
 #[async_trait::async_trait]
 impl MangaSource for Mock {

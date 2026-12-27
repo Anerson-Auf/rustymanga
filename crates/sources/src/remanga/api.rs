@@ -91,6 +91,9 @@ impl ReMangaSource {
                     .into_iter()
                     .flat_map(|(kind, list)| {
                         list.into_iter()
+                            .filter(|t| {
+                                !t.name.trim().is_empty() && !t.name.eq_ignore_ascii_case("test")
+                            })
                             .map(move |t| (Facet { kind, name: t.name }, t.id))
                     })
                     .collect())
@@ -220,12 +223,15 @@ impl MangaSource for ReMangaSource {
             Sort::Updated => "-chapter_date",
             Sort::Rating => "-avg_rating",
             Sort::Newest => "-id",
-            Sort::Popular => "-total_views",
+            Sort::Popular => "-views",
         };
         url.query_pairs_mut()
             .append_pair("ordering", order)
-            .append_pair("count", "40")
+            .append_pair("count", "30")
             .append_pair("page", &page.to_string());
+        if !q.title.is_empty() {
+            url.query_pairs_mut().append_pair("search", &q.title);
+        }
         let multiple = q.any_genre
             && q.facets
                 .iter()
