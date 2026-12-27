@@ -38,9 +38,14 @@ if ((Get-Content -LiteralPath "$dir/commit.txt" -Raw).Trim() -cne $Commit) { thr
 $base=Join-Path $dir "RustyManga-$Version-windows-x64"
 $binary="$base-update.bin"
 $setup="$base-setup.exe"
+$sourceRef = if ($run.headBranch -ceq $tag) { "refs/tags/$tag" } else { 'refs/heads/main' }
 foreach ($path in @($binary,$setup)) {
     $file=Get-Item -LiteralPath $path
     if ($file.Length -lt 1MB -or $file.Length -gt 256MB -or $file.LinkType) { throw 'Unexpected release file' }
+    gh attestation verify $path --repo $repo --deny-self-hosted-runners `
+        --signer-workflow "$repo/.github/workflows/windows-release.yml" `
+        --source-ref $sourceRef --source-digest $Commit | Out-Host
+    if ($LASTEXITCODE) { throw "Cannot verify build provenance for $($file.Name)" }
 }
 if ([Diagnostics.FileVersionInfo]::GetVersionInfo($binary).ProductVersion -cne $Version) { throw 'Wrong executable version' }
 Assert-CandidateRevision
