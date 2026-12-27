@@ -55,9 +55,28 @@ fn display_width(available: f32, original: u32, dpi: f32, native: bool, zoom: i3
     (base * (1. + zoom.clamp(-6, 12) as f32 * 0.1)).round() / dpi
 }
 
+// Scroll momentum can carry past the start of a chapter. Only explicit
+// navigation (click, arrow or chapter list) may open the previous one.
+fn advance_at_end(dy: f32, offset: f32, end: f32, elapsed: Duration) -> bool {
+    dy > 0. && offset >= end && elapsed >= Duration::from_millis(320)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{display_width, strip_ahead};
+    use super::{Duration, advance_at_end, display_width, strip_ahead};
+
+    #[test]
+    fn strip_never_changes_chapter_on_upward_scroll() {
+        let elapsed = Duration::from_secs(2);
+        for end in [0., 8.] {
+            for dy in [-440., -0.01, 0.] {
+                assert!(!advance_at_end(dy, 0., end, elapsed));
+            }
+            assert!(!advance_at_end(90., end, end, Duration::from_millis(100)));
+            assert!(advance_at_end(90., end, end, elapsed));
+        }
+        assert!(!advance_at_end(440., 7.5, 8., elapsed));
+    }
     fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -> Vec<usize> {
         super::decode_order(page, 0, 16_000_000, dimensions)
     }
@@ -375,12 +394,13 @@ impl Shell {
             }
         } else if dy <= 0. && y >= 0. && page + 1 < count {
             next = y;
-        } else if dy != 0.
-            && self.last_turn.elapsed() >= Duration::from_millis(320)
-            && ((dy < 0. && t.y <= 0.) || (dy > 0. && t.y >= end))
-        {
-            self.turn(if dy < 0. { -1 } else { 1 }, cx);
+        } else if advance_at_end(dy, t.y, end, self.last_turn.elapsed()) {
+            self.turn(1, cx);
             return;
+        }
+        if dy < 0. && page == 0 && next == 0. {
+            self.controls.scroll = 0.;
+            self.auto = None;
         }
         if dy != 0. {
             self.controls.scrolled = Some(Instant::now())
