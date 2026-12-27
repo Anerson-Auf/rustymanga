@@ -319,7 +319,9 @@ impl Shell {
             && self.picker.flexible
             && !self.picker.applied.is_empty()
             && self.credit.is_none();
-        let note = if let Some(terms) = skipped {
+        let note = if self.section == Section::Interests {
+            self.interest_reason(&item)
+        } else if let Some(terms) = skipped {
             format_ui!("Skipped · {}", "Не учтено · {}", terms.join(", "))
         } else if self.section == Section::Shelf
             && let Some(n) = self.landing.available(&item.id)
@@ -418,7 +420,13 @@ impl Shell {
                         )
                     }),
             )
-            .child(label(note).mt_1())
+            .child(
+                label(note)
+                    .mt_1()
+                    .when(self.section == Section::Interests, |b| {
+                        b.text_color(rgb(0x9ec5ff))
+                    }),
+            )
             .child(
                 div()
                     .line_height(px(18.))

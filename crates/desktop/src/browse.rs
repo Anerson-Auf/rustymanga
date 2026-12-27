@@ -119,7 +119,7 @@ impl Shell {
                 .map(|(_, _, t)| t.clone())
                 .collect(),
             Section::Picks if self.books.personal.overview() => self.books.personal.visible_cards(),
-            Section::News | Section::Library | Section::Picks => self
+            Section::News | Section::Library | Section::Picks | Section::Interests => self
                 .books
                 .rows
                 .iter()
@@ -151,7 +151,9 @@ impl Shell {
     }
     pub fn count(&self) -> usize {
         match self.section {
-            Section::News | Section::Library | Section::Picks => self.books.rows.len(),
+            Section::News | Section::Library | Section::Picks | Section::Interests => {
+                self.books.rows.len()
+            }
             Section::Catalog | Section::Shelf => self.entries().count(),
             Section::Collections => self.visible_collections().count(),
             _ => self.marks().count(),
@@ -171,6 +173,11 @@ impl Shell {
             self.catalog_offset = self.offset;
         }
         self.section = section;
+        if section == Section::Interests {
+            self.request_interests(cx);
+        } else {
+            self.books.interests = Default::default();
+        }
         self.books.editor = None;
         if section == Section::Picks {
             self.books.personal.detail = None;

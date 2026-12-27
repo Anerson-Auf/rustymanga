@@ -66,9 +66,10 @@ fn progress_bar(page: usize, total: usize) -> Div {
             .w(relative((page + 1) as f32 / total as f32)),
     )
 }
-fn mine() -> [(Section, &'static str); 5] {
+fn mine() -> [(Section, &'static str); 6] {
     [
         (Section::Library, tr!("All titles", "Библиотека")),
+        (Section::Interests, tr!("Interests", "Интересы")),
         (Section::History, tr!("History", "История")),
         (Section::Favorites, tr!("Favorites", "Избранное")),
         (Section::Pins, tr!("Bookmarks", "Закладки")),
@@ -77,9 +78,11 @@ fn mine() -> [(Section, &'static str); 5] {
 }
 pub(crate) fn primary(section: Section) -> Section {
     match section {
-        Section::Pins | Section::Favorites | Section::History | Section::Downloads => {
-            Section::Library
-        }
+        Section::Interests
+        | Section::Pins
+        | Section::Favorites
+        | Section::History
+        | Section::Downloads => Section::Library,
         Section::Collections | Section::Shelf | Section::Picks => Section::Home,
         s => s,
     }
@@ -655,7 +658,14 @@ impl Shell {
         self.shelves
             .iter()
             .flat_map(|s| &s.titles)
-            .chain(self.library.collection.works.iter().map(|w| &w.item))
+            .chain(
+                self.library
+                    .collection
+                    .works
+                    .iter()
+                    .filter(|w| !w.rating_only())
+                    .map(|w| &w.item),
+            )
             .filter(|t| self.allowed(t) && seen.insert(t.id.clone()))
             .cloned()
             .collect()

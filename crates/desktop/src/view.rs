@@ -3,6 +3,7 @@ mod connections;
 mod discovery;
 pub(crate) mod editions;
 pub(crate) mod home;
+pub(crate) mod interests;
 pub(crate) mod library;
 mod offline;
 pub(crate) mod personal;
@@ -353,6 +354,7 @@ impl Shell {
         let heading = match self.section {
             Section::Pins => tr!("Bookmarks", "Закладки"),
             Section::Library => tr!("Library", "Библиотека"),
+            Section::Interests => tr!("Interests", "Интересы"),
             Section::News => tr!("New chapters", "Новые главы"),
             Section::Picks => self.books.personal.heading(),
             Section::Collections => tr!("ReManga collections", "Коллекции ReManga"),
@@ -422,6 +424,9 @@ impl Shell {
                     .on_click(cx.listener(|s, _, _, cx| s.switch(Section::Home, cx))),
             )
         }
+        if self.section == Section::Interests {
+            status = status.child(self.interests_status(cx));
+        }
         content = content.child(status.flex_shrink_0());
         let grid::Grid { columns, size, .. } = layout;
         let mut grid = div()
@@ -436,8 +441,12 @@ impl Shell {
             .flex_wrap()
             .gap(px(14.))
             .content_start();
+        if self.section == Section::Interests {
+            grid = grid.child(self.interests_header(width, cx));
+        }
         if count <= self.offset
-            && ((self.pending > 0 && self.section == Section::Catalog)
+            && ((self.section == Section::Interests && self.books.interests.loading())
+                || (self.pending > 0 && self.section == Section::Catalog)
                 || (self.section == Section::Shelf && self.shelf_job.is_some())
                 || (self.section == Section::Collections && self.loading))
         {
@@ -460,6 +469,7 @@ impl Shell {
             } else {
                 match self.section {
                     section if section.mine() && !self.books.local_query.is_empty() => tr!("No matches in this list.", "В этом списке ничего не найдено."),
+                    Section::Interests => self.interests_empty(),
                     Section::News => tr!("No new chapters yet.", "Новых глав пока нет."),
                     Section::Library => tr!("Add manga to your library from a title page.", "Добавьте мангу в библиотеку из карточки."),
                     Section::Picks => tr!("Read and save more titles to improve recommendations.", "Читайте и добавляйте тайтлы, чтобы уточнить рекомендации."),
@@ -1375,6 +1385,9 @@ impl Shell {
                     .or_else(|| t.seed.english_title.clone()),
                 |b, v| b.child(label(v)),
             );
+        if t.archive.is_none() {
+            info = info.child(self.score_bar(t, cx));
+        }
         if started
             && let Some(book) = &t.book
             && let Some(ch) = book.chapters.get(t.chapter)

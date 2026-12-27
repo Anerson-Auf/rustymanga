@@ -117,6 +117,7 @@ enum Section {
     Favorites,
     News,
     Library,
+    Interests,
     Picks,
     Downloads,
     Sources,

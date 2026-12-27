@@ -3,6 +3,7 @@ use application::library::{Status, now};
 
 #[derive(Default)]
 pub(crate) struct Shelves {
+    pub interests: super::interests::State,
     pub local_query: String,
     pub filter: Option<Status>,
     pub sort: usize,
@@ -89,6 +90,10 @@ impl Shell {
             .collect()
     }
     pub fn rebuild_list(&mut self) {
+        if self.section == Section::Interests {
+            self.rebuild_interests();
+            return;
+        }
         let ui = &mut self.books;
         if self.section == Section::Picks {
             if ui.personal.enabled {
@@ -118,6 +123,9 @@ impl Shell {
                 .works
                 .iter()
                 .filter(|w| {
+                    if w.rating_only() {
+                        return false;
+                    }
                     if self.section == Section::News {
                         w.watch
                             && !w.fresh.is_empty()
@@ -371,7 +379,7 @@ impl Shell {
     }
 
     pub(super) fn library_edit(&self, t: &Tab, cx: &mut Cx) -> Div {
-        let item = self.library.work(&t.seed.id);
+        let item = self.library.work(&t.seed.id).filter(|w| !w.rating_only());
         let id = t.id;
         let watching = item.is_some_and(|w| w.watch);
         let mut bar = row()
@@ -526,6 +534,7 @@ mod tests {
     fn library_search_is_local() {
         for s in [
             Section::Library,
+            Section::Interests,
             Section::Favorites,
             Section::History,
             Section::Pins,

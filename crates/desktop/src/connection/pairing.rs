@@ -299,6 +299,11 @@ impl Shell {
 
     fn apply_exchange(&mut self, result: &Snapshot, cx: &mut Cx) {
         result.apply(&mut self.library);
+        if self.section == Section::Interests
+            && self.books.interests.profile != self.library.interests()
+        {
+            self.request_interests(cx);
+        }
         self.persist(cx);
         if self.active.is_none() {
             self.regroup();
@@ -306,6 +311,7 @@ impl Shell {
             if matches!(
                 self.section,
                 Section::Library
+                    | Section::Interests
                     | Section::History
                     | Section::Favorites
                     | Section::Pins

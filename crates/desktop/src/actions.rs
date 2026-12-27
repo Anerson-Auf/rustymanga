@@ -275,14 +275,34 @@ impl Shell {
         let info = self.run(
             cx,
             async move { source.get_info(&slug).await.ok() },
-            move |s, info, _| {
+            move |s, info, cx| {
+                let mut enriched = false;
                 if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
                     if let Some(info) = info.as_ref()
                         && s.library.work(&t.seed.id).is_some()
                     {
-                        s.library.work_mut(&t.seed).describe(info);
+                        let work = s.library.work_mut(&t.seed);
+                        enriched = work.needs_rating_terms();
+                        if work.rating_only() {
+                            if enriched {
+                                work.fill_rating_terms(
+                                    &info
+                                        .genres
+                                        .iter()
+                                        .map(|g| g.name.clone())
+                                        .collect::<Vec<_>>(),
+                                    &info.tags.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+                                );
+                            }
+                        } else {
+                            work.describe(info);
+                        }
+                        enriched &= !work.needs_rating_terms();
                     }
                     t.info = info;
+                }
+                if enriched {
+                    s.ratings_changed(cx);
                 }
             },
         );
@@ -395,7 +415,12 @@ impl Shell {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        if !partial && self.library.work(&t.seed.id).is_some() {
+        if !partial
+            && self
+                .library
+                .work(&t.seed.id)
+                .is_some_and(|w| !w.rating_only())
+        {
             self.library.track(&t.seed, &book);
         }
         let mark = self.library.find(&t.seed.id);
