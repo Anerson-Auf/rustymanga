@@ -15,7 +15,7 @@ library-bridge = { path = "../../crates/bridge" }
 application = { path = "../../crates/application" }
 domain = { path = "../../crates/domain" }
 sources = { path = "../../crates/sources" }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 uniffi = { version = "=0.31.2", features = ["tokio"] }
 thiserror = "2"
 

@@ -252,6 +252,12 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             val remaining = pending
             val nextPage = batch
             val wasLoading = searching
+            val oldMore = more
+            val oldFlexible = flexible
+            val oldSkipped = skipped
+            val oldFailed = failedSites
+            savedFeed = activeFeed
+            activeFeed = null
             val prior = section
             val oldHidden = hidden
             val error = catalogError
@@ -266,7 +272,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 results = list
                 pending = remaining
                 batch = nextPage
-                more = remaining.isNotEmpty()
+                activeFeed?.close()
+                activeFeed = savedFeed
+                savedFeed = null
+                more = oldMore
+                flexible = oldFlexible
+                skipped = oldSkipped
+                failedSites = oldFailed
                 catalogError = error
                 searching = false
                 if (wasLoading) search()
@@ -298,6 +310,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     var sort by mutableIntStateOf(0)
     var hidden by mutableStateOf(emptyList<String>())
     var choices by mutableStateOf(emptyList<CatalogChoice>())
+    var flexible by mutableStateOf(false)
+    var skipped by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+    var failedSites by mutableStateOf<List<String>>(emptyList())
+        private set
+    var termSites by mutableStateOf<Map<CatalogTerm, List<String>>>(emptyMap())
+        private set
     var catalogTerms by mutableStateOf<List<CatalogTerm>?>(null)
         private set
     var loadingTerms by mutableStateOf(false)
@@ -308,6 +327,14 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     var catalogError by mutableStateOf(false)
     private var pending = emptyList<String>()
     private var batch = 1
+    private var activeFeed: CatalogFeed? = null
+    private var savedFeed: CatalogFeed? = null
+
+    override fun onCleared() {
+        activeFeed?.close()
+        savedFeed?.close()
+        super.onCleared()
+    }
     var more by mutableStateOf(false)
     var title by mutableStateOf<Title?>(null)
     var details by mutableStateOf<Details?>(null)
@@ -370,11 +397,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         loadingTerms = true
         viewModelScope.launch {
             try {
-                catalogTerms = withTimeoutOrNull(16000) {
+                val options = withTimeoutOrNull(22000) {
                     withContext(Dispatchers.IO) {
-                        core.catalogTerms().distinct().sortedBy { it.name.lowercase() }
+                        core.catalogTerms().sortedBy { it.term.name.lowercase() }
                     }
                 }.orEmpty()
+                termSites = options.associate { it.term to it.sites }
+                catalogTerms = termSites.keys.toList()
             } catch (_: Exception) {
                 ensureActive()
                 catalogTerms = emptyList()
@@ -383,8 +412,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(append: Boolean = false) {
+        if (append && (searching || !more)) return
         searchJob?.cancel()
         if (!append) {
+            activeFeed?.close()
+            activeFeed = null
+            skipped = emptyMap()
+            failedSites = emptyList()
             results = emptyList()
             batch = 1
             pending = byline?.let { listOf(it.site) } ?: core.sites()
@@ -395,12 +429,48 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val filter = hidden
         val options = CatalogFilters(sort, filter, choices)
         val page = batch
-        val feed = !append && options.choices.isEmpty() && credit == null && term.isBlank() && similar == null
+        val homeFeed = !append && options.choices.isEmpty() && credit == null && term.isBlank() && similar == null
         searching = true
         more = false
         catalogError = false
+        val flexibleSearch = flexible
+        val timeline = if (append) activeFeed != null else credit == null && (options.sort == 1 || options.choices.isNotEmpty())
         searchJob = viewModelScope.launch {
-            if (!append && credit == null && options.choices.isEmpty() && term.isNotBlank() && '#' !in term) {
+            if (timeline) {
+                try {
+                    val cursor = activeFeed ?: core.catalogFeed(term, options, flexibleSearch).also {
+                        if (!isActive) it.close()
+                        ensureActive()
+                        activeFeed = it
+                    }
+                    val start = results.size
+                    var rounds = 0
+                    do {
+                        val part = cursor.next()
+                        ensureActive()
+                        skipped = skipped + part.skipped
+                        failedSites = (failedSites + part.failed).distinct()
+                        results = results + part.titles
+                        more = part.more
+                        if (homeFeed) featured = mergeTitles(results).map { it.first() }
+                        rounds++
+                    } while (more && rounds < 3 && mergeTitles(results.drop(start)).count { group ->
+                        !hideRead || group.none { shelf.work(it.key)?.status == "Прочитано" }
+                    } < 10)
+                    catalogError = failedSites.isNotEmpty() && results.isEmpty() && !more
+                    if (!more) {
+                        cursor.close()
+                        activeFeed = null
+                    }
+                } catch (_: Exception) {
+                    ensureActive()
+                    catalogError = true
+                } finally {
+                    if (isActive) searching = false
+                }
+                return@launch
+            }
+            if (!append && options.sort == 0 && credit == null && options.choices.isEmpty() && term.isNotBlank() && '#' !in term) {
                 results = withContext(Dispatchers.Default) {
                     (library.known().map { it.first } + shelf!!.works.map { it.title }).distinctBy { it.key }
                         .filter { it.kind !in filter && it.names().any { name -> name.contains(term, true) } }
@@ -418,7 +488,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                             }
                             if (r.more) next.add(site)
                             results = results + r.titles.filter { seen.add(it.key) }
-                            if (feed) featured = mergeTitles(results).map { group ->
+                            if (homeFeed) featured = mergeTitles(results).map { group ->
                                 group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
                             }
                         } catch (e: Exception) {

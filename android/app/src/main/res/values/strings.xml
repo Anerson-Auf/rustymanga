@@ -131,6 +131,8 @@
     <string name="finished_on_the_source_site">"Finished on the source site"</string>
     <string name="first_chapter">"First chapter"</string>
     <string name="fit_spreads">"Fit spreads"</string>
+    <string name="flexible_help">"Match any supported genre and all supported tags. Exclusions always apply."</string>
+    <string name="flexible_mode">"Flexible"</string>
     <string name="follow">"Follow"</string>
     <string name="follow_app">"Use app default"</string>
     <string name="follow_new_chapters">"Follow new chapters"</string>
@@ -181,6 +183,7 @@
     <string name="manually">"Manually"</string>
     <string name="minutes">"%1$s min"</string>
     <string name="missing_chapter">"Saved chapter unavailable. Choose another chapter."</string>
+    <string name="missing_sources">"No response from %1$s"</string>
     <string name="mon">"Mon"</string>
     <string name="month_and_year">"Month · %1$s   Year · %2$s"</string>
     <string name="more_like">"More like “%1$s”"</string>
@@ -193,7 +196,6 @@
     <string name="new_chapter">"New chapter"</string>
     <string name="new_item_by">"New title · %1$s"</string>
     <string name="new_qr_code">"New QR code"</string>
-    <string name="new_releases">"New releases"</string>
     <string name="new_tab">"New"</string>
     <string name="new_translation">"New translation"</string>
     <string name="newest_first">"Newest first"</string>
@@ -302,6 +304,7 @@
     <string name="show_description">"Show description"</string>
     <string name="show_less">"Show less"</string>
     <string name="show_more">"Show more"</string>
+    <string name="shown_count">"Showing · %1$d"</string>
     <string name="sign_in_to_mangabuff">"Sign in to MangaBuff"</string>
     <string name="sign_in_to_sites">"Sign in to sites"</string>
     <string name="sign_out">"Sign out?"</string>
@@ -317,6 +320,11 @@
     <string name="skipped">"Skipped"</string>
     <string name="skipped_new">"Skipped · %1$s   New · %2$s"</string>
     <string name="some_sources_did_not_respond">"Some sources did not respond"</string>
+    <string name="sort_added">"Date added"</string>
+    <string name="sort_order">"Sort by"</string>
+    <string name="sort_popular">"Popularity"</string>
+    <string name="sort_rating">"Rating"</string>
+    <string name="sort_updated">"Last updated"</string>
     <string name="sources">"Sources"</string>
     <string name="sources_count">"Sources · %1$s  ›"</string>
     <string name="sources_did_not_respond">"Sources did not respond"</string>
@@ -328,6 +336,8 @@
     <string name="status_completed">"Completed"</string>
     <string name="storage_full">"Free up space in Downloads. The limit is 1 GB."</string>
     <string name="storage_used">"%1$s MB of 1 GB used"</string>
+    <string name="strict_help">"Match all selected genres and tags."</string>
+    <string name="strict_mode">"Strict"</string>
     <string name="strip_mode_help">"Scroll through the chapter in one continuous strip."</string>
     <string name="subscriptions_empty">"New chapters and translations from your subscriptions will appear here."</string>
     <string name="sun">"Sun"</string>
@@ -350,11 +360,11 @@
     <string name="title_details">"Title details"</string>
     <string name="title_or_tags">"Title or tags"</string>
     <string name="title_settings">"Title settings"</string>
-    <string name="top_rated">"Top rated"</string>
     <string name="translation">"Translation"</string>
     <string name="translation_team">"Translation team"</string>
     <string name="tue">"Tue"</string>
     <string name="unavailable_sources">"No response from %1$s"</string>
+    <string name="unchecked_terms">"Skipped · %1$s"</string>
     <string name="unfollow">"Unfollow"</string>
     <string name="unfollow_name">"Unfollow %1$s"</string>
     <string name="updated">"Updated"</string>
@@ -362,6 +372,7 @@
     <string name="updates_are_not_allowed">"Updates are not allowed"</string>
     <string name="updates_count">"Updates · %1$s"</string>
     <string name="use_default_mode">"Use default mode"</string>
+    <string name="use_strict">"Switch to strict matching"</string>
     <string name="version_available">"Version %1$s available · %2$s MB"</string>
     <string name="version_ready">"Version %1$s is ready to install"</string>
     <string name="view_all">"View all"</string>
