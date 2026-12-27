@@ -271,6 +271,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             val oldFailed = failedSites
             savedFeed = activeFeed
             activeFeed = null
+            savedGroups = groups
+            groups = CatalogGroups()
             val prior = section
             val oldHidden = hidden
             val error = catalogError
@@ -288,6 +290,9 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 activeFeed?.close()
                 activeFeed = savedFeed
                 savedFeed = null
+                groups.close()
+                groups = checkNotNull(savedGroups)
+                savedGroups = null
                 more = oldMore
                 flexible = oldFlexible
                 skipped = oldSkipped
@@ -342,10 +347,15 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     private var batch = 1
     private var activeFeed: CatalogFeed? = null
     private var savedFeed: CatalogFeed? = null
+    internal var groups by mutableStateOf(CatalogGroups())
+        private set
+    private var savedGroups: CatalogGroups? = null
 
     override fun onCleared() {
         activeFeed?.close()
         savedFeed?.close()
+        groups.close()
+        savedGroups?.close()
         super.onCleared()
     }
     var more by mutableStateOf(false)
@@ -430,6 +440,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         if (!append) {
             activeFeed?.close()
             activeFeed = null
+            groups.close()
+            groups = CatalogGroups()
             skipped = emptyMap()
             failedSites = emptyList()
             results = emptyList()
@@ -538,6 +550,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         options = library.options(workKey)
         continuous = readingMode.continuous(item.kind, work?.continuous)
         discovering = true
+        val editions = if (section == Section.Browse) groups.sources(item) else emptyList()
         bookJob = viewModelScope.launch {
             launch {
                 try {
@@ -563,7 +576,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 val volume = withContext(Dispatchers.IO) {
-                    core.discover(item, object : Preview {
+                    core.discoverEditions(item, editions, object : Preview {
                         override fun update(volume: Volume) {
                             scope.launch {
                                 val s = withContext(Dispatchers.Default) { volume.snapshot() }

@@ -31,6 +31,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod editions;
 mod interests;
 mod library;
 mod sync;
@@ -381,11 +382,21 @@ impl Mobile {
     }
 
     pub async fn discover(&self, title: Title, listener: Box<dyn Preview>) -> Arc<Volume> {
+        self.discover_editions(title, Vec::new(), listener).await
+    }
+
+    pub async fn discover_editions(
+        &self,
+        title: Title,
+        editions: Vec<Title>,
+        listener: Box<dyn Preview>,
+    ) -> Arc<Volume> {
         let item = title.item();
+        let candidates: Vec<_> = editions.iter().map(|t| t.item().id).collect();
         let plan = self
             .library
             .lock()
-            .map(|state| state.1.edition_plan(&item.id, &[]))
+            .map(|state| state.1.edition_plan(&item.id, &candidates))
             .unwrap_or_default();
         let book = reader::collect_sources(self.registry.clone(), &item, None, &plan, |book| {
             listener.update(Arc::new(Volume {

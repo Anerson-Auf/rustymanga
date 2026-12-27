@@ -11,6 +11,8 @@ import org.junit.Rule
 import org.junit.Test
 import uniffi.rustymanga_mobile.CatalogChoice
 import uniffi.rustymanga_mobile.CatalogTerm
+import uniffi.rustymanga_mobile.CatalogEditions
+import uniffi.rustymanga_mobile.Title
 
 class CatalogTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -22,6 +24,67 @@ class CatalogTest {
         ui.activity.cacheDir.resolve("$name.png").outputStream().use {
             image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun editionBoundaries() {
+        val app = ui.activity.application as MangaApp
+        fun group(vararg titles: Title) = kotlinx.coroutines.runBlocking {
+            val rows = titles.toList()
+            CatalogEditions().use { catalogGroups(rows, app.core.catalogGroups(it, rows)) }
+        }
+        val first = Title("mangalib", "local-1", "Другое название", "Sample", null, "", "Манга", 2001, null)
+        val alias = first.copy(site = "mangabuff", name = "Sample", english = null)
+        assertEquals(listOf(listOf(first, alias)), group(first, alias))
+        assertEquals(2, group(first, alias.copy(year = 2020)).size)
+        assertEquals(2, group(first, alias.copy(kind = "Новелла")).size)
+        assertEquals(2, group(first.copy(original = "原作"), alias.copy(original = "別名")).size)
+        assertEquals(2, group(first, alias.copy(name = "Другое похожее название", english = "Sample")).size)
+        assertEquals(3, group(first, alias, alias.copy(slug = "ambiguous")).size)
+
+        val ml = first.copy(name = "Разнорабочий Ким наслаждается жизнью с авто-охотой",
+            english = null, original = "노가다 김씨, 자동사냥으로 꿀 빱니다", kind = "Манхва", year = null)
+        val re = ml.copy(site = "remanga", name = "Ким-строитель кайфует благодаря автофарму", year = 2026)
+        val buff = re.copy(site = "mangabuff", original = null)
+        assertEquals(listOf(listOf(ml, re), listOf(alias)), group(ml, alias, re, ml))
+        assertEquals(listOf(listOf(re, buff, ml)), group(re, buff, ml))
+        assertEquals(listOf(listOf(ml, buff, re)), group(ml, buff, re))
+        assertEquals(3, group(ml, re, ml.copy(slug = "second")).size)
+        assertEquals(2, group(ml.copy(year = 2025), re).size)
+    }
+
+    @Test fun kimEditions() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(35000) { m.shelf != null && !m.searching }
+        ui.runOnIdle {
+            m.navigate(Section.Browse)
+            m.query = "nogada"
+            m.search()
+        }
+        ui.waitUntil(65000) { !m.searching }
+        val wanted = setOf("mangalib:272739--nogada-gimssi-jadongsanyang-eulo-kkul-ppabnida",
+            "remanga:rmnogada-kim-honey-by-automatic-hunting")
+        val pair = m.results.filter { it.key in wanted }
+        assertEquals(m.results.map { it.key }.toString(), 2, pair.size)
+        val editions = m.results.filter { it.key in wanted || (it.site == "mangabuff" &&
+            it.name == pair.first { row -> row.site == "remanga" }.name) }
+        try {
+            ui.waitUntil(18000) { m.groups.sources(pair.first()) == editions }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(m.groups.visible(m.results).map { group -> group.map { it.key } }.toString(), e)
+        }
+        val shown = m.groups.visible(m.results)
+        assertEquals(1, shown.count { group -> group.any { it.key in wanted } })
+        ui.onNodeWithText(tr(R.string.shown_count, shown.size)).assertIsDisplayed()
+        capture("kim-catalog")
+        ui.onNodeWithText(tr(R.string.sources_count, editions.size)).performClick()
+        editions.forEach { ui.onNodeWithText(catalogSource(it.site)).assertIsDisplayed() }
+        capture("kim-sources", true)
+        val alt = pair.last()
+        ui.onNodeWithText(catalogSource(alt.site)).performClick()
+        ui.waitUntil(60000) { !m.discovering && m.title?.key == alt.key }
+        val sources = m.selection?.rows.orEmpty().flatMap { it.choices }.map { it.site }.toSet()
+        assertTrue(sources.toString(), sources.containsAll(setOf("mangalib", "remanga")))
     }
 
     @Test fun independentLibrarySearch() {
@@ -159,10 +222,11 @@ class CatalogTest {
         }
         ui.waitUntil(70000) { !m.searching }
         val first = m.results
-        assertTrue(first.isNotEmpty())
+        val status = "Results ${first.groupingBy { it.site }.eachCount()}, failed ${m.failedSites}"
+        assertTrue(status, first.isNotEmpty())
         assertTrue(first.all { missing in m.skipped[it.site].orEmpty() })
         ui.onAllNodesWithText(tr(R.string.unchecked_terms, missing)).onFirst().assertExists()
-        assertTrue(m.more)
+        assertTrue(status, m.more)
         ui.runOnIdle { m.search(true) }
         ui.waitUntil(70000) { !m.searching }
         assertEquals(first, m.results.take(first.size))
