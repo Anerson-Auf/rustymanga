@@ -74,7 +74,7 @@ fn manga_link(raw: &str) -> Option<MangaId> {
         {
             ("slashlib", *slug)
         }
-        ("remanga.org", ["manga", slug]) => ("remanga", *slug),
+        ("remanga.org", ["manga", slug] | ["manga", slug, "main"]) => ("remanga", *slug),
         ("mangabuff.ru", ["manga", slug]) => ("mangabuff", *slug),
         ("readmanga.me", [slug]) => ("readmanga", *slug),
         ("com-x.life", [slug])
@@ -83,6 +83,33 @@ fn manga_link(raw: &str) -> Option<MangaId> {
             ("com-x.life", *slug)
         }
         _ => return None,
+    };
+    // ReManga includes a literal <dd.mm.yyyy> prefix on some title IDs.
+    let decoded = if site == "remanga" {
+        slug.replace("%3C", "<")
+            .replace("%3c", "<")
+            .replace("%3E", ">")
+            .replace("%3e", ">")
+    } else {
+        slug.to_owned()
+    };
+    let slug = if let Some(prefix) = decoded.strip_prefix('<') {
+        let (date, name) = prefix.split_once('>')?;
+        if site != "remanga"
+            || date.len() != 10
+            || !date.bytes().enumerate().all(|(i, b)| {
+                if matches!(i, 2 | 5) {
+                    b == b'.'
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+        {
+            return None;
+        }
+        name
+    } else {
+        &decoded
     };
     if slug.is_empty()
         || slug.len() > 256
@@ -95,7 +122,7 @@ fn manga_link(raw: &str) -> Option<MangaId> {
     let external_id = match site {
         "mangabuff" => format!("/manga/{slug}"),
         "com-x.life" | "readmanga" => format!("/{slug}"),
-        _ => slug.to_string(),
+        _ => decoded,
     };
     Some(MangaId {
         source: SourceId::new(site),
@@ -546,6 +573,21 @@ mod tests {
             ),
             ("https://remanga.org/manga/test/", "remanga", "test"),
             (
+                "https://remanga.org/manga/the-cost-of-violence/main",
+                "remanga",
+                "the-cost-of-violence",
+            ),
+            (
+                "https://remanga.org/manga/<17.06.2026>red-shirt/main",
+                "remanga",
+                "<17.06.2026>red-shirt",
+            ),
+            (
+                "https://remanga.org/manga/%3C17.06.2026%3Ered-shirt/",
+                "remanga",
+                "<17.06.2026>red-shirt",
+            ),
+            (
                 "https://com-x.life/123-test.html",
                 "com-x.life",
                 "/123-test.html",
@@ -568,6 +610,7 @@ mod tests {
             "https://v2.slashlib.me/ru/test/read/v1/c17",
             "https://a@remanga.org/manga/book",
             "https://readmanga.me/a%2Fb",
+            "https://remanga.org/manga/%3C17.06.2026%3Ea%2Fb/main",
         ] {
             assert!(manga_link(link).is_none());
         }
