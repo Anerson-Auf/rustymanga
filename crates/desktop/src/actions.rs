@@ -179,6 +179,7 @@ impl Shell {
         self.queries.push(job);
     }
     pub fn clear_covers(&mut self) {
+        self.preview.dismiss();
         self.cover_jobs.clear();
         if let Some((image, _)) = self.backdrop.take() {
             self.trash.push(image.image)

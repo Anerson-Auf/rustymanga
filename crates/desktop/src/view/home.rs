@@ -421,12 +421,15 @@ impl Shell {
         let slim = width < 820.;
         let cover_width = if slim { 100. } else { 124. };
         let art = self
-            .cover(&seed, cover_width, cover_width * 1.43)
-            .id("resume-cover")
+            .preview_card(
+                self.cover(&seed, cover_width, cover_width * 1.43)
+                    .id("resume-cover"),
+                &seed,
+                cx,
+            )
             .aria_label(tr!("About", "О произведении"))
             .cursor_pointer()
             .hover(|b| b.opacity(0.85))
-            .tooltip(|w, cx| Tooltip::new(tr!("About", "О произведении")).build(w, cx))
             .on_click(cx.listener(move |s, _, _, cx| s.show_details(seed.clone(), cx)));
         let total = self.page_total(mark);
         let mut body = col()
@@ -508,11 +511,9 @@ impl Shell {
             for (i, m) in recent.into_iter().enumerate().skip(1) {
                 let item = m.item();
                 let id = item.id.clone();
-                let title = item.title.clone();
                 let thumb = if slim { 39. } else { 54. };
                 others = others.child(
-                    row()
-                        .id(("recent", i))
+                    self.preview_card(row().id(("recent", i)), &item, cx)
                         .p_2()
                         .gap_3()
                         .rounded_xl()
@@ -521,7 +522,6 @@ impl Shell {
                         .bg(rgb(PANEL))
                         .hover(|b| b.bg(rgb(RAISED)))
                         .cursor_pointer()
-                        .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                         .child(self.cover(&item, thumb, thumb * 1.43))
                         .child(
                             col()
@@ -611,8 +611,7 @@ impl Shell {
                 let seed = item.clone();
                 let title = item.title.clone();
                 group = group.child(
-                    row()
-                        .id(("pick", i * 10 + j))
+                    self.preview_card(row().id(("pick", i * 10 + j)), item, cx)
                         .flex_shrink_0()
                         .bg(rgb(PANEL))
                         .p_2()
@@ -638,7 +637,6 @@ impl Shell {
                                     b.child(label(format!("★  {r}")).text_color(rgb(0xffda86)))
                                 }),
                         )
-                        .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             w.focus(&s.focus, cx);
                             s.open(seed.clone(), cx)

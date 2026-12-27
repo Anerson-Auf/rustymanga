@@ -7,6 +7,7 @@ pub(crate) mod library;
 mod offline;
 pub(crate) mod personal;
 pub(crate) mod picker;
+pub(crate) mod preview;
 pub(crate) mod reader;
 pub(crate) mod tabs;
 
@@ -16,6 +17,20 @@ const RAISED: u32 = 0x282b34;
 const TXT: u32 = 0xf4f3f8;
 const MUTED: u32 = 0xadb1c2;
 const ACCENT: u32 = 0x508cff;
+const WARNING_FG: u32 = 0xffa4af;
+const WARNING_BG: u32 = 0x562531;
+
+fn warning_term(name: &str) -> bool {
+    matches!(
+        name.trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_lowercase()
+            .as_str(),
+        "хентай" | "hentai" | "яой" | "yaoi"
+    )
+}
+
 fn restriction(paid: bool, opens_at: Option<i64>) -> String {
     let state = if paid {
         tr!("Paid", "Платно")
@@ -56,6 +71,14 @@ fn label(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 fn btn(id: impl Into<ElementId>, title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+    button(id, title, active, if active { 0x6c9eff } else { RAISED })
+}
+fn button(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    active: bool,
+    hover_bg: u32,
+) -> Stateful<Div> {
     let title = title.into();
     row()
         .id(id)
@@ -72,7 +95,7 @@ fn btn(id: impl Into<ElementId>, title: impl Into<SharedString>, active: bool) -
                 .text_color(rgb(0xffffff))
                 .font_weight(FontWeight::SEMIBOLD)
         })
-        .hover(move |b| b.bg(rgb(if active { 0x6c9eff } else { RAISED })))
+        .hover(move |b| b.bg(rgb(hover_bg)))
         .active(|b| b.opacity(0.72))
         .child(title)
 }
@@ -1591,11 +1614,15 @@ impl Shell {
                                     && f.facet.kind == kind
                                     && normalized(&f.facet.name) == normalized(name)
                             });
-                        (name, selected)
+                        (name, selected, warning_term(name))
                     })
                     .collect::<Vec<_>>();
-                terms.sort_by_key(|(_, selected)| !selected);
-                let limit = terms.iter().take_while(|(_, v)| *v).count().max(8);
+                terms.sort_by_key(|&(_, selected, warning)| (!warning, !selected));
+                let limit = terms
+                    .iter()
+                    .take_while(|&&(_, selected, warning)| selected || warning)
+                    .count()
+                    .max(8);
                 let id = t.id;
                 let expanded = self.picker.expanded[slot] == Some(id);
                 let mut line = row()
@@ -1603,7 +1630,7 @@ impl Shell {
                     .flex_wrap()
                     .gap_1()
                     .child(label(title).mr_1());
-                for (i, (name, selected)) in terms
+                for (i, (name, selected, warning)) in terms
                     .iter()
                     .copied()
                     .take(if expanded { terms.len() } else { limit })
@@ -1619,14 +1646,24 @@ impl Shell {
                     } else {
                         name.clone()
                     };
+                    let text = if warning { format!("!  {text}") } else { text };
                     line = line.child(
-                        btn((if slot == 0 { "genre" } else { "tag" }, i), text, selected)
-                            .when(!selected, |b| b.bg(rgb(PANEL)).text_color(rgb(0xa7caff)))
-                            .max_w_full()
-                            .overflow_hidden()
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.similar_to(seed.clone(), vec![facet.clone()], w, cx);
-                            })),
+                        {
+                            let key = (if slot == 0 { "genre" } else { "tag" }, i);
+                            if warning {
+                                button(key, text, selected, 0x74303e)
+                                    .bg(rgb(WARNING_BG))
+                                    .text_color(rgb(WARNING_FG))
+                            } else {
+                                btn(key, text, selected)
+                                    .when(!selected, |b| b.bg(rgb(PANEL)).text_color(rgb(0xa7caff)))
+                            }
+                        }
+                        .max_w_full()
+                        .overflow_hidden()
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.similar_to(seed.clone(), vec![facet.clone()], w, cx);
+                        })),
                     );
                 }
                 if terms.len() > limit {
@@ -1690,6 +1727,10 @@ impl Render for Shell {
         }
         self.dpi = w.scale_factor();
         self.animate(w, cx);
+        if self.active.is_some() || self.menu.is_some() || self.picker.open || !w.is_window_active()
+        {
+            self.preview.dismiss();
+        }
         let width = f32::from(w.viewport_size().width);
         self.decode_visible(width, f32::from(w.viewport_size().height), cx);
         let layout = self.fit_grid(width, f32::from(w.viewport_size().height), cx);
@@ -1725,7 +1766,24 @@ impl Render for Shell {
                 s.move_seek(e.position.x, cx);
                 s.pointer(e.position, w.viewport_size(), cx)
             }))
-            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.picker_keys(e, w, cx)))
+            .on_any_mouse_down(cx.listener(|s, _, _, cx| {
+                if s.preview.dismiss() {
+                    cx.notify();
+                }
+            }))
+            .on_scroll(cx.listener(|s, _, _, cx| {
+                if s.preview.dismiss() {
+                    cx.notify();
+                }
+            }))
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" && s.preview.dismiss() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                s.picker_keys(e, w, cx)
+            }))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.picker.open {
                     return;
@@ -1871,6 +1929,7 @@ impl Render for Shell {
                     || (!self.immersive() && !matches!(self.update, Update::Idle)),
                 |b| b.child(self.update_bar(cx)),
             )
+            .children(self.preview_panel(w))
             .when(self.picker.open && self.active.is_none(), |b| {
                 b.child(self.picker_overlay(w.viewport_size(), cx))
             })

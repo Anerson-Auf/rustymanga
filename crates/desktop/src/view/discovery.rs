@@ -385,14 +385,8 @@ impl Shell {
         } else {
             format!("{} · {}", meta(&item), source(&item.id.source))
         };
-        let tip = if skipped.is_some() {
-            format!("{} · {} · {}", item.title, source(&item.id.source), note)
-        } else {
-            item.title.clone()
-        };
         let context = item.clone();
-        col()
-            .id(("card", i))
+        self.preview_card(col().id(("card", i)), &item, cx)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -406,7 +400,6 @@ impl Shell {
             .cursor_pointer()
             .hover(|b| b.text_color(rgb(0x88b8ff)))
             .active(|b| b.opacity(0.8))
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             .child(
                 self.cover(&item, width, width * 1.43)
                     .when(show_site, |card| {
