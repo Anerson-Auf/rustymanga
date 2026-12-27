@@ -31,6 +31,7 @@ fun BookScreen(m: MangaModel, item: Title) {
     var reveal by remember { mutableStateOf(false) }
     val mark = m.mark
     val details = m.details
+    val catalogChoices = if (m.section == Section.Browse) m.choices else emptyList()
     val snapshot = m.selection
     val rows = snapshot?.rows.orEmpty()
     val resume = rows.firstOrNull { mark?.matches(it) == true }
@@ -116,8 +117,8 @@ fun BookScreen(m: MangaModel, item: Title) {
                         overflow = TextOverflow.Ellipsis)
                 }
                 details?.let { info ->
-                    BookTerms(tr(R.string.genres), info.genres, m.choices, false) { m.alike(item, listOf(it)) }
-                    BookTerms(tr(R.string.tags), info.tags, m.choices, true) { m.alike(item, listOf(it)) }
+                    BookTerms(tr(R.string.genres), info.genres, catalogChoices, false) { m.alike(item, listOf(it)) }
+                    BookTerms(tr(R.string.tags), info.tags, catalogChoices, true) { m.alike(item, listOf(it)) }
                 }
                 if (!details?.credits.isNullOrEmpty()) {
                     TextButton(onClick = { participants = true }, contentPadding = PaddingValues(0.dp)) {
