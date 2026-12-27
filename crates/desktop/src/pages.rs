@@ -1,18 +1,35 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -> Vec<usize> {
-    let mut remaining = 16_000_000u64;
+// The top page anchors scrolling. Start decoding the next image before its
+// leading edge reaches the viewport, even if the anchor alone fills the cache.
+fn strip_ahead(mut top: f32, viewport: f32, height: impl Fn(usize) -> Option<f32>) -> usize {
+    for offset in 0..2 {
+        let Some(h) = height(offset) else {
+            return offset;
+        };
+        top += h;
+        if top >= viewport * 1.5 {
+            return offset;
+        }
+    }
+    2
+}
+
+fn decode_order(
+    page: usize,
+    ahead: usize,
+    mut remaining: u64,
+    dimensions: impl Fn(usize) -> Option<(u32, u32)>,
+) -> Vec<usize> {
     let mut selected = Vec::with_capacity(4);
-    for i in [
-        Some(page),
-        Some(page + 1),
-        page.checked_sub(1),
-        Some(page + 2),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    let required = page..=page + ahead;
+    for i in required.clone().chain(
+        [Some(page + 1), page.checked_sub(1), Some(page + 2)]
+            .into_iter()
+            .flatten()
+            .filter(|i| !required.contains(i)),
+    ) {
         let Some((w, h)) = dimensions(i) else {
             if i == page {
                 break;
@@ -20,7 +37,7 @@ fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -
             continue;
         };
         let pixels = u64::from(w) * u64::from(h);
-        if i == page || pixels <= remaining {
+        if required.contains(&i) || pixels <= remaining {
             selected.push(i);
             remaining = remaining.saturating_sub(pixels);
         }
@@ -40,7 +57,33 @@ fn display_width(available: f32, original: u32, dpi: f32, native: bool, zoom: i3
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_order, display_width};
+    use super::{display_width, strip_ahead};
+    fn decode_order(page: usize, dimensions: impl Fn(usize) -> Option<(u32, u32)>) -> Vec<usize> {
+        super::decode_order(page, 0, 16_000_000, dimensions)
+    }
+    #[test]
+    fn strip_prepares_visible_pages_before_the_anchor_changes() {
+        let dimensions = |_| Some((800, 11500));
+        for budget in [8_000_000, 16_000_000] {
+            for (remaining, ahead) in [(2400., 0), (1000., 1), (333., 1)] {
+                let needed = strip_ahead(remaining - 11500., 863., |_| Some(11500.));
+                assert_eq!(needed, ahead);
+                let order = super::decode_order(11, needed, budget, dimensions);
+                assert_eq!(order, if ahead == 0 { vec![11] } else { vec![11, 12] });
+            }
+        }
+        let needed = strip_ahead(-300., 900., |_| Some(500.));
+        assert_eq!(
+            super::decode_order(11, needed, 8_000_000, dimensions),
+            [11, 12, 13]
+        );
+        assert_eq!(strip_ahead(-300., 900., |i| (i == 0).then_some(500.)), 1);
+        assert_eq!(
+            super::decode_order(11, 1, 8_000_000, |i| (i == 11).then_some((800, 11500))),
+            [11]
+        );
+    }
+
     #[test]
     fn zoom_is_physical_and_auto_never_upscales() {
         for dpi in [1., 1.25, 1.5, 1.75, 2.] {
@@ -103,6 +146,7 @@ impl Shell {
         self.auto = None;
         self.page_jobs.clear();
         self.originals.clear();
+        self.decode_window = None;
         self.page_rev += 1;
         self.errors.clear();
         self.trash.extend(
@@ -169,7 +213,7 @@ impl Shell {
                         engine.page_source(&url, referer, priority).await
                     }
                 },
-                move |s, result, cx| {
+                move |s, result, _| {
                     if s.page_rev != rev || s.page_jobs.remove(&i).is_none() {
                         return;
                     }
@@ -181,34 +225,38 @@ impl Shell {
                             s.errors.insert(i, e);
                         }
                     }
-                    s.decode_visible(cx);
+                    s.decode_window = None;
                 },
             );
             self.page_jobs.insert(i, job);
         }
-        self.decode_visible(cx);
+        self.decode_window = None;
         self.prefetch_chapter(cx);
         cx.notify()
     }
-    fn decode_visible(&mut self, cx: &mut Cx) {
-        let Some(page) = self.tab().map(|t| t.page) else {
-            return;
-        };
-        let mut order = decode_order(page, |i| self.dimensions(i));
-        if connection::low_memory() {
-            let mut available = 8_000_000u64;
-            order.retain(|&i| {
-                let Some((w, h)) = self.dimensions(i) else {
-                    return false;
-                };
-                let pixels = u64::from(w) * u64::from(h);
-                if i != page && pixels > available {
-                    return false;
-                }
-                available = available.saturating_sub(pixels);
-                true
-            });
+    pub(super) fn decode_visible(&mut self, width: f32, height: f32, cx: &mut Cx) {
+        let Some(t) = self.tab() else { return };
+        let Some(r) = &t.reading else { return };
+        let page = t.page;
+        let available = self.reader_width(t, width);
+        let ahead = if self.library.continuous {
+            strip_ahead(-t.y * self.page_width(page, available), height, |i| {
+                Some(self.ratio(page + i)? * self.page_width(page + i, available) + self.page_gap())
+            })
+        } else {
+            usize::from(self.spread(available))
         }
+        .min(r.pages.len().saturating_sub(page + 1));
+        if self.decode_window == Some((page, ahead)) {
+            return;
+        }
+        self.decode_window = Some((page, ahead));
+        let budget = if connection::low_memory() {
+            8_000_000
+        } else {
+            16_000_000
+        };
+        let order = decode_order(page, ahead, budget, |i| self.dimensions(i));
         self.page_jobs
             .retain(|i, _| !self.originals.contains_key(i) || order.contains(i));
         self.pages.retain(|i, tiles| {

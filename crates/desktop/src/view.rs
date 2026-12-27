@@ -747,6 +747,15 @@ impl Shell {
             })
             .child(list)
     }
+    pub(super) fn reader_width(&self, t: &Tab, width: f32) -> f32 {
+        if self.immersive() {
+            width
+        } else if self.sidebar && width >= 800. && !self.conceal() && t.archive.is_none() {
+            width - 302.
+        } else {
+            width - 24.
+        }
+    }
     fn book(&self, t: &Tab, width: f32, cx: &mut Cx) -> Div {
         let mut header = row()
             .child(
@@ -948,11 +957,7 @@ impl Shell {
         if let (Some(r), Some(book)) = (&t.reading, &t.book) {
             let continuous = self.library.continuous;
             let show = self.sidebar && width >= 800. && !self.conceal() && t.archive.is_none();
-            let available = if overlay {
-                width
-            } else {
-                width - if show { 302. } else { 24. }
-            };
+            let available = self.reader_width(t, width);
             let spread = self.spread(available) && t.page + 1 < r.pages.len();
             let w = self.page_width(t.page, available);
             let native = self.library.native_size && self.library.zoom == 0;
@@ -1686,6 +1691,7 @@ impl Render for Shell {
         self.dpi = w.scale_factor();
         self.animate(w, cx);
         let width = f32::from(w.viewport_size().width);
+        self.decode_visible(width, f32::from(w.viewport_size().height), cx);
         let layout = self.fit_grid(width, f32::from(w.viewport_size().height), cx);
         let body = if let Some(t) = self.tab() {
             self.book(t, width, cx)
