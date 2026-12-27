@@ -234,9 +234,8 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
 @Composable
 private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
     val selection = m.selection ?: r.selection
-    val next = remember(selection, r.row.id) {
-        val at = selection.rows.indexOfFirst { it.id == r.row.id }
-        if (at >= 0) selection.rows.getOrNull(at + 1) else null
+    val next = remember(selection, r.row.id, m.excludeSplits) {
+        selection.adjacent(r.row, 1, m.excludeSplits)
     }
     val request = notifications()
     Column(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(16.dp),

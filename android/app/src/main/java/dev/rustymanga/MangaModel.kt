@@ -35,7 +35,31 @@ internal enum class ReadingMode {
     }
 }
 
-data class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false)
+class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String>, val offline: Boolean = false) {
+    private val parents by lazy { volume.splitParents() }
+    private val whole by lazy { rows.filterNot(::isPart) }
+
+    fun isPart(row: Row) = row.index in parents
+
+    fun chapters(excludeSplits: Boolean) = if (excludeSplits) whole else rows
+
+    fun resume(mark: Mark?, excludeSplits: Boolean): Row? {
+        if (mark == null) return null
+        val row = rows.firstOrNull(mark::matches) ?: return null
+        return if (excludeSplits) parents[row.index]?.let(rows::get) ?: row else row
+    }
+
+    fun adjacent(current: Row, delta: Int, excludeSplits: Boolean): Row? {
+        val at = rows.firstOrNull { it.id == current.id }?.index ?: return null
+        var next = at + delta
+        if (excludeSplits && delta != 0) {
+            while (next in parents) next += delta
+        }
+        return rows.getOrNull(next)
+    }
+}
+
+fun Mark?.resumePage(row: Row) = if (this?.matches(row) == true) page else 0
 data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false, val fraction: Float = 0f) {
     val edition get() = row.choices.first { it.index == pages.edition }
 }
@@ -129,6 +153,19 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         write { core.fillRatingTerms(item, info.genres, info.tags) }
     }
 
+    val excludeSplits get() = work?.excludeSplits == true
+
+    fun setSplitFilter(enabled: Boolean) {
+        val item = title ?: return
+        val book = selection?.takeUnless { discovering }
+        write {
+            val state = core.setExcludeSplits(item, enabled, book?.takeUnless { it.offline }?.volume)
+            val work = state.work(item.key)
+            if (work != null && book != null) library.clearHidden(work, book, core.readThrough(book.volume))
+            state
+        }
+    }
+
     fun edit(edit: WorkEdit, settings: Options) {
         val item = title ?: return
         val key = workKey
@@ -173,19 +210,19 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         val files = stored.filter { it.title.key == item.key }
         val volume = core.localVolume(item, files.map { it.chapter })
         selection = Selection(volume, volume.rows(), emptyList(), true)
-        val row = selection!!.rows.find { mark?.matches(it) == true }
-        if (row != null) open(row, start = mark!!.page)
+        selection!!.resume(mark, excludeSplits)?.let { open(it, start = mark.resumePage(it)) }
     }
 
     fun download(start: Row, count: Int) {
         if (loading != null) return
         val item = title ?: return
         val s = selection ?: return
+        val chapters = s.chapters(excludeSplits).dropWhile { it.index < start.index }.take(count)
         val settings = options
         loading = tr(R.string.loading)
         downloadJob = viewModelScope.launch {
             try {
-                val total = mangaApp.vault.download(item, s, s.rows.drop(start.index).take(count), settings) {
+                val total = mangaApp.vault.download(item, s, chapters, settings) {
                     launch(Dispatchers.Main) { loading = it }
                 }
                 issue = if (total == 0) tr(R.string.no_new_free_chapters_to_download) else tr(R.string.chapters_saved, total)
@@ -569,10 +606,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             fun show(s: Selection) {
                 selection = s
                 val m = target ?: return
-                val row = s.rows.find(m::matches) ?: return
+                if (!complete && excludeSplits) return
+                val row = s.resume(m, excludeSplits) ?: return
                 if (!complete && row.choices.none { !it.locked && it.site == m.title.site }) return
                 target = null
-                open(row, start = m.page)
+                open(row, start = m.resumePage(row))
             }
             try {
                 val volume = withContext(Dispatchers.IO) {
@@ -590,10 +628,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 show(final)
                 lengths = lengths + (item.key to final.rows.count { it.available })
                 measured = measured + item.key
-                work?.takeUnless { it.ratingOnly }?.let { current ->
+                if (work?.ratingOnly == false || excludeSplits) {
                     write {
-                        library.clearLocked(current, final.rows, final.failed)
-                        core.inspectBook(volume, emptyList())
+                        val state = core.inspectBook(volume, emptyList())
+                        state.work(item.key)?.let { library.clearHidden(it, final, core.readThrough(volume)) }
+                        state
                     }
                 }
                 if (target != null) issue = tr(R.string.missing_chapter)
@@ -730,8 +769,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val s = selection ?: r.selection
-        val at = s.rows.indexOfFirst { it.number == r.row.number && it.volume == r.row.volume }
-        val row = if (at >= 0) s.rows.getOrNull(at + delta) else null
+        val row = s.adjacent(r.row, delta, excludeSplits)
         if (row == null) {
             issue = if (delta > 0) tr(R.string.last_chapter) else tr(R.string.first_chapter)
         } else open(row, start = if (delta < 0 && !chapter) -1 else 0, from = s)
@@ -756,9 +794,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     fun warm(r: Reading) {
         if (r.privatePage || economy || r.selection.offline || !mangaApp.canPrefetch()) return
         val s = selection ?: r.selection
-        val index = s.rows.indexOfFirst { it.id == r.row.id }
-        val row = s.rows.getOrNull(index + 1) ?: return
-        if (index < 0 || warmTarget?.first === s || !row.available) return
+        val row = s.adjacent(r.row, 1, excludeSplits) ?: return
+        if (warmTarget?.first === s || !row.available) return
         val prefer = options.preferred(row)
         if (row.choices.any { it.site == "mangabuff" } && (r.edition.site == "mangabuff" || prefer != null)) return
         prefetch?.cancel()
@@ -819,7 +856,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 val read = library.read.getStringSet(key, emptySet()).orEmpty()
                 if (r.row.id !in read) library.read.edit().putStringSet(key, read + r.row.id).apply()
             }
-            library.updateChanges(key, remove = setOf(r.row.id))
+            if (library.changes.contains("changed:$key")) {
+                val through = core.readThrough(r.selection.volume) ?: r.row.index
+                library.updateChanges(key, remove = r.selection.rows.take(through + 1)
+                    .filter { it.available }.mapTo(mutableSetOf()) { it.id })
+            }
             widget(mangaApp, next)
             next
         }

@@ -17,6 +17,7 @@ pub struct WorkInfo {
     pub score: Option<i32>,
     pub needs_rating_terms: bool,
     pub rating_only: bool,
+    pub exclude_splits: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -111,6 +112,7 @@ impl Mobile {
                     score: w.score().map(i32::from),
                     needs_rating_terms: w.needs_rating_terms(),
                     rating_only: w.rating_only(),
+                    exclude_splits: w.exclude_splits,
                     continuous: w.reader.as_ref().map(|r| r.continuous),
                 })
                 .collect(),
@@ -153,6 +155,31 @@ impl Mobile {
                 }
             }
         })
+    }
+
+    pub fn set_exclude_splits(
+        &self,
+        title: Title,
+        enabled: bool,
+        volume: Option<Arc<Volume>>,
+    ) -> Result<Shelf, Failure> {
+        let item = title.item();
+        self.change(|lib| {
+            lib.work_mut(&item).exclude_splits = enabled;
+            if let Some(volume) = volume.filter(|v| v.title.item().id == item.id) {
+                lib.track(&item, &volume.book);
+            }
+        })
+    }
+
+    pub fn read_through(&self, volume: Arc<Volume>) -> Result<Option<i32>, Failure> {
+        let item = volume.title.item();
+        let state = self.library.lock().map_err(|_| Failure::Storage)?;
+        Ok(state
+            .1
+            .work(&item.id)
+            .and_then(|work| work.read_through_index(&volume.book))
+            .map(|index| index as i32))
     }
 
     pub fn edit_work(&self, title: Title, edit: WorkEdit) -> Result<Shelf, Failure> {

@@ -235,6 +235,7 @@
     <string name="page_preview">"Превью страницы"</string>
     <string name="pages">"Страницы"</string>
     <string name="pages_mode_help">"Листайте по одной странице за раз."</string>
+    <string name="exclude_splits">Исключить дробление</string>
     <string name="locked_chapters">Закрытые · %1$d</string>
     <string name="chapter_opens">Откроется %1$s МСК</string>
     <string name="free_from">Бесплатно с %1$s МСК</string>

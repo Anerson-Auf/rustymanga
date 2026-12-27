@@ -470,6 +470,14 @@ impl Volume {
         })
     }
 
+    pub fn split_parents(&self) -> std::collections::HashMap<i32, i32> {
+        self.book
+            .split_parents()
+            .into_iter()
+            .map(|(part, whole)| (part as i32, whole as i32))
+            .collect()
+    }
+
     pub fn rows(&self) -> Vec<Row> {
         self.book
             .chapters

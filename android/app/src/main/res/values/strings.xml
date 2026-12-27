@@ -235,6 +235,7 @@
     <string name="page_preview">"Page preview"</string>
     <string name="pages">"Pages"</string>
     <string name="pages_mode_help">"Turn one page at a time."</string>
+    <string name="exclude_splits">Hide split chapters</string>
     <string name="locked_chapters">Locked · %1$d</string>
     <string name="chapter_opens">Opens %1$s MSK</string>
     <string name="free_from">Free from %1$s MSK</string>

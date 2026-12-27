@@ -77,6 +77,16 @@ internal fun Library.clearLocked(work: WorkInfo, rows: List<Row>, failed: List<S
     updateChanges(key, rows.filterNot { it.available }.mapTo(mutableSetOf()) { it.id })
 }
 
+internal fun Library.clearHidden(work: WorkInfo, book: Selection, through: Int?) {
+    val key = work.title.key
+    if (!changes.contains("changed:$key")) return
+    if (!book.offline) clearLocked(work, book.rows, book.failed)
+    val remove = book.rows.asSequence().filter {
+        (work.excludeSplits && book.isPart(it)) || (it.available && it.index <= (through ?: -1))
+    }.mapTo(mutableSetOf()) { it.id }
+    updateChanges(key, remove)
+}
+
 private fun fingerprint(row: Row) = row.choices.filterNot { it.locked }.map { it.label }.distinct().sorted()
 private fun versions(rows: List<Row>, old: JSONObject) = old.apply {
     for (row in rows) {
@@ -99,28 +109,33 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
         val key = w.title.key
         try {
             val volume = app.core.discover(w.title, object: Preview { override fun update(volume: Volume) { volume.close() } })
-            val rows = volume.rows()
-            if (rows.isEmpty()) { failed++; continue }
-            lib.clearLocked(w, rows, volume.unavailable())
+            val book = Selection(volume, volume.rows(), volume.unavailable())
+            if (book.rows.isEmpty()) { failed++; continue }
+            val updated = app.core.inspectBook(volume, emptyList())
+            val current = updated.work(key) ?: continue
+            val rows = book.chapters(current.excludeSplits)
+            val through = app.core.readThrough(volume)
+            lib.clearHidden(current, book, through)
             val old = lib.changes.objectAt(key)
             val added = if (old.length() == 0) emptyList() else rows.filter { row ->
+                if (row.index <= (through ?: -1)) return@filter false
                 val labels = old.optJSONArray(row.id)?.strings().orEmpty()
                 fingerprint(row).any { it !in labels }
             }
-            val updated = app.core.inspectBook(volume, emptyList())
-            if (w.watch && updated.work(key)?.watch == true && added.isNotEmpty()) {
+            if (w.watch && current.watch && added.isNotEmpty()) {
                 count += added.size
                 val row = added.first()
                 val label = if (old.has(row.id)) tr(R.string.new_translation) else tr(R.string.new_chapter)
                 app.alert(w.title, "$label · ${row.number}" + if (added.size > 1) "  +${added.size - 1}" else "", row)
                 lib.updateChanges(key, add = added.map { it.id })
             }
-            lib.changes.put(key, versions(rows, old))
+            lib.changes.put(key, versions(book.rows, old))
             val options = lib.options(key)
             if (options.auto > 0 && app.canPrefetch() && !lib.enabled("economy")) {
                 val mark = updated.history.find { w.contains(it.title.key) }
-                val start = rows.indexOfFirst { mark?.matches(it) == true } + 1
-                app.vault.download(w.title, Selection(volume, rows, emptyList()), rows.drop(start).take(options.auto).takeWhile { it.available }, options)
+                val resume = book.resume(mark, current.excludeSplits)
+                val start = rows.indexOfFirst { it.index == resume?.index } + 1
+                app.vault.download(w.title, book, rows.drop(start).take(options.auto).takeWhile { it.available }, options)
             }
         } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
     }

@@ -94,6 +94,7 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
 
 @Composable
 fun SourceDialog(m: MangaModel, rows: List<Row>, close: () -> Unit) {
+    val positions = remember(rows) { rows.mapIndexed { i, row -> row.index to i }.toMap() }
     val sources = remember(rows) { rows.flatMap { row -> row.choices.map { it to row } }.groupBy { it.first.site } }
     fun pick(site: String, team: String) {
         m.edit(m.work.edit(), m.options.copy(site = site, team = team)); close()
@@ -108,12 +109,12 @@ fun SourceDialog(m: MangaModel, rows: List<Row>, close: () -> Unit) {
                 }
                 items(pairs.groupBy { it.first.label }.entries.toList()) { (name, choices) ->
                     val chapters = choices.map { it.second }.distinctBy { it.id }
-                    val ranges = remember(chapters) {
+                    val ranges = remember(chapters, positions) {
                         val parts = mutableListOf<String>()
                         var start = chapters.first()
                         chapters.forEachIndexed { index, row ->
                             val next = chapters.getOrNull(index + 1)
-                            if (next == null || next.index > row.index + 1 || row.volume != next.volume) {
+                            if (next == null || positions.getValue(next.index) > positions.getValue(row.index) + 1 || row.volume != next.volume) {
                                 parts += start.number + if (start != row) "–${row.number}" else ""
                                 if (next != null) start = next
                             }
