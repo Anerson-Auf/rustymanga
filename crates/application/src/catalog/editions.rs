@@ -228,6 +228,38 @@ mod tests {
         assert_eq!(lib.group_catalog(&rows, &index).len(), 2);
     }
     #[test]
+    fn a_third_source_can_share_the_localized_title_in_any_order() {
+        let a = title("remanga", "Ким-строитель", "Nogada Kim");
+        let mut b = title("mangabuff", "Ким-строитель", "");
+        b.english_title = None;
+        let c = title("mangalib", "Разнорабочий Ким", "Laborer Kim");
+        let mut index = EditionIndex::default();
+        for row in [&a, &c] {
+            index.names.insert(
+                row.id.clone(),
+                original("노가다 김씨, 자동사냥으로 꿀 빱니다"),
+            );
+        }
+        let mut lib = Library::default();
+        for order in [
+            [&a, &b, &c],
+            [&a, &c, &b],
+            [&b, &a, &c],
+            [&b, &c, &a],
+            [&c, &a, &b],
+            [&c, &b, &a],
+        ] {
+            let rows = order.map(Clone::clone);
+            let groups = lib.group_catalog(&rows, &index);
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0][0].id, rows[0].id);
+            assert_eq!(groups[0].len(), 3);
+        }
+        lib.work_mut(&b).excluded.push(c.id.clone());
+        assert_eq!(lib.group_catalog(&[b, a, c], &index).len(), 2);
+    }
+
+    #[test]
     fn no_lookup_for_weak_overlap_or_incompatible_formats() {
         let index = EditionIndex::default();
         let a = title("mangalib", "Легенда Кима", "Legend of Kim");

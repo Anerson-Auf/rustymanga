@@ -404,82 +404,93 @@ impl Library {
             .iter()
             .flat_map(|w| w.ids().map(move |id| (id, w.as_ref())))
             .collect();
+        let allows = |a: &SearchResult, b: &SearchResult| {
+            !owners.get(&a.id).is_some_and(|w| {
+                w.excluded.contains(&b.id)
+                    || w.ids().any(|id| id.source == b.id.source && id != &b.id)
+            })
+        };
+        let can_join = |a: &SearchResult, b: &SearchResult| {
+            a.id.source != b.id.source && compatible_format(a, b) && allows(a, b) && allows(b, a)
+        };
         let mut groups: Vec<Vec<&SearchResult>> = Vec::new();
-        let mut by_title: HashMap<_, Vec<usize>> = HashMap::new();
+        let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_work = HashMap::new();
         let mut seen = HashSet::new();
         let mut counts = HashMap::new();
-        // Keep local names and verified native titles in distinct namespaces.
-        let entries = rows
-            .iter()
-            .filter(|row| seen.insert(&row.id))
-            .map(|row| {
-                let keys = [(false, title_key(&row.title))]
-                    .into_iter()
-                    .chain(index.key(row).map(|name| (true, name)))
-                    .collect::<Vec<_>>();
-                for key in &keys {
-                    *counts
-                        .entry((key.clone(), &row.id.source))
-                        .or_insert(0usize) += 1;
-                }
-                (row, keys)
-            })
-            .collect::<Vec<_>>();
-        for (row, keys) in entries {
+        for row in rows {
+            if seen.insert(&row.id) {
+                *counts
+                    .entry((title_key(&row.title), &row.id.source))
+                    .or_insert(0usize) += 1;
+            }
+        }
+        seen.clear();
+        for row in rows {
+            if !seen.insert(&row.id) {
+                continue;
+            }
+            let key = title_key(&row.title);
             let work = owners.get(&row.id).copied();
             let exact = work.and_then(|w| by_work.get(&w.uid).copied());
+            let indices = by_title.entry(key.clone()).or_default();
             let slot = exact
                 .or_else(|| {
-                    let mut possible = HashSet::new();
-                    for key in &keys {
-                        if counts[&(key.clone(), &row.id.source)] != 1 {
-                            continue;
-                        }
-                        for &n in by_title.get(key).into_iter().flatten() {
-                            if groups[n].iter().all(|other| {
-                                other.id.source != row.id.source
-                                    && counts.get(&(key.clone(), &other.id.source)) == Some(&1)
-                                    && (if key.0 {
-                                        compatible_format(other, row)
-                                            && index.key(other).as_ref() == Some(&key.1)
-                                    } else {
-                                        equivalent(other, row) && compatible(other, row)
-                                    })
-                                    && !work.is_some_and(|w| w.excluded.contains(&other.id))
-                                    && !owners.get(&other.id).is_some_and(|w| {
-                                        w.excluded.contains(&row.id)
-                                            || w.ids().any(|id| {
-                                                id.source == row.id.source && id != &row.id
-                                            })
-                                    })
-                                    && !work.is_some_and(|w| {
-                                        w.ids().any(|id| {
-                                            id.source == other.id.source && id != &other.id
-                                        })
-                                    })
-                            }) {
-                                possible.insert(n);
-                            }
-                        }
+                    if counts[&(key.clone(), &row.id.source)] != 1 {
+                        return None;
                     }
-                    (possible.len() == 1).then(|| *possible.iter().next().unwrap())
+                    let mut possible = indices.iter().copied().filter(|&n| {
+                        groups[n].iter().all(|other| {
+                            counts.get(&(key.clone(), &other.id.source)) == Some(&1)
+                                && can_join(other,row)
+                                && equivalent(other,row)
+                                && compatible(other,row)
+                                && !matches!((index.key(row), index.key(other)),(Some(a),Some(b)) if a!=b)
+                        })
+                    });
+                    let first = possible.next()?;
+                    possible.next().is_none().then_some(first)
                 })
                 .unwrap_or_else(|| {
                     groups.push(Vec::new());
                     groups.len() - 1
                 });
-            for key in keys {
-                let indices = by_title.entry(key).or_default();
-                if !indices.contains(&slot) {
-                    indices.push(slot);
-                }
+            if !indices.contains(&slot) {
+                indices.push(slot);
             }
             if let Some(w) = work {
                 by_work.insert(&w.uid, slot);
             }
             groups[slot].push(row);
         }
+        // A third site can share the localized name but omit the original.
+        // Join complete groups only when every pair is compatible and the
+        // original is unambiguous. Keep the order of the first appearances.
+        let mut by_original: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, group) in groups.iter().enumerate() {
+            let mut keys = group.iter().filter_map(|row| index.key(row));
+            if let Some(first) = keys.next()
+                && keys.all(|key| key == first)
+            {
+                by_original.entry(first).or_default().push(i);
+            }
+        }
+        for positions in by_original.values().filter(|v| v.len() > 1) {
+            if !positions.iter().enumerate().all(|(i, &left)| {
+                positions[..i].iter().all(|&right| {
+                    groups[left]
+                        .iter()
+                        .all(|a| groups[right].iter().all(|b| can_join(a, b)))
+                })
+            }) {
+                continue;
+            }
+            for &i in &positions[1..] {
+                let extra = std::mem::take(&mut groups[i]);
+                groups[positions[0]].extend(extra);
+            }
+        }
+        groups.retain(|group| !group.is_empty());
         groups
     }
 }
