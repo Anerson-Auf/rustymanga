@@ -3,6 +3,7 @@ package dev.rustymanga
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -15,7 +16,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,8 +57,9 @@ fun BookScreen(m: MangaModel, item: Title) {
     }
     val catalogChoices = if (m.section == Section.Browse) m.choices else emptyList()
     val snapshot = m.selection
-    val rows = snapshot?.rows.orEmpty()
-    val resume = rows.firstOrNull { mark?.matches(it) == true }
+    val rows = snapshot?.chapters(m.excludeSplits).orEmpty()
+    val resume = snapshot?.resume(mark, m.excludeSplits)
+    val resumePage = resume?.let { mark.resumePage(it) } ?: 0
     val start = resume ?: rows.firstOrNull { it.available }
     var showLocked by rememberSaveable(item.key) { mutableStateOf(false) }
     var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
@@ -65,13 +69,29 @@ fun BookScreen(m: MangaModel, item: Title) {
     var options by remember { mutableStateOf<Pair<Row, Selection>?>(null) }
     var participants by remember { mutableStateOf(false) }
     val choices = remember(rows) { rows.flatMap { it.choices } }
-    val read = remember(mark, rows, m.shelf) { m.library.read.getStringSet(m.workKey, emptySet()).orEmpty() }
+    var through by remember(snapshot) { mutableIntStateOf(-1) }
+    LaunchedEffect(snapshot, m.work, mark) {
+        through = if (snapshot == null || m.work == null) -1 else withContext(Dispatchers.IO) {
+            m.mangaApp.core.readThrough(snapshot.volume) ?: -1
+        }
+    }
+    LaunchedEffect(choices, m.excludeSplits, m.discovering) {
+        if (m.excludeSplits && !m.discovering) {
+            if (site != null && choices.none { it.site == site }) site = null
+            if (team != null && choices.none { (site == null || site == it.site) && it.label == team }) team = null
+        }
+    }
+    val read = remember(through, rows, m.shelf, m.workKey) {
+        val completed = m.library.read.getStringSet(m.workKey, emptySet()).orEmpty()
+        if (through < 0) completed else completed + rows.takeWhile { it.index <= through }
+            .filter { it.available }.map { it.id }
+    }
     val changed = remember(rows, m.shelf, m.workKey) {
         val ids = m.library.changes.getStringSet("changed:${m.workKey}", emptySet()).orEmpty()
         if (ids.isEmpty()) emptySet() else rows.filter { it.available && it.id in ids }.map { it.id }.toSet()
     }
-    val skipped = remember(rows, mark, read) {
-        if (read.isEmpty()) emptySet() else rows.takeWhile { mark?.matches(it) == false }
+    val skipped = remember(rows, resume, read) {
+        if (read.isEmpty() || resume == null) emptySet() else rows.takeWhile { it.index < resume.index }
             .filter { it.available && it.id !in read }.map { it.id }.toSet()
     }
     val filtered = remember(rows, site, team, ascending, gapsOnly, skipped, changed) {
@@ -132,7 +152,7 @@ fun BookScreen(m: MangaModel, item: Title) {
                         details?.let {
                             Text(if (it.completed) tr(R.string.finished) else tr(R.string.ongoing), color = Link, fontSize = 14.sp)
                         }
-                        if (resume != null) Caption(tr(R.string.reading_position, resume.number, (mark?.page ?: 0) + 1), lines = 2)
+                        if (resume != null) Caption(tr(R.string.reading_position, resume.number, resumePage + 1), lines = 2)
                         ScoreButton(m.work?.score, m::rate)
                     }
                 }
@@ -195,6 +215,13 @@ fun BookScreen(m: MangaModel, item: Title) {
                         }
                     }
                 }
+                Row(Modifier.fillMaxWidth().clip(Shape).toggleable(
+                    value = m.excludeSplits, role = Role.Checkbox, onValueChange = m::setSplitFilter
+                ).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(m.excludeSplits, onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(checkedColor = Link, uncheckedColor = Muted, checkmarkColor = Bg))
+                    Text(tr(R.string.exclude_splits), Modifier.padding(start = 8.dp), fontSize = 14.sp)
+                }
                 if (rows.isNotEmpty()) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Picker(tr(R.string.all_sources), site, choices.map { it.site }.distinct(), Modifier.weight(1f)) {
                         site = it
@@ -213,13 +240,13 @@ fun BookScreen(m: MangaModel, item: Title) {
                 }
             }
             items(visible, key = { it.index }) { row ->
-                val current = mark?.matches(row) == true
+                val current = row.index == resume?.index
                 val choice = row.choices.firstOrNull { !it.locked } ?: row.choices.first()
                 Row(Modifier.fillMaxWidth().clip(Shape).background(if (current) Color(0xff1d2b48) else Bg)
                     .clickable {
                         if (choice.locked) options = snapshot?.let { row to it }
                         else m.open(row, if (site != null || team != null) choice.index else null,
-                            if (current) mark?.page ?: 0 else 0, from = snapshot)
+                            if (current) resumePage else 0, from = snapshot)
                     }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (current) Icon(Icons.Default.PlayArrow, tr(R.string.current_chapter), tint = Link)
                     Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
@@ -228,12 +255,12 @@ fun BookScreen(m: MangaModel, item: Title) {
                         if (!choice.locked && row.id in changed) Text(tr(R.string.updated), color = Link, fontSize = 12.sp)
                         if (!choice.locked && row.id in skipped) Caption(tr(R.string.skipped))
                         when {
-                            current -> Caption(tr(R.string.page_number, (mark?.page ?: 0) + 1))
+                            current -> Caption(tr(R.string.page_number, resumePage + 1))
                             row.id in read -> Caption(tr(R.string.status_completed))
                         }
                     }
                     if (choice.locked) Icon(Icons.Default.Lock, null, tint = Muted, modifier = Modifier.size(17.dp))
-                    val original = rows[row.index]
+                    val original = requireNotNull(snapshot).rows[row.index]
                     TextButton({
                         options = snapshot?.let { original to it }
                     }, Modifier.semantics { contentDescription = tr(R.string.chapter_options, row.number) }) {
@@ -246,7 +273,7 @@ fun BookScreen(m: MangaModel, item: Title) {
         }
         if (start != null) Button({
             if (!start.available) options = snapshot?.let { start to it }
-            else m.open(start, start = if (resume != null) mark?.page ?: 0 else 0)
+            else m.open(start, start = resumePage)
         }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
             enabled = m.opening == null, shape = Shape,
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xff326adb), contentColor = Color.White)) {
