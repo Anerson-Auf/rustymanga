@@ -44,6 +44,19 @@ impl Default for Controls {
         }
     }
 }
+impl Controls {
+    // Visibility and the auto-hide timer belong to the reading session.
+    pub(crate) fn reset_chapter(&mut self) {
+        self.previous = None;
+        self.seeking = false;
+        self.scrolled = None;
+        self.prefetch = None;
+        self.next = None;
+        self.menu = false;
+        self.shortcuts = None;
+        self.scroll = 0.;
+    }
+}
 impl Shell {
     pub fn reader_options(&mut self) {
         let stored = self
@@ -100,7 +113,7 @@ impl Shell {
         (self.controls.options.auto_hide || self.controls.hiding)
             && self
                 .tab()
-                .is_some_and(|t| t.reading.is_some() && t.error.is_none() && !t.busy)
+                .is_some_and(|t| t.reading.is_some() && t.error.is_none())
     }
     pub fn conceal(&self) -> bool {
         self.immersive()
@@ -606,7 +619,7 @@ impl Shell {
         }
         let (_, mut r, file) = self.controls.next.take().unwrap();
         r.edition = col;
-        self.clear_page();
+        self.clear_chapter();
         let t = self.tab_mut(self.active.unwrap()).unwrap();
         t.chapter = index;
         t.reading = Some(r);
@@ -928,5 +941,31 @@ impl Shell {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseUpEvent, _, cx| s.finish_seek(e.position.x, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Controls;
+    #[test]
+    fn changing_chapter_clears_transient_controls_but_keeps_visibility() {
+        for (auto, hidden) in [(false, true), (true, true), (false, false), (true, false)] {
+            let mut controls = Controls {
+                hiding: hidden,
+                menu: true,
+                seeking: true,
+                scroll: 120.,
+                previous: Some((3, 0., 0.)),
+                ..Default::default()
+            };
+            controls.options.auto_hide = auto;
+            let last = controls.last;
+            controls.reset_chapter();
+            assert_eq!(controls.hiding, hidden);
+            assert_eq!(controls.options.auto_hide, auto);
+            assert_eq!(controls.last, last);
+            assert!(!controls.menu && !controls.seeking && controls.previous.is_none());
+            assert_eq!(controls.scroll, 0.);
+        }
     }
 }

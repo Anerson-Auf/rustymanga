@@ -739,6 +739,7 @@ impl Shell {
                         start.min(reading.pages.len() - 1)
                     };
                     t.chapter = idx;
+                    let continuing = t.reading.is_some();
                     t.reading = Some(reading);
                     t.private = private;
                     if private
@@ -754,7 +755,11 @@ impl Shell {
                     }
                     if s.active == Some(id) {
                         s.clear_covers();
-                        s.clear_page();
+                        if continuing {
+                            s.clear_chapter();
+                        } else {
+                            s.clear_page();
+                        }
                         s.after_open(cx);
                         s.show_page(cx)
                     }

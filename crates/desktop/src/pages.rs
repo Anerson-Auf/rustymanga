@@ -151,18 +151,14 @@ mod tests {
 
 impl Shell {
     pub fn clear_page(&mut self) {
-        self.cancel_sample();
-        self.controls.previous = None;
-        self.controls.seeking = false;
-        self.controls.scrolled = None;
-        self.controls.prefetch = None;
-        self.controls.next = None;
-        self.controls.menu = false;
-        self.controls.shortcuts = None;
         self.controls.hiding = false;
         self.controls.at_edge = false;
         self.controls.last = Instant::now();
-        self.controls.scroll = 0.;
+        self.clear_chapter();
+    }
+    pub fn clear_chapter(&mut self) {
+        self.cancel_sample();
+        self.controls.reset_chapter();
         self.auto = None;
         self.page_jobs.clear();
         self.originals.clear();

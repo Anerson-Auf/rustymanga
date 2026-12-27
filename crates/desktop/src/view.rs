@@ -981,11 +981,14 @@ impl Shell {
             }
             content = content.child(line)
         }
-        if t.busy {
-            content = content.child(label(tr!(
+        let loading = || {
+            label(tr!(
                 "Finding an available translation…",
                 "Ищем доступный перевод…"
-            )))
+            ))
+        };
+        if t.busy && !overlay {
+            content = content.child(loading())
         }
         if let (Some(r), Some(book)) = (&t.reading, &t.book) {
             let continuous = self.library.continuous;
@@ -1256,6 +1259,18 @@ impl Shell {
                 });
             return content
                 .child(view)
+                .when(overlay && t.busy, |b| {
+                    b.child(
+                        loading()
+                            .absolute()
+                            .bottom_6()
+                            .right_3()
+                            .bg(rgb(PANEL))
+                            .rounded_lg()
+                            .px_3()
+                            .py_1(),
+                    )
+                })
                 .when_some(floating, |b, h| b.child(h))
                 .when(!self.conceal(), |b| {
                     b.child(self.progress(t, r.pages.len(), cx).when(overlay, |p| {
