@@ -104,7 +104,11 @@ impl ImageEngine {
         if priority == Priority::Prefetch {
             return Ok(None);
         }
-        self.convert(file, Some(width), convert).await.map(Some)
+        self.convert(file, move |bytes| {
+            decoder::decode(bytes, Some(width)).map(convert)
+        })
+        .await
+        .map(Some)
     }
 
     pub async fn page_source(
@@ -136,7 +140,19 @@ impl ImageEngine {
         page: PageSource,
         convert: impl FnOnce(RgbaImage) -> T + Send + 'static,
     ) -> Result<T, String> {
-        self.convert(page.file, None, convert).await
+        self.convert(page.file, move |bytes| {
+            decoder::decode(bytes, None).map(convert)
+        })
+        .await
+    }
+
+    pub async fn decode_strips<T: Send + 'static>(
+        &self,
+        page: PageSource,
+        convert: impl FnMut(RgbaImage) -> T + Send + 'static,
+    ) -> Result<Vec<T>, String> {
+        self.convert(page.file, move |bytes| decoder::strips(bytes, convert))
+            .await
     }
 
     async fn fetch(
@@ -207,8 +223,7 @@ impl ImageEngine {
     async fn convert<T: Send + 'static>(
         &self,
         file: FileData,
-        width: Option<u32>,
-        convert: impl FnOnce(RgbaImage) -> T + Send + 'static,
+        convert: impl FnOnce(&[u8]) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         let FileData {
             bytes,
@@ -221,7 +236,7 @@ impl ImageEngine {
         let url = req.url.to_string();
         let result = spawn_blocking(move || {
             let _slot = permit;
-            let result = decoder::decode(&bytes, width).map(convert);
+            let result = convert(&bytes);
             if let Some(d) = disk {
                 if result.is_err() {
                     d.remove(&url, referer)

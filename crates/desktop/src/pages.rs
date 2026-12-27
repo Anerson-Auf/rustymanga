@@ -108,27 +108,6 @@ mod tests {
     }
 }
 
-fn tiles(pixels: image::RgbaImage) -> Vec<Texture> {
-    if pixels.height() <= 3072 {
-        return vec![texture(pixels)];
-    }
-    (0..pixels.height())
-        .step_by(2048)
-        .map(|y| {
-            texture(
-                image::imageops::crop_imm(
-                    &pixels,
-                    0,
-                    y,
-                    pixels.width(),
-                    2048.min(pixels.height() - y),
-                )
-                .to_image(),
-            )
-        })
-        .collect()
-}
-
 impl Shell {
     pub fn clear_page(&mut self) {
         self.cancel_sample();
@@ -275,7 +254,7 @@ impl Shell {
             let rev = self.page_rev;
             let job = self.run(
                 cx,
-                async move { engine.decode_page(file, tiles).await },
+                async move { engine.decode_strips(file, texture).await },
                 move |s, result, cx| {
                     if s.page_rev != rev || s.page_jobs.remove(&i).is_none() {
                         return;
