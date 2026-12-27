@@ -28,6 +28,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import uniffi.rustymanga_mobile.CatalogChoice
 import uniffi.rustymanga_mobile.CatalogTerm
+import uniffi.rustymanga_mobile.Title
 
 private val choiceSaver = listSaver<List<CatalogChoice>, Any>(
     save = { choices -> choices.flatMap { listOf(it.term.name, it.term.tag, it.excluded) } },
@@ -38,14 +39,55 @@ private val choiceSaver = listSaver<List<CatalogChoice>, Any>(
 
 private val Minus = Color(0xffff9c93)
 
+private val orders get() = listOf(tr(R.string.sort_popular), tr(R.string.sort_updated),
+    tr(R.string.sort_rating), tr(R.string.sort_added))
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CatalogOrder(current: Int, shown: Int, searching: Boolean, change: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val labels = orders
+    val focus = LocalFocusManager.current
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(if (searching && shown == 0) tr(R.string.loading) else tr(R.string.shown_count, shown),
+            Modifier.align(Alignment.CenterVertically).padding(end = 8.dp), color = Muted, fontSize = 14.sp)
+        Box {
+            Row(Modifier.clip(Shape).clickable(role = Role.Button) {
+                focus.clearFocus()
+                expanded = true
+            }.semantics { contentDescription = tr(R.string.sort_order) }
+                .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Symbol(Glyph.Sort, Link)
+                Text(labels[current], Modifier.padding(horizontal = 6.dp).weight(1f, fill = false),
+                    fontWeight = FontWeight.SemiBold, color = Link, fontSize = 15.sp)
+                Icon(Icons.Default.ArrowDropDown, null, tint = Link, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded, { expanded = false }, containerColor = Panel, shape = Shape) {
+                labels.forEachIndexed { index, label ->
+                    DropdownMenuItem(text = { Text(label, color = if (index == current) Link else TextMain) },
+                        modifier = Modifier.semantics { selected = index == current },
+                        trailingIcon = { if (index == current) Icon(Icons.Default.Check, null, tint = Link) },
+                        onClick = { expanded = false; change(index) })
+                }
+            }
+        }
+    }
+}
+
 private fun List<CatalogChoice>.cycle(term: CatalogTerm): List<CatalogChoice> {
     val old = firstOrNull { it.term == term } ?: return this + CatalogChoice(term, false)
     return if (old.excluded) this - old else map { if (it == old) it.copy(excluded = true) else it }
 }
 
 @Composable
-fun SelectedTerms(choices: List<CatalogChoice>, remove: (CatalogChoice) -> Unit) {
+internal fun SelectedTerms(choices: List<CatalogChoice>, flexible: Boolean, strict: () -> Unit,
+                           remove: (CatalogChoice) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (flexible) item {
+            InputChip(true, strict, { Text(tr(R.string.flexible_mode)) },
+                trailingIcon = { Icon(Icons.Default.Close, tr(R.string.use_strict), Modifier.size(16.dp)) })
+        }
         items(choices) { choice ->
             val term = choice.term
             val color = if (choice.excluded) Minus else Link
@@ -86,6 +128,7 @@ fun BookTerms(label: String, names: List<String>, choices: List<CatalogChoice>, 
 @Composable
 fun Filters(m: MangaModel, close: () -> Unit) {
     var order by rememberSaveable { mutableIntStateOf(m.sort) }
+    var flexible by rememberSaveable { mutableStateOf(m.flexible) }
     var hideRead by rememberSaveable { mutableStateOf(m.hideRead) }
     var hidden by rememberSaveable { mutableStateOf(m.hidden) }
     var choices by rememberSaveable(stateSaver = choiceSaver) { mutableStateOf(m.choices) }
@@ -113,7 +156,9 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                         }
                     }
                 }
+                if (!typing && m.byline == null) MatchMode(flexible) { flexible = it }
                 if (tab == 2) Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Caption(tr(R.string.sort_order), Modifier.padding(top = 12.dp))
                     orders.forEachIndexed { index, label ->
                         Row(Modifier.fillMaxWidth().selectable(order == index, role = Role.RadioButton) { order = index }
                             .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -128,7 +173,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                     }
                 } else Box(Modifier.weight(1f)) {
                     key(tab) {
-                        TermList(tab == 1, m.catalogTerms, m.loadingTerms, m::loadTerms, choices, typing) {
+                        TermList(tab == 1, m.catalogTerms, m.termSites, m.loadingTerms, m::loadTerms, choices, typing) {
                             choices = choices.cycle(it)
                             focus.clearFocus()
                         }
@@ -137,7 +182,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ order = 0; hidden = emptyList(); choices = emptyList(); hideRead = false }) {
+                    TextButton({ order = 0; flexible = false; hidden = emptyList(); choices = emptyList(); hideRead = false }) {
                         Text(tr(R.string.reset))
                     }
                     Button({
@@ -145,6 +190,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                         m.library.toggle("hideRead", hideRead)
                         m.hidden = hidden
                         m.sort = order
+                        m.flexible = flexible
                         m.choices = choices
                         close()
                         m.search()
@@ -157,10 +203,49 @@ fun Filters(m: MangaModel, close: () -> Unit) {
     }
 }
 
+internal fun catalogSource(site: String) = when (site) {
+    "com-x.life" -> "Com-X"
+    else -> sites.keys.find { it.equals(site, ignoreCase = true) } ?: site
+}
+
+@Composable
+private fun MatchMode(flexible: Boolean, choose: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(false, true).forEach { relaxed ->
+            val selected = flexible == relaxed
+            Row(Modifier.weight(1f).clip(Shape)
+                .border(1.dp, if (selected) Link else Color(0xff393e4a), Shape)
+                .selectable(selected, role = Role.RadioButton) { choose(relaxed) }
+                .heightIn(min = 44.dp).padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                if (selected) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Link)
+                Text(tr(if (relaxed) R.string.flexible_mode else R.string.strict_mode),
+                    Modifier.padding(horizontal = 4.dp), color = if (selected) Link else Muted, fontSize = 14.sp)
+            }
+        }
+    }
+    Caption(tr(if (flexible) R.string.flexible_help else R.string.strict_help),
+        Modifier.padding(top = 6.dp), lines = 5)
+}
+
+@Composable
+internal fun PartialMatch(m: MangaModel, item: Title) {
+    val missing = m.skipped[item.site].orEmpty()
+    if (missing.isEmpty()) return
+    var expanded by remember(item.key) { mutableStateOf(false) }
+    val terms = if (expanded) missing.joinToString(", ") else missing.take(2).joinToString(", ") +
+        if (missing.size > 2) " +${missing.size - 2}" else ""
+    Text(tr(R.string.unchecked_terms, terms), Modifier.clickable { expanded = !expanded }.padding(vertical = 4.dp),
+        color = Color(0xffffc582), fontSize = 12.sp, lineHeight = 16.sp,
+        maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+}
+
 private fun String.searchKey() = lowercase().replace('ё', 'е').filterNot(Char::isWhitespace)
 
 @Composable
-private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, retry: () -> Unit,
+private fun TermList(tags: Boolean, all: List<CatalogTerm>?, sources: Map<CatalogTerm, List<String>>,
+                     loading: Boolean, retry: () -> Unit,
                      choices: List<CatalogChoice>, typing: Boolean, cycle: (CatalogTerm) -> Unit) {
     if (loading || all == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RunningFox() }
@@ -193,7 +278,7 @@ private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, r
         if (filtered.isEmpty()) Caption(tr(R.string.no_results))
         val grid = rememberLazyGridState()
         LaunchedEffect(query) { if (filtered.isNotEmpty()) grid.scrollToItem(0) }
-        LazyVerticalGrid(GridCells.Adaptive(130.dp), state = grid, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        LazyVerticalGrid(GridCells.Adaptive(218.dp), state = grid, horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(filtered, key = { it.name }) { term ->
                 val excluded = selected[term]
@@ -210,8 +295,12 @@ private fun TermList(tags: Boolean, all: List<CatalogTerm>?, loading: Boolean, r
                     .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     TriStateCheckbox(state, null, colors = CheckboxDefaults.colors(checkedColor = color, uncheckedColor = Muted, checkmarkColor = Bg))
-                    Text(term.name, Modifier.padding(start = 7.dp), color = if (excluded == null) TextMain else color,
-                        fontSize = 14.sp, lineHeight = 18.sp)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(term.name, color = if (excluded == null) TextMain else color, fontSize = 15.sp, lineHeight = 19.sp)
+                        val sites = sources[term].orEmpty()
+                        if (sites.isNotEmpty()) Text(sites.joinToString(" · ", transform = ::catalogSource),
+                            fontSize = 12.sp, lineHeight = 16.sp, color = Muted)
+                    }
                 }
             }
         }

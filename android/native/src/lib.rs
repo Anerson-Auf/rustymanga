@@ -20,6 +20,7 @@ use application::{
     catalog::{Facet, FacetFilter, FacetKind, Filters, Query, Sort, kind_label},
     reader::{self, Book, Bookmark, Library},
     storage::Store,
+    timeline,
 };
 use domain::{
     MangaId, MangaKind, SearchResult, SourceId,
@@ -140,6 +141,12 @@ pub struct CatalogTerm {
 }
 
 #[derive(uniffi::Record)]
+pub struct CatalogOption {
+    pub term: CatalogTerm,
+    pub sites: Vec<String>,
+}
+
+#[derive(uniffi::Record)]
 pub struct CatalogChoice {
     pub term: CatalogTerm,
     pub excluded: bool,
@@ -166,6 +173,54 @@ pub struct CatalogFilters {
     pub sort: i32,
     pub hidden: Vec<String>,
     pub choices: Vec<CatalogChoice>,
+}
+
+impl CatalogFilters {
+    fn request(self, text: &str) -> (Query, Filters) {
+        let mut query = Query::parse(text);
+        query.facets = self.choices.into_iter().map(Into::into).collect();
+        let filters = Filters {
+            sort: match self.sort {
+                1 => Sort::Updated,
+                2 => Sort::Rating,
+                3 => Sort::Newest,
+                _ => Sort::Popular,
+            },
+            hidden: self.hidden,
+        };
+        (query, filters)
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CatalogBatch {
+    pub titles: Vec<Title>,
+    pub more: bool,
+    pub skipped: std::collections::HashMap<String, Vec<String>>,
+    pub failed: Vec<String>,
+}
+
+#[derive(uniffi::Object)]
+pub struct CatalogFeed {
+    registry: Arc<SourceRegistry>,
+    feed: tokio::sync::Mutex<timeline::Feed>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl CatalogFeed {
+    pub async fn next(&self) -> CatalogBatch {
+        let batch = self.feed.lock().await.next(6).await;
+        CatalogBatch {
+            titles: batch
+                .results
+                .into_iter()
+                .map(|item| Title::from_item(item, &self.registry))
+                .collect(),
+            more: batch.more,
+            skipped: batch.skipped,
+            failed: batch.failed,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -215,19 +270,36 @@ impl Mobile {
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl Mobile {
-    pub async fn catalog_terms(&self) -> Result<Vec<CatalogTerm>, Failure> {
-        let source = self
-            .registry
-            .get(&SourceId::new("mangalib"))
-            .ok_or(Failure::Unavailable)?;
-        let terms = source.facets().await.map_err(|_| Failure::Network)?;
-        Ok(terms
+    pub async fn catalog_terms(&self) -> Vec<CatalogOption> {
+        timeline::terms(&self.registry)
+            .await
             .into_iter()
-            .map(|facet| CatalogTerm {
-                name: facet.name,
-                tag: facet.kind == FacetKind::Tag,
+            .map(|(facet, sites)| CatalogOption {
+                term: CatalogTerm {
+                    name: facet.name,
+                    tag: facet.kind == FacetKind::Tag,
+                },
+                sites,
             })
-            .collect())
+            .collect()
+    }
+
+    pub async fn catalog_feed(
+        &self,
+        text: String,
+        options: CatalogFilters,
+        flexible: bool,
+    ) -> Arc<CatalogFeed> {
+        let (query, filters) = options.request(&text);
+        Arc::new(CatalogFeed {
+            registry: Arc::clone(&self.registry),
+            feed: tokio::sync::Mutex::new(timeline::Feed::new(
+                &self.registry,
+                query,
+                filters,
+                flexible,
+            )),
+        })
     }
 
     pub async fn search(
@@ -242,18 +314,8 @@ impl Mobile {
             .registry
             .get(&SourceId::new(site))
             .ok_or(Failure::Unavailable)?;
-        let mut query = Query::parse(&text);
+        let (mut query, filters) = options.request(&text);
         query.credit = by.map(Byline::credit).transpose()?;
-        query.facets = options.choices.into_iter().map(Into::into).collect();
-        let filters = Filters {
-            sort: match options.sort {
-                1 => Sort::Updated,
-                2 => Sort::Rating,
-                3 => Sort::Newest,
-                _ => Sort::Popular,
-            },
-            hidden: options.hidden,
-        };
         if !query.supported(source.as_ref(), &filters) {
             return Ok(Results {
                 titles: vec![],

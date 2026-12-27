@@ -1,5 +1,6 @@
 package dev.rustymanga
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -14,17 +15,32 @@ import uniffi.rustymanga_mobile.CatalogTerm
 class CatalogTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    private fun capture(name: String, dialog: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("captures") != "yes") return
+        val node = if (dialog) ui.onNode(isDialog()) else ui.onRoot()
+        val image = node.captureToImage().asAndroidBitmap()
+        ui.activity.cacheDir.resolve("$name.png").outputStream().use {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
     @Test fun combineGenreAndTag() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
         val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
         ui.waitUntil(20000) { m.shelf != null }
         ui.onNodeWithText(tr(R.string.catalog)).performClick()
         ui.onNodeWithContentDescription(tr(R.string.filters)).performClick()
-        ui.waitUntil(25000) { m.catalogTerms != null }
+        ui.onNodeWithText(tr(R.string.strict_mode)).assertIsSelected()
+        ui.onNodeWithText(tr(R.string.flexible_mode)).performClick().assertIsSelected()
+        ui.onNodeWithText(tr(R.string.strict_mode)).performClick().assertIsSelected()
+        ui.waitUntil(30000) { m.catalogTerms != null }
         val genre = CatalogTerm("Боевик", false)
         val tag = CatalogTerm("ГГ имба", true)
         assertTrue(genre in m.catalogTerms.orEmpty())
         assertTrue(tag in m.catalogTerms.orEmpty())
+        assertTrue("mangalib" in m.termSites[genre].orEmpty())
+        assertTrue("mangalib" in m.termSites[tag].orEmpty())
+        capture("catalog-filters", dialog = true)
         val field = ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
         field.performTextInput("боев")
         ui.onNodeWithText(genre.name).performClick().assertIsOn()
@@ -38,8 +54,17 @@ class CatalogTest {
         row.performClick().assertIsOff()
         row.performClick()
         ui.onNodeWithText(tr(R.string.apply_count, 2)).performClick()
-        ui.waitUntil(30000) { !m.searching }
-        assertEquals(listOf(CatalogChoice(genre, false), CatalogChoice(tag, false)), m.choices)
+        ui.waitUntil(70000) { !m.searching }
+        val filters = listOf(CatalogChoice(genre, false), CatalogChoice(tag, false))
+        assertEquals(filters, m.choices)
+        ui.onNodeWithContentDescription(tr(R.string.sort_order)).performClick()
+        ui.onNodeWithText(tr(R.string.sort_updated)).performClick()
+        ui.waitUntil(70000) { !m.searching }
+        assertEquals(1, m.sort)
+        assertEquals(filters, m.choices)
+        ui.onNodeWithText(tr(R.string.sort_updated)).assertIsDisplayed()
+        assertTrue(m.skipped.isEmpty())
+        capture("catalog-strict")
         val first = m.results.first { it.site == "mangalib" }
         ui.runOnIdle { m.book(first) }
         ui.waitUntil(20000) { m.details != null }
@@ -65,5 +90,62 @@ class CatalogTest {
         ui.onNodeWithText(tr(R.string.reset)).performClick()
         ui.onNodeWithText(tr(R.string.apply)).performClick()
         assertTrue(m.choices.isEmpty())
+        assertEquals(0, m.sort)
+        assertFalse(m.flexible)
+    }
+
+    @Test fun flexibleResultsContinueAcrossPages() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(20000) { m.shelf != null }
+        val missing = "test-unsupported-condition"
+        ui.runOnIdle {
+            m.navigate(Section.Browse)
+            m.sort = 1
+            m.flexible = true
+            m.choices = listOf(CatalogChoice(CatalogTerm("Боевик", false), false),
+                CatalogChoice(CatalogTerm(missing, true), false))
+            m.search()
+        }
+        ui.waitUntil(70000) { !m.searching }
+        val first = m.results
+        assertTrue(first.isNotEmpty())
+        assertTrue(first.all { missing in m.skipped[it.site].orEmpty() })
+        ui.onAllNodesWithText(tr(R.string.unchecked_terms, missing)).onFirst().assertExists()
+        assertTrue(m.more)
+        ui.runOnIdle { m.search(true) }
+        ui.waitUntil(70000) { !m.searching }
+        assertEquals(first, m.results.take(first.size))
+        assertTrue(m.results.size > first.size)
+        assertEquals(m.results.size, m.results.distinctBy { it.key }.size)
+        ui.onNodeWithContentDescription(tr(R.string.use_strict)).performClick()
+        ui.runOnIdle {
+            assertFalse(m.flexible)
+            assertEquals(1, m.sort)
+            assertEquals(2, m.choices.size)
+        }
+    }
+
+    @Test fun updatedAcrossSites() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("catalog") == "yes")
+        val m = ui.runOnIdle { ViewModelProvider(ui.activity)[MangaModel::class.java] }
+        ui.waitUntil(35000) { m.shelf != null && !m.searching && (m.results.isNotEmpty() || m.catalogError) }
+        ui.runOnIdle {
+            m.navigate(Section.Browse)
+            m.sort = 1
+            m.flexible = true
+            m.choices = listOf(CatalogTerm("Боевик", false), CatalogTerm("Экшен", false),
+                CatalogTerm("ГГ имба", true)).map { CatalogChoice(it, false) }
+            m.search()
+        }
+        ui.waitUntil(75000) { !m.searching }
+        val sites = m.results.map { it.site }
+        val failures = m.failedSites.associateWith { m.status(it) }
+        android.util.Log.i("CatalogTest", "Updated sources: $sites, skipped: ${m.skipped}, failed: $failures")
+        assertTrue(sites.toString(), sites.containsAll(listOf("mangalib", "remanga")))
+        assertEquals(m.results.first(), mergeTitles(m.results).first().first())
+        ui.onNodeWithText(tr(R.string.sort_updated)).assertIsDisplayed()
+        ui.onAllNodesWithText(catalogSource(sites.first()), substring = true).onFirst().assertIsDisplayed()
+        capture("catalog-mixed")
     }
 }

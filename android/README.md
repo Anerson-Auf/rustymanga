@@ -17,9 +17,11 @@ Choose **Settings → Reading gestures** to turn pages with the edges, tap anywh
 Under **Settings → Default reading mode**, choose **Auto**, **Pages** or **Scroll**. Auto scrolls through manhwa and shows other titles one page at a time. A title’s own reader setting takes priority. Choose **Use default mode** on its **Reader** tab to follow the app setting again.
 
 - **Home** shows recently read titles. Swipe between them, tap the cover for details or tap **Continue** to return to the saved page.
-- **Catalog** searches across sites. In **Filters**, tap a genre or tag once to include it, twice to exclude it and a third time to clear it.
+- **Catalog** shows the current sort order above the results. Choose **Last updated** for recent chapters or **Date added** for new titles. Changing the order keeps your filters.
 - **Library** contains history, favorites, bookmarks, downloads and collections. Open a title and tap **Add to library** or its reading status to edit collections, labels, rating, notes and reading options.
 - **New** lists updates to titles you follow.
+
+In **Filters**, the sites under each genre and tag support that condition. Tap once to include it, twice to exclude it and a third time to clear it. **Strict** requires every condition. **Flexible** matches any supported genre and all supported tags. Exclusions still apply. A note on a result lists any conditions its site could not check.
 
 Tap the number of translations next to a chapter to pick a team. Tap either edge of a page to turn it, the center to show controls, or pinch to zoom. Drag the slider for a preview and release to jump. After a jump of three or more pages, use **Go back** to return to your previous position.
 
@@ -63,7 +65,7 @@ Use a test device for these optional instrumentation arguments. Opening chapters
 | `fixtureLibrary=yes` | Offline scrolling, page jumps, volume buttons and panels on an emulator |
 | `download=yes` | Public chapter download and file validation on an emulator |
 | `live=yes` | Contributor search, reading and bookmarks |
-| `catalog=yes` | Genre and tag filters and returning from similar titles |
+| `catalog=yes` | Catalog sorting, strict and flexible filters, pagination and returning from similar titles |
 | `remote=yes` | ReManga search, covers and the public site |
 | `arrows=yes` | Chapter navigation in both reading modes |
 | `account=guest` | Sign-in prompt for a restricted MangaBuff chapter |

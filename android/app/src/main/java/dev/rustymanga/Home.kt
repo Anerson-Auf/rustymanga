@@ -119,8 +119,11 @@ fun Home(m: MangaModel) {
                     }
                 }
                 item(span = full) { SearchBox(m) { filters = true } }
-                if (m.choices.isNotEmpty()) item(span = full) {
-                    SelectedTerms(m.choices) { choice ->
+                if (m.choices.isNotEmpty() || (m.flexible && m.byline == null)) item(span = full) {
+                    SelectedTerms(m.choices, m.flexible && m.byline == null, {
+                        m.flexible = false
+                        m.search()
+                    }) { choice ->
                         m.choices = m.choices - choice
                         m.search()
                     }
@@ -144,17 +147,35 @@ fun Home(m: MangaModel) {
                     }
                 }
                 item(span = full) {
-                    Heading(if (m.query.isBlank() && by == null && m.choices.isEmpty()) orders[m.sort] else tr(R.string.results))
+                    CatalogOrder(m.sort, merged.size, m.searching) { order ->
+                        if (m.sort != order) {
+                            m.sort = order
+                            m.search()
+                        }
+                    }
+                }
+                if (m.failedSites.isNotEmpty() && merged.isNotEmpty()) item(span = full) {
+                    Caption(tr(R.string.missing_sources, m.failedSites.joinToString(", ", transform = ::catalogSource)), lines = 3)
                 }
                 items(merged, key = { it.first().key }) { group ->
-                    val item = group.firstOrNull { lib.work(it.key)?.title?.key == it.key && !it.cover.isNullOrBlank() }
-                        ?: group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
+                    val ordered = by == null && (m.sort == 1 || m.choices.isNotEmpty())
+                    val item = if (ordered) group.first() else
+                        group.firstOrNull { lib.work(it.key)?.title?.key == it.key && !it.cover.isNullOrBlank() }
+                            ?: group.firstOrNull { !it.cover.isNullOrBlank() } ?: group.first()
                     Column {
                         Tile(item) { m.book(item) }
-                        if (m.similar != null && m.choices.any { !it.excluded }) {
+                        if (ordered) {
+                            val source = catalogSource(item.site)
+                            if (group.size == 1) Caption(source)
+                            else Text("$source  +${group.size - 1}  ›",
+                                Modifier.clickable(onClickLabel = tr(R.string.sources)) { matches = group }.padding(vertical = 4.dp),
+                                color = Link, fontSize = 13.sp, lineHeight = 17.sp)
+                        }
+                        PartialMatch(m, item)
+                        if (m.similar != null && !m.flexible && m.choices.any { !it.excluded }) {
                             Caption(m.choices.filterNot { it.excluded }.joinToString(" · ", limit = 2) { it.term.name }, lines = 2)
                         }
-                        if (group.size > 1) Caption(tr(R.string.sources_count, group.size), Modifier.clickable { matches = group }.padding(vertical = 4.dp))
+                        if (!ordered && group.size > 1) Caption(tr(R.string.sources_count, group.size), Modifier.clickable { matches = group }.padding(vertical = 4.dp))
                     }
                 }
                 item(span = full) {
@@ -276,7 +297,8 @@ fun Home(m: MangaModel) {
                         .padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(entry, Modifier.size(44.dp,60.dp))
                         Column(Modifier.padding(start = 9.dp)) {
-                            Text(entry.site, color = Link)
+                            Text(catalogSource(entry.site), color = Link)
+                            PartialMatch(m, entry)
                             Caption(entry.name,lines = 2)
                         }
                     }
@@ -346,7 +368,7 @@ private fun SearchBox(m: MangaModel, filters: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Box(Modifier.background(Panel, Shape)) {
             Tool(tr(R.string.filters), { focus.clearFocus(); filters() }) {
-                val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead
+                val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead || m.flexible
                 Symbol(Glyph.Filter, if (active) Link else TextMain)
             }
         }
@@ -354,5 +376,3 @@ private fun SearchBox(m: MangaModel, filters: () -> Unit) {
 }
 
 val Byline.roleLabel get() = creditLabel(role)
-
-internal val orders get() = listOf(tr(R.string.popular), tr(R.string.updates), tr(R.string.top_rated), tr(R.string.new_releases))
