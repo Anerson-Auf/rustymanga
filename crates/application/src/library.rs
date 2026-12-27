@@ -350,6 +350,7 @@ impl Library {
             .find(&item.id)
             .map(|b| (b.volume.clone(), b.number.clone()));
         let mut present = vec![];
+        let mut closed = HashSet::new();
         let mut unread = 0;
         let mut past = mark.is_none();
         for c in &book.chapters {
@@ -358,6 +359,8 @@ impl Library {
                 if past {
                     unread += 1;
                 }
+            } else {
+                closed.insert(chapter_key(c.volume.as_deref(), &c.number));
             }
             if mark
                 .as_ref()
@@ -370,10 +373,17 @@ impl Library {
         if book.chapters.is_empty() {
             return 0;
         }
-        if book.unavailable.is_empty() || unread > w.unread {
+        let initial = !w.checked && w.known.is_empty();
+        // An unrelated catalogue failing its title search should not preserve stale
+        // unread badges. A missing linked edition could still have a free version.
+        let complete = !w.ids().any(|id| book.unavailable.contains(&id.source));
+        if complete || unread > w.unread {
             w.unread = unread;
         }
-        let initial = !w.checked && w.known.is_empty();
+        if complete && !closed.is_empty() {
+            w.fresh.retain(|key| !closed.contains(key));
+            w.known.retain(|key| !closed.contains(key));
+        }
         w.checked = true;
         let known: HashSet<_> = w.known.iter().collect();
         let added: Vec<_> = present.into_iter().filter(|n| !known.contains(n)).collect();

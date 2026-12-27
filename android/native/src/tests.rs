@@ -60,12 +60,15 @@ fn shelf_survives_restart_and_pins_keep_their_edition() {
             Translation {
                 team: None,
                 external_id: "1".into(),
-                locked: true,
+                access: domain::Access::Closed {
+                    paid: true,
+                    opens_at: None,
+                },
             },
             Translation {
                 team: Some("Север".into()),
                 external_id: "7".into(),
-                locked: false,
+                access: domain::Access::Open,
             },
         ],
     };

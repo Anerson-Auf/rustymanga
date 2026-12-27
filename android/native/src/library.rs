@@ -197,7 +197,7 @@ impl Mobile {
                 let translation = domain::Translation {
                     team: row.team,
                     external_id: String::new(),
-                    locked: false,
+                    access: domain::Access::Open,
                 };
                 let chapter = Arc::new(domain::Chapter {
                     manga_id: MangaId {

@@ -444,7 +444,14 @@ impl WebSource {
                     translations: vec![Translation {
                         external_id: team.clone().unwrap_or_default(),
                         team,
-                        locked,
+                        access: if locked {
+                            domain::Access::Closed {
+                                paid: false,
+                                opens_at: None,
+                            }
+                        } else {
+                            domain::Access::Open
+                        },
                     }],
                 })
             }
@@ -875,7 +882,7 @@ impl MangaSource for WebSource {
         Ok(chapters)
     }
     async fn get_pages(&self, ch: &Chapter, tr: &Translation) -> SourceResult<Vec<ChapterPage>> {
-        if tr.locked {
+        if tr.access.locked() {
             return Err("Закрытая глава".into());
         }
         self.pages(&self.get(self.url(&ch.external_id)?).await?)
@@ -1089,7 +1096,7 @@ mod live_catalog {
         let chapters = src.get_chapters(&hit.id.external_id).await?;
         let chapter = chapters
             .iter()
-            .find(|c| !c.translations[0].locked)
+            .find(|c| !c.translations[0].access.locked())
             .ok_or("Нет глав")?;
         assert!(
             !src.get_pages(chapter, &chapter.translations[0])

@@ -631,7 +631,7 @@ mod tests {
             }),
             translation: Translation {
                 team: None,
-                locked: false,
+                access: domain::Access::Open,
                 external_id: String::new(),
             },
         })

@@ -190,7 +190,7 @@ impl Shell {
                     let choices = &book.chapters[i].editions;
                     let logins = choices
                         .iter()
-                        .filter(|v| t.denied.is_some() || v.translation.locked)
+                        .filter(|v| t.denied.is_some() || v.translation.access.locked())
                         .count();
                     Some((52. + choices.len() as f32 * 62. + logins as f32 * 36.).min(460.))
                 })
@@ -256,7 +256,7 @@ impl Shell {
                 let mut sites = std::collections::HashSet::new();
                 for (j, version) in entry.editions.iter().enumerate() {
                     let site = version.chapter.manga_id.source.clone();
-                    let locked = version.translation.locked;
+                    let locked = version.translation.access.locked();
                     let chosen = t.preferred.as_ref() == Some(&version.identity());
                     let name = version.team_label().unwrap_or_else(|| {
                         if version.translation.external_id.is_empty() {

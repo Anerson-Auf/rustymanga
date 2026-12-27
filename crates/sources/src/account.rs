@@ -267,7 +267,10 @@ mod tests {
             }),
             translation: Translation {
                 team: None,
-                locked: true,
+                access: domain::Access::Closed {
+                    paid: true,
+                    opens_at: None,
+                },
                 external_id: "9".into(),
             },
         })

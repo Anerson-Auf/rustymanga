@@ -59,7 +59,7 @@ impl Shell {
                 translations: vec![Translation {
                     team: None,
                     external_id: "".into(),
-                    locked: false,
+                    access: domain::Access::Open,
                 }],
             }]),
             ..Default::default()

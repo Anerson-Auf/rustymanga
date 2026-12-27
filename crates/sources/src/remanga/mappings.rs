@@ -107,7 +107,14 @@ impl ReMangaChapter {
                     .into_iter()
                     .map(|p| p.name)
                     .reduce(|a, b| format!("{a}, {b}")),
-                locked: self.is_paid && !self.is_bought,
+                access: if self.is_paid && !self.is_bought {
+                    domain::Access::Closed {
+                        paid: true,
+                        opens_at: None,
+                    }
+                } else {
+                    domain::Access::Open
+                },
             }],
         }
     }

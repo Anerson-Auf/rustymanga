@@ -38,7 +38,26 @@ impl From<MangaLibBranch> for Translation {
                 .into_iter()
                 .map(|t| t.name)
                 .reduce(|a, b| format!("{a}, {b}")),
-            locked: false,
+            access: match value.restricted_view {
+                Some(view) if view.is_open == Some(true) => domain::Access::Open,
+                Some(view)
+                    if view.is_open == Some(false)
+                        || value.expired_type.unwrap_or_default() != 0 =>
+                {
+                    // Early access chapters carry type 1, but their price is null in the list.
+                    let paid = value.expired_type == Some(1)
+                        || view
+                            .price
+                            .as_ref()
+                            .and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
+                            .is_some_and(|price| price > 0.);
+                    domain::Access::Closed {
+                        paid,
+                        opens_at: view.expired_at.as_deref().and_then(crate::dates::timestamp),
+                    }
+                }
+                _ => domain::Access::Open,
+            },
         }
     }
 }

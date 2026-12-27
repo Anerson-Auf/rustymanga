@@ -522,7 +522,7 @@ impl Shell {
                         let anchor = ch
                             .editions
                             .first()
-                            .filter(|e| count > 1 || failed || e.translation.locked)
+                            .filter(|e| count > 1 || failed || e.translation.access.locked())
                             .cloned();
                         let note = if count > 1 {
                             quantity(
@@ -542,7 +542,7 @@ impl Shell {
                             .choices()
                             .map(|(_, v)| v)
                             .find(|e| preferred.as_ref().is_some_and(|p| e.identity() == *p))
-                            .or_else(|| ch.editions.iter().find(|e| !e.translation.locked))
+                            .or_else(|| ch.editions.iter().find(|e| !e.translation.access.locked()))
                             .or_else(|| ch.editions.first())
                             .and_then(|e| sources::AccountChapter::new(e.clone()));
                         row()
@@ -803,13 +803,13 @@ impl Shell {
                     .flex_shrink_0(),
                 );
             for (i, version) in book.chapters[n].choices() {
-                let use_profile = version.translation.locked
+                let use_profile = version.translation.access.locked()
                     || original.chapters[*failed].editions.iter().any(|v| {
                         v.chapter.manga_id == version.chapter.manga_id
                             && v.chapter.external_id == version.chapter.external_id
                             && v.translation.external_id == version.translation.external_id
                     });
-                let name = if version.translation.locked {
+                let name = if version.translation.access.locked() {
                     format_ui!("{} · paid", "{} · платно", version.label())
                 } else {
                     version.label()

@@ -4,7 +4,7 @@ pub mod page;
 pub mod search;
 pub mod source;
 
-pub use chapter::{Chapter, Translation};
+pub use chapter::{Access, Chapter, Translation};
 pub use manga::{Genre, MangaInfo, MangaKind, Tag};
 pub use page::*;
 pub use search::{SearchPage, SearchResult};

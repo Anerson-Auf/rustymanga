@@ -424,6 +424,9 @@ impl MangaSource for MangaLibSource {
         chapter: &Chapter,
         translation: &Translation,
     ) -> SourceResult<Vec<ChapterPage>> {
+        if translation.access.locked() {
+            return Err("Доступ к переводу ограничен".into());
+        }
         let content = self.fetch_chapter_content(chapter, translation).await?;
 
         if !translation.external_id.is_empty()

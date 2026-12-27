@@ -495,7 +495,7 @@ impl Shell {
         if let (Some(book), Some(reading)) = (&t.book, &t.reading) {
             for (i, version) in book.chapters[t.chapter].choices() {
                 let index = t.chapter;
-                let locked = version.translation.locked;
+                let locked = version.translation.access.locked();
                 let text = format!(
                     "{}{}",
                     version.label(),

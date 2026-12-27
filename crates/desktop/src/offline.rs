@@ -288,7 +288,7 @@ impl Shell {
                         number,
                         translations: vec![Translation {
                             team: Some(tr!("On disk", "На диске").to_string()),
-                            locked: false,
+                            access: domain::Access::Open,
                             external_id: String::new(),
                         }],
                     }]),

@@ -97,7 +97,7 @@ impl Book {
             summary.first.get_or_insert(&row.number);
             summary.last = Some(&row.number);
             summary.total += 1;
-            if versions.any(|e| !e.translation.locked) {
+            if versions.any(|e| !e.translation.access.locked()) {
                 summary.available += 1;
             }
         }
@@ -216,10 +216,12 @@ fn counts(chapters: &[Entry]) -> Vec<(SourceId, usize)> {
     let mut counts: Vec<(SourceId, usize)> = Vec::new();
     for entry in chapters {
         for (i, edition) in entry.choices() {
+            if edition.translation.access.locked() {
+                continue;
+            }
             let id = &edition.chapter.manga_id.source;
             if entry.editions[..i].iter().any(|other| {
-                &other.chapter.manga_id.source == id
-                    && (!other.translation.locked || edition.translation.locked)
+                &other.chapter.manga_id.source == id && !other.translation.access.locked()
             }) {
                 continue;
             }
@@ -286,19 +288,28 @@ pub struct Entry {
     pub editions: Vec<Edition>,
 }
 impl Entry {
+    pub fn next_opening(&self) -> Option<i64> {
+        if self.accessible() {
+            return None;
+        }
+        self.editions
+            .iter()
+            .filter_map(|v| v.translation.access.opens_at())
+            .min()
+    }
     pub fn choices(&self) -> impl Iterator<Item = (usize, &Edition)> {
         let only_locked = !self.accessible();
         self.editions
             .iter()
             .enumerate()
-            .filter(move |(_, e)| only_locked || !e.translation.locked)
+            .filter(move |(_, e)| only_locked || !e.translation.access.locked())
     }
     pub fn accessible(&self) -> bool {
-        self.editions.iter().any(|e| !e.translation.locked)
+        self.editions.iter().any(|e| !e.translation.access.locked())
     }
     pub fn order(&self, preferred: Option<&Preference>) -> Vec<usize> {
         let mut candidates: Vec<_> = (0..self.editions.len())
-            .filter(|&i| !self.editions[i].translation.locked)
+            .filter(|&i| !self.editions[i].translation.access.locked())
             .collect();
         if let Some(p) = preferred {
             candidates.sort_by_key(|&i| {
@@ -331,7 +342,7 @@ impl Entry {
         let mut candidates = self.order(preferred);
         candidates.extend(
             self.choices()
-                .filter_map(|(i, e)| e.translation.locked.then_some(i)),
+                .filter_map(|(i, e)| e.translation.access.locked().then_some(i)),
         );
         candidates.retain(|&i| accounts.contains(&self.editions[i].chapter.manga_id.source));
         candidates
@@ -465,7 +476,7 @@ pub async fn resolve(
         let Some(e) = entry.editions.get(i) else {
             continue;
         };
-        if e.translation.locked {
+        if e.translation.access.locked() {
             continue;
         }
         let Some(source) = sources.get(&e.chapter.manga_id.source) else {
@@ -620,7 +631,14 @@ mod tests {
             translations: vec![Translation {
                 team: Some(source.into()),
                 external_id: "1".into(),
-                locked,
+                access: if locked {
+                    domain::Access::Closed {
+                        paid: false,
+                        opens_at: None,
+                    }
+                } else {
+                    domain::Access::Open
+                },
             }],
         }
     }
@@ -670,7 +688,7 @@ mod tests {
         ch.translations.push(Translation {
             team: None,
             external_id: "2".into(),
-            locked: false,
+            access: domain::Access::Open,
         });
         let entries = merge(vec![
             ch,
@@ -752,6 +770,67 @@ mod tests {
             entries[2].order(Some(&entries[2].editions[1].identity())),
             [1, 0]
         );
+    }
+    #[test]
+    fn restrictions_reconcile_old_badges_and_notify_only_on_open() {
+        let mut chapters = (1..=21)
+            .map(|i| row("mangalib", &i.to_string(), "1", false))
+            .collect::<Vec<_>>();
+        let mut state = Library::default();
+        let mark = Bookmark {
+            id: chapters[0].manga_id.clone(),
+            title: "Hero".into(),
+            number: "14".into(),
+            volume: None,
+            page: 0,
+            preferred: None,
+            cover: None,
+            kind: None,
+            favorite: false,
+        };
+        let item = mark.item();
+        state.record(mark);
+        state.work_mut(&item).watch = true;
+        let mut book = Book {
+            chapters: merge(chapters.clone()),
+            ..Default::default()
+        };
+        state.track(&item, &book);
+        assert_eq!(state.work(&item.id).unwrap().unread, 7);
+        state.work_mut(&item).fresh = vec!["15".into(), "21".into()];
+        for c in chapters.iter_mut().skip(14) {
+            c.translations[0].access = Access::Closed {
+                paid: true,
+                opens_at: Some(200),
+            };
+            c.translations.push(Translation {
+                team: Some("other".into()),
+                external_id: "2".into(),
+                access: Access::Closed {
+                    paid: true,
+                    opens_at: Some(100),
+                },
+            });
+        }
+        book.chapters = merge(chapters.clone());
+        book.unavailable.push(SourceId::new("unrelated"));
+        assert_eq!(state.track(&item, &book), 0);
+        let work = state.work(&item.id).unwrap();
+        assert_eq!(work.unread, 0);
+        assert!(work.fresh.is_empty());
+        assert_eq!(work.known.len(), 14);
+        assert_eq!(counts(&book.chapters), [(SourceId::new("mangalib"), 14)]);
+        assert_eq!(book.chapters[14].next_opening(), Some(100));
+        assert_eq!(book.chapters[14].choices().count(), 2);
+        chapters[14].translations[1].access = Access::Open;
+        book.chapters = merge(chapters);
+        assert_eq!(book.chapters[14].next_opening(), None);
+        assert_eq!(book.chapters[14].order(None), [1]);
+        assert_eq!(state.track(&item, &book), 1);
+        assert_eq!(state.track(&item, &book), 0);
+        let work = state.work(&item.id).unwrap();
+        assert_eq!(work.unread, 1);
+        assert_eq!(work.fresh, ["15"]);
     }
     #[test]
     fn subscriptions_skip_paid_until_free_and_never_duplicate_on_retry() {

@@ -412,6 +412,8 @@ pub struct Choice {
     pub site: String,
     pub label: String,
     pub locked: bool,
+    pub paid: bool,
+    pub opens_at: Option<i64>,
     pub link: Option<String>,
 }
 #[derive(uniffi::Record)]
@@ -472,7 +474,9 @@ impl Volume {
                         index: j as i32,
                         site: v.chapter.manga_id.source.as_str().into(),
                         label: v.label(),
-                        locked: v.translation.locked,
+                        locked: v.translation.access.locked(),
+                        paid: v.translation.access.paid(),
+                        opens_at: v.translation.access.opens_at(),
                         link: sources::AccountChapter::new(v.clone()).map(|a| a.page.to_string()),
                     })
                     .collect(),

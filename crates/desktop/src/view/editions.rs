@@ -352,7 +352,7 @@ impl Shell {
                     if !ids.contains(mid) {
                         ids.push(mid.clone());
                     }
-                    if !e.translation.locked
+                    if !e.translation.access.locked()
                         && e.translation
                             .team
                             .as_ref()

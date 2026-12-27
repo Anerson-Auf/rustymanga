@@ -36,7 +36,7 @@ async fn get_chapter_pages_success() {
 
     let translation = Translation {
         team: None,
-        locked: false,
+        access: domain::Access::Open,
         external_id: "4667".into(),
     };
 
@@ -51,7 +51,7 @@ async fn get_chapter_pages_success() {
         title: None,
         translations: vec![Translation {
             team: None,
-            locked: false,
+            access: domain::Access::Open,
             external_id: "4667".into(),
         }],
     };
@@ -231,4 +231,31 @@ async fn typed_filters_match_title_metadata() -> SourceResult<()> {
         assert!(info.tags.iter().any(|t| t.name == name));
     }
     Ok(())
+}
+
+#[test]
+fn restrictions_are_per_branch_and_open_access_wins() {
+    use domain::{Access, Translation};
+    fn access(json: &str) -> Access {
+        let branch: super::dto::MangaLibBranch = serde_json::from_str(json).unwrap();
+        Translation::from(branch).access
+    }
+    assert_eq!(access(r#"{"expired_type":0}"#), Access::Open);
+    assert_eq!(
+        access(r#"{"expired_type":1,"restricted_view":{"is_open":true,"price":15}}"#),
+        Access::Open
+    );
+    let access15 = access(
+        r#"{"expired_type":1,"restricted_view":{"is_open":false,"expired_at":"2026-12-31T21:00:00Z","price":null}}"#,
+    );
+    assert!(access15.locked() && access15.paid());
+    assert_eq!(access15.opens_at(), Some(1798750800));
+    assert_eq!(
+        access(r#"{"restricted_view":{"is_open":false,"expired_at":"bad date"}}"#),
+        Access::Closed {
+            paid: false,
+            opens_at: None
+        }
+    );
+    assert!(access(r#"{"restricted_view":{"is_open":false,"price":20}}"#).paid());
 }

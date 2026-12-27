@@ -6,7 +6,16 @@ pub(super) struct ApiResponse<T> {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct RestrictedView {
+    pub is_open: Option<bool>,
+    pub expired_at: Option<String>,
+    pub price: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct MangaLibBranch {
+    pub expired_type: Option<u32>,
+    pub restricted_view: Option<RestrictedView>,
     pub branch_id: Option<u64>,
     #[serde(default)]
     pub teams: Vec<MangaLibTag>,
