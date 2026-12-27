@@ -19,6 +19,7 @@ mod actions;
 mod browse;
 #[cfg(windows)]
 mod browser;
+mod cli;
 mod connection;
 mod feed;
 mod grid;
@@ -179,6 +180,10 @@ struct Shell {
     last_turn: std::time::Instant,
 }
 fn main() {
+    if let Some(message) = cli::info(std::env::args_os().nth(1).as_deref(), updates::CURRENT) {
+        println!("{message}");
+        return;
+    }
     let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
