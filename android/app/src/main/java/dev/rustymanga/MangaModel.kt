@@ -116,6 +116,19 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    internal val interests = InterestState()
+
+    fun rate(score: Int?) {
+        val item = title ?: return
+        val info = details
+        write { core.rate(item, score, info?.genres.orEmpty(), info?.tags.orEmpty()) }
+    }
+
+    fun fillRatingTerms(item: Title, info: Details) {
+        if (info.genres.isEmpty() && info.tags.isEmpty()) return
+        write { core.fillRatingTerms(item, info.genres, info.tags) }
+    }
+
     fun edit(edit: WorkEdit, settings: Options) {
         val item = title ?: return
         val key = workKey
@@ -364,7 +377,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 shelf = withContext(Dispatchers.IO) {
-                    val current = core.shelf()
+                    val current = library.migrateStars(core)
                     val missing = current.works.filter { it.title.cover.isNullOrBlank() }.map { it.title.key }.toSet()
                     if (missing.isEmpty()) current else {
                         val known = (library.known().map { it.first } + current.history.map { it.title } + mangaApp.vault.list().map { it.title })
@@ -472,7 +485,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             }
             if (!append && options.sort == 0 && credit == null && options.choices.isEmpty() && term.isNotBlank() && '#' !in term) {
                 results = withContext(Dispatchers.Default) {
-                    (library.known().map { it.first } + shelf!!.works.map { it.title }).distinctBy { it.key }
+                    (library.known().map { it.first } + shelf!!.works.filterNot { it.ratingOnly }.map { it.title }).distinctBy { it.key }
                         .filter { it.kind !in filter && it.names().any { name -> name.contains(term, true) } }
                 }
             }
@@ -564,7 +577,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 show(final)
                 lengths = lengths + (item.key to final.rows.count { it.available })
                 measured = measured + item.key
-                work?.let { current ->
+                work?.takeUnless { it.ratingOnly }?.let { current ->
                     write {
                         library.clearLocked(current, final.rows, final.failed)
                         core.inspectBook(volume, emptyList())

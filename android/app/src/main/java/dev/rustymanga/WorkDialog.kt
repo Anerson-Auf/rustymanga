@@ -37,6 +37,8 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
     var reading by remember { mutableStateOf(reader) }
     val w = m.work
     var edit by remember { mutableStateOf(w.edit()) }
+    val initialScore = remember { w?.score }
+    var score by remember { mutableStateOf(initialScore) }
     var opt by remember { mutableStateOf(m.options) }
     var folders by remember { mutableStateOf(edit.folders.joinToString()) }
     var tags by remember { mutableStateOf(opt.tags.joinToString()) }
@@ -64,11 +66,7 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
                 }
             }
             OutlinedTextField(tags, { tags = it.take(500) }, label = { Text(tr(R.string.labels_comma_separated)) }, maxLines = 3)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                for (i in 1..5) IconButton({ opt = opt.copy(stars = if (opt.stars == i) 0 else i) }, Modifier.size(42.dp)) {
-                    Icon(Icons.Default.Star, tr(R.string.star_rating, i), tint = if (i <= opt.stars) Link else Muted.copy(alpha = .46f))
-                }
-            }
+            ScoreButton(score) { score = it }
             OutlinedTextField(opt.note, { opt = opt.copy(note = it.take(4000)) }, label = { Text(tr(R.string.private_note)) }, maxLines = 6)
         } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Caption(tr(R.string.for_this_title))
@@ -86,7 +84,10 @@ fun WorkDialog(m: MangaModel, reader: Boolean = false, close: () -> Unit) {
         }
     }, confirmButton = { TextButton({
         if (edit.watch && w?.watch != true) request()
-        m.edit(edit.copy(folders = folders.tags()), opt.copy(tags = tags.tags()))
+        val changes = edit.copy(folders = folders.tags())
+        val settings = opt.copy(tags = tags.tags())
+        if (score == initialScore || changes != w.edit() || settings != m.options) m.edit(changes, settings)
+        if (score != initialScore) m.rate(score)
         close()
     }) { Text(tr(R.string.save)) } }, dismissButton = { TextButton(close) { Text(tr(R.string.cancel)) } })
 }
