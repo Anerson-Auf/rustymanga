@@ -58,3 +58,5 @@ cargo run --locked -p rustymanga -j 2
 **Android.** [Set up the SDK and NDK and build the APK](android/README.md#build-on-windows).
 
 </details>
+
+RustyManga source code is available under the [MIT license](LICENSE). Third-party libraries, artwork and content from external catalogs remain subject to their own terms.

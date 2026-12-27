@@ -52,3 +52,5 @@ cargo run --locked -p rustymanga -j 2
 **Android.** [Как настроить SDK и NDK для сборки APK](android/README.ru.md#сборка-на-windows).
 
 </details>
+
+Исходный код RustyManga доступен по [лицензии MIT](LICENSE). На сторонние библиотеки, иллюстрации и материалы каталогов распространяются условия их правообладателей.

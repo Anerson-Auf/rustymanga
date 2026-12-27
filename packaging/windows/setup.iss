@@ -28,6 +28,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 [Files]
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Binary}"; DestDir: "{app}"; DestName: "rustymanga.exe"; Flags: ignoreversion
 Source: "update-key.der"; DestDir: "{app}"; Flags: ignoreversion
 Source: "browser-host.json"; DestDir: "{app}"; Flags: ignoreversion
