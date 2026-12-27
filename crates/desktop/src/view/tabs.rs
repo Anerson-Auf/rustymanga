@@ -118,6 +118,8 @@ impl Shell {
                 discovering: false,
                 info: None,
                 all_credits: false,
+                show_closed: false,
+                open_rows: None,
                 archive: None,
                 chapter: 0,
                 reading: None,
@@ -266,15 +268,18 @@ impl Shell {
                         }
                     });
                     let edition = version.clone();
-                    let caption = format!(
-                        "{}{}",
-                        source(&site),
-                        if locked {
-                            tr!(" · paid", " · платно")
-                        } else {
-                            ""
-                        }
-                    );
+                    let caption = if locked {
+                        format!(
+                            "{} · {}",
+                            source(&site),
+                            restriction(
+                                version.translation.access.paid(),
+                                version.translation.access.opens_at()
+                            )
+                        )
+                    } else {
+                        source(&site)
+                    };
                     let tip = format!("{name} · {caption}");
                     panel = panel.child(
                         col()

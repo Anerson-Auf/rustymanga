@@ -226,7 +226,8 @@ impl Shell {
                     t.page = 0;
                     t.y = 0.;
                     t.x = 0.;
-                    t.scroll.scroll_to_item(row, ScrollStrategy::Center);
+                    t.scroll
+                        .scroll_to_item(t.row_position(row), ScrollStrategy::Center);
                     self.activate(id, cx);
                     return 1;
                 }

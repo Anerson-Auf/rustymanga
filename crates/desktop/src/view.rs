@@ -16,6 +16,32 @@ const RAISED: u32 = 0x282b34;
 const TXT: u32 = 0xf4f3f8;
 const MUTED: u32 = 0xadb1c2;
 const ACCENT: u32 = 0x508cff;
+fn restriction(paid: bool, opens_at: Option<i64>) -> String {
+    let state = if paid {
+        tr!("Paid", "Платно")
+    } else {
+        tr!("Locked", "Закрыто")
+    };
+    let Some(time) = opens_at.and_then(|ts| time::OffsetDateTime::from_unix_timestamp(ts).ok())
+    else {
+        return state.to_string();
+    };
+    // MangaLib schedules releases at midnight Moscow time.
+    let time = time.to_offset(time::UtcOffset::from_hms(3, 0, 0).unwrap());
+    let date = format!(
+        "{:02}.{:02}.{}",
+        time.day(),
+        time.month() as u8,
+        time.year()
+    );
+    format_ui!("{state} until {date}", "{state} до {date}")
+}
+fn closed_note(ch: &Entry) -> String {
+    restriction(
+        ch.editions.iter().all(|e| e.translation.access.paid()),
+        ch.next_opening(),
+    )
+}
 fn row() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
@@ -503,7 +529,12 @@ impl Shell {
             .find(&t.seed.id)
             .filter(|m| !m.number.is_empty())
             .map(|_| t.page + 1);
-        let len = book.chapters.len();
+        let closed = t
+            .open_rows
+            .as_ref()
+            .map_or(0, |r| book.chapters.len() - r.len());
+        let visible = t.open_rows.clone().filter(|_| !t.show_closed);
+        let len = visible.as_ref().map_or(book.chapters.len(), |r| r.len());
         let preferred = t.preferred.clone();
         let failed = t.denied.is_some();
         let list = uniform_list(
@@ -512,6 +543,7 @@ impl Shell {
             cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
                 range
                     .map(|i| {
+                        let i = visible.as_ref().map_or(i, |rows| rows[i]);
                         let ch = &book.chapters[i];
                         let number = if let Some(v) = &ch.volume {
                             format!("{v} · {}", ch.number)
@@ -524,7 +556,17 @@ impl Shell {
                             .first()
                             .filter(|e| count > 1 || failed || e.translation.access.locked())
                             .cloned();
-                        let note = if count > 1 {
+                        let open = ch
+                            .editions
+                            .iter()
+                            .filter(|v| !v.translation.access.locked())
+                            .count();
+                        let locked = anchor.clone().filter(|_| open == 0);
+                        let note = if open == 0 {
+                            closed_note(ch)
+                        } else if open < count {
+                            format_ui!("{open} of {count} open", "Доступно {open} из {count}")
+                        } else if count > 1 {
                             quantity(
                                 count,
                                 [
@@ -533,8 +575,6 @@ impl Shell {
                                     tr!("translations", "переводов"),
                                 ],
                             )
-                        } else if !ch.accessible() {
-                            tr!("Paid", "Платно").into()
                         } else {
                             ch.editions[0].label()
                         };
@@ -611,8 +651,15 @@ impl Shell {
                                         }),
                                 )
                             })
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                if let Some((id, start)) = s.offline.select
+                            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                                if let Some(version) = &locked {
+                                    s.menu = Some(tabs::Menu::Versions(
+                                        tab_id,
+                                        Box::new(version.clone()),
+                                        e.position(),
+                                    ));
+                                    cx.notify();
+                                } else if let Some((id, start)) = s.offline.select
                                     && id == tab_id
                                 {
                                     if start == usize::MAX {
@@ -669,6 +716,34 @@ impl Shell {
                         )
                     }),
             )
+            .when(closed > 0, |b| {
+                let text = if t.show_closed {
+                    format_ui!("Hide locked · {closed}", "Скрыть закрытые · {closed}")
+                } else {
+                    format_ui!("Locked · {closed}", "Закрытые · {closed}")
+                };
+                b.child(
+                    btn("show-closed", text, t.show_closed)
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(t) = s.tab_mut(tab_id) {
+                                t.show_closed = !t.show_closed;
+                                let row = if t.show_closed {
+                                    t.book
+                                        .as_ref()
+                                        .and_then(|b| {
+                                            b.chapters.iter().position(|ch| !ch.accessible())
+                                        })
+                                        .unwrap_or(0)
+                                } else {
+                                    t.row_position(t.chapter)
+                                };
+                                t.scroll.scroll_to_item(row, ScrollStrategy::Center);
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
             .child(list)
     }
     fn book(&self, t: &Tab, width: f32, cx: &mut Cx) -> Div {
@@ -810,7 +885,14 @@ impl Shell {
                             && v.translation.external_id == version.translation.external_id
                     });
                 let name = if version.translation.access.locked() {
-                    format_ui!("{} · paid", "{} · платно", version.label())
+                    format!(
+                        "{} · {}",
+                        version.label(),
+                        restriction(
+                            version.translation.access.paid(),
+                            version.translation.access.opens_at()
+                        )
+                    )
                 } else {
                     version.label()
                 };
@@ -1164,7 +1246,9 @@ impl Shell {
                 info = info.child(
                     btn(
                         "start",
-                        if started {
+                        if !ch.accessible() {
+                            closed_note(ch)
+                        } else if started {
                             if small {
                                 tr!("Continue", "Продолжить").to_string()
                             } else {
@@ -1265,7 +1349,12 @@ impl Shell {
             && let Some(book) = &t.book
             && let Some(ch) = book.chapters.get(t.chapter)
         {
-            let next = book.chapters.len().saturating_sub(t.chapter + 1);
+            let next = book
+                .chapters
+                .iter()
+                .skip(t.chapter + 1)
+                .filter(|ch| ch.accessible())
+                .count();
             let mut spot = col().rounded_xl().bg(rgb(0x1e2b43)).p_3().gap_1().child(
                 div().font_weight(FontWeight::SEMIBOLD).child(format_ui!(
                     "Chapter {}  ·  Page {}",
@@ -1806,4 +1895,14 @@ impl Render for Snow {
         }
         layer
     }
+}
+
+#[test]
+fn chapter_visibility_and_dates() {
+    let open = [1, 3, 5];
+    assert_eq!(visible_position(Some(&open), 3), 1);
+    assert_eq!(visible_position(Some(&open), 6), 2);
+    assert_eq!(visible_position(Some(&[]), 4), 0);
+    assert_eq!(visible_position(None, 3), 3);
+    assert!(restriction(true, Some(1798750800)).ends_with("01.01.2027"));
 }

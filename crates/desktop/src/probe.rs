@@ -79,6 +79,8 @@ impl Shell {
             discovering: false,
             info: None,
             all_credits: false,
+            show_closed: false,
+            open_rows: None,
             archive: None,
             fixed: false,
             suspended: false,

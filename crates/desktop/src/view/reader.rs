@@ -496,15 +496,18 @@ impl Shell {
             for (i, version) in book.chapters[t.chapter].choices() {
                 let index = t.chapter;
                 let locked = version.translation.access.locked();
-                let text = format!(
-                    "{}{}",
-                    version.label(),
-                    if locked {
-                        tr!(" · locked", " · закрыто")
-                    } else {
-                        ""
-                    }
-                );
+                let text = if locked {
+                    format!(
+                        "{} · {}",
+                        version.label(),
+                        restriction(
+                            version.translation.access.paid(),
+                            version.translation.access.opens_at()
+                        )
+                    )
+                } else {
+                    version.label()
+                };
                 let tip = text.clone();
                 panel = panel.child(
                     btn(("edition", i), text, reading.edition == i)
@@ -754,7 +757,16 @@ impl Shell {
             line = line.child(
                 btn(
                     "next-chapter",
-                    format_ui!("Next · Chapter {}  →", "Дальше · Глава {}  →", next.number),
+                    if next.accessible() {
+                        format_ui!("Next · Chapter {}  →", "Дальше · Глава {}  →", next.number)
+                    } else {
+                        format_ui!(
+                            "Chapter {} · {}",
+                            "Глава {} · {}",
+                            next.number,
+                            closed_note(next)
+                        )
+                    },
                     true,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| {

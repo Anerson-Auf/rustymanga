@@ -331,6 +331,8 @@ impl Shell {
             discovering: true,
             info: None,
             all_credits: false,
+            show_closed: false,
+            open_rows: None,
             archive: None,
             fixed: false,
             suspended: false,
@@ -397,7 +399,13 @@ impl Shell {
                 .iter()
                 .position(|ch| ch.number == m.number && ch.volume == m.volume)
         });
-        let mut index = saved.unwrap_or(0);
+        let available = book
+            .chapters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.accessible().then_some(i))
+            .collect::<Vec<_>>();
+        let mut index = saved.or_else(|| available.first().copied()).unwrap_or(0);
         if let (Some(prior), Some(r)) = (&t.book, &mut t.reading) {
             let Some((row, col)) = book.locate(&prior.chapters[t.chapter].editions[r.edition])
             else {
@@ -408,10 +416,12 @@ impl Shell {
         } else if let Some(m) = mark {
             t.page = if saved.is_some() { m.page } else { 0 };
         }
+        t.open_rows = (available.len() < book.chapters.len()).then(|| available.into());
         if index > 0
             && (t.book.is_none() || (saved.is_some() && t.chapter != index && t.reading.is_none()))
         {
-            t.scroll.scroll_to_item(index, ScrollStrategy::Center)
+            t.scroll
+                .scroll_to_item(t.row_position(index), ScrollStrategy::Center)
         }
         t.discovering = partial;
         t.chapter = index;
@@ -479,6 +489,20 @@ impl Shell {
         self.persist(cx)
     }
     pub fn read(&mut self, idx: usize, manual: Option<usize>, resume: bool, cx: &mut Cx) {
+        if manual.is_none()
+            && let Some(t) = self.tab()
+            && let Some(entry) = t.book.as_ref().and_then(|b| b.chapters.get(idx))
+            && !entry.accessible()
+            && let Some(version) = entry.editions.first()
+        {
+            self.menu = Some(view::tabs::Menu::Versions(
+                t.id,
+                Box::new(version.clone()),
+                point(px(120.), px(110.)),
+            ));
+            cx.notify();
+            return;
+        }
         if manual.is_none() && !resume && self.use_prefetch(idx, cx) {
             return;
         }
@@ -726,7 +750,8 @@ impl Shell {
                 t.load = None;
                 t.error = None;
                 t.reading = None;
-                t.scroll.scroll_to_item(t.chapter, ScrollStrategy::Center);
+                t.scroll
+                    .scroll_to_item(t.row_position(t.chapter), ScrollStrategy::Center);
                 t.denied = None;
                 self.clear_page();
                 self.refresh_covers(cx)

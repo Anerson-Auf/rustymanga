@@ -314,6 +314,8 @@ impl Shell {
                     discovering: false,
                     info: None,
                     all_credits: false,
+                    show_closed: false,
+                    open_rows: None,
                     chapter: 0,
                     reading: Some(reading),
                     page: 0,

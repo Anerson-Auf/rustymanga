@@ -66,6 +66,8 @@ struct Tab {
     discovering: bool,
     info: Option<MangaInfo>,
     all_credits: bool,
+    show_closed: bool,
+    open_rows: Option<Arc<[usize]>>,
     fixed: bool,
     suspended: bool,
     reopen: bool,
@@ -89,6 +91,21 @@ struct Tab {
     y: f32,
     x: f32,
 }
+impl Tab {
+    fn row_position(&self, index: usize) -> usize {
+        visible_position(
+            self.open_rows.as_deref().filter(|_| !self.show_closed),
+            index,
+        )
+    }
+}
+fn visible_position(rows: Option<&[usize]>, index: usize) -> usize {
+    rows.map_or(index, |r| {
+        r.partition_point(|i| *i < index)
+            .min(r.len().saturating_sub(1))
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Home,
