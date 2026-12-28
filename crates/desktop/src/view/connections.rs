@@ -97,7 +97,67 @@ impl Shell {
                     .on_click(cx.listener(|s, _, _, cx| s.probe_sites(cx))),
                 ),
         );
-        page = page.child(self.language_picker(cx));
+        let enabled = self.automatic_updates;
+        let title = tr!("Automatic updates", "Автоматические обновления");
+        page = page.child(self.language_picker(cx)).child(
+            col()
+                .flex_shrink_0()
+                .p_2()
+                .rounded_lg()
+                .bg(rgb(PANEL))
+                .child(
+                    row()
+                        .id("auto-updates")
+                        .h(px(32.))
+                        .px_2()
+                        .rounded_md()
+                        .aria_label(format!(
+                            "{} · {}",
+                            title,
+                            if enabled {
+                                tr!("On", "Вкл.")
+                            } else {
+                                tr!("Off", "Выкл.")
+                            }
+                        ))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(rgb(RAISED)))
+                        .active(|r| r.bg(rgb(0x344263)))
+                        .child(
+                            row()
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if enabled { ACCENT } else { 0x737b90 }))
+                                .justify_center()
+                                .when(enabled, |r| {
+                                    r.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓")
+                                }),
+                        )
+                        .child(title)
+                        .on_click(cx.listener(|s, _, _, cx| s.toggle_updates(cx))),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .text_size(px(13.))
+                        .text_color(rgb(MUTED))
+                        .child(tr!(
+                            "Download in the background and install on restart.",
+                            "Скачивать в фоне и устанавливать при перезапуске."
+                        )),
+                )
+                .when(self.update_setting_error, |r| {
+                    r.child(
+                        label(tr!(
+                            "Couldn’t save this setting",
+                            "Не удалось сохранить настройку"
+                        ))
+                        .text_color(rgb(0xffba78)),
+                    )
+                }),
+        );
         let pairing = &c.pairing;
         let mut controls = row().flex_wrap();
         if pairing.address().is_some() {

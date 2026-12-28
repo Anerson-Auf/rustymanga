@@ -1,6 +1,13 @@
 #[cfg(windows)]
 pub(crate) mod windows;
 
+pub(crate) mod pending;
+
+pub enum Prepared {
+    Manual(ApplyUpdate),
+    Automatic(tempfile::NamedTempFile),
+}
+
 pub type ApplyUpdate = Box<dyn FnOnce() -> Result<(), String> + Send>;
 #[derive(Clone, Copy, Default)]
 pub enum UpdateProgress {
@@ -39,6 +46,10 @@ pub fn directory() -> Result<PathBuf, String> {
         })
         .ok_or_else(|| tr!("Run the installed app", "Запустите установленную версию").into())
 }
+pub fn background_enabled() -> bool {
+    std::env::var_os("RUSTYMANGA_NO_UPDATE").is_none() && directory().is_ok()
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -219,7 +230,8 @@ fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String
 pub async fn prepare(
     version: String,
     progress: watch::Sender<UpdateProgress>,
-) -> Result<ApplyUpdate, String> {
+    automatic: Option<PathBuf>,
+) -> Result<Prepared, String> {
     let dir = directory()?;
     use tokio::io::AsyncReadExt;
     let mut key = Vec::new();
@@ -266,10 +278,17 @@ pub async fn prepare(
         .map_err(|_| tr!("Download canceled", "Загрузка отменена"))?;
     tokio::task::spawn_blocking(move || {
         verify(&v, &key, &data, &sig)?;
+        if let Some(base) = automatic {
+            return pending::write(&base, &v, &sig, &data)
+                .map(Prepared::Automatic)
+                .map_err(|e| e.to_string());
+        }
         #[cfg(windows)]
-        return windows::stage(dir, v, &data, &sig).map_err(|e| e.to_string());
+        return windows::stage(dir, v, &data, &sig)
+            .map(Prepared::Manual)
+            .map_err(|e| e.to_string());
         #[cfg(not(windows))]
-        Err::<ApplyUpdate, String>(tr!("Windows only", "Только Windows").into())
+        Err::<Prepared, String>(tr!("Windows only", "Только Windows").into())
     })
     .await
     .map_err(|_| tr!("Verification interrupted", "Проверка прервана"))?

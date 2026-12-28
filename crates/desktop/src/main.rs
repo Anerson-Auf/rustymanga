@@ -261,6 +261,8 @@ struct Shell {
     save_error: Arc<std::sync::atomic::AtomicBool>,
     sidebar: bool,
     update: Update,
+    automatic_updates: bool,
+    update_setting_error: bool,
 }
 fn main() {
     let base = std::env::var_os("RUSTYMANGA_DATA_DIR")
@@ -279,6 +281,14 @@ fn main() {
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--apply-update") {
         let _ = updates::windows::run_update_helper();
+        return;
+    }
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1
+        && updates::background_enabled()
+        && updates::pending::available(&base)
+        && updates::pending::launch(&base).is_ok()
+    {
         return;
     }
     let runtime = Arc::new(
@@ -457,6 +467,8 @@ fn main() {
                         save_error: errors,
                         sidebar: true,
                         update: Update::Idle,
+                        automatic_updates: updates::pending::enabled(&base),
+                        update_setting_error: false,
                     };
                     #[cfg(all(windows, debug_assertions))]
                     if std::env::args().any(|a| a == "--probe-tray")

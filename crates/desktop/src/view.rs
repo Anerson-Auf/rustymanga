@@ -193,28 +193,22 @@ impl Shell {
                     ),
                 }))
             }
-            Update::Ready(_) => {
+            Update::Ready { version, apply } => {
                 bar = bar
-                    .child(label(tr!("Update ready", "Обновление готово")))
-                    .child(close)
                     .child(
-                        btn("restart", tr!("Restart", "Перезапустить"), true).on_click(
-                            cx.listener(|s, _, _, cx| {
-                                if let Update::Ready(apply) = &mut s.update
-                                    && let Some(apply) = apply.take()
-                                {
-                                    match apply() {
-                                        Ok(()) => cx.quit(),
-                                        Err(e) => {
-                                            s.update = Update::Message(e);
-                                            cx.notify()
-                                        }
-                                    }
-                                }
-                            }),
-                        ),
+                        label(format_ui!(
+                            "Version {version} ready · Restart to apply",
+                            "Версия {version} готова · Осталось перезапустить"
+                        ))
+                        .min_w_0(),
+                    )
+                    .when(apply.is_some(), |bar| bar.child(close))
+                    .child(
+                        btn("restart", tr!("Restart", "Перезапустить"), true)
+                            .on_click(cx.listener(|s, _, _, cx| s.restart_for_update(cx))),
                     )
             }
+            Update::Restarting => bar = bar.child(label(tr!("Restarting…", "Перезапускаем…"))),
             Update::Message(m) => bar = bar.child(label(m.clone()).min_w_0()).child(close),
         }
         bar
@@ -2031,7 +2025,7 @@ impl Render for Shell {
             })
             .when(
                 self.active.is_none()
-                    || (!self.immersive() && !matches!(self.update, Update::Idle)),
+                    || (!self.immersive() && self.update.show_in_tab(self.automatic_updates)),
                 |b| b.child(self.update_bar(cx)),
             )
             .children(self.preview_panel(w, cx))
