@@ -410,4 +410,34 @@
         <item quantity="one">%1$d translation</item>
         <item quantity="other">%1$d translations</item>
     </plurals>
+    <string name="chapter_threshold">Unread chapters</string>
+    <string name="chapters_ready">Unread chapters ready · %1$d</string>
+    <string name="delete_search">Delete search</string>
+    <string name="desktop_tabs">Desktop tabs</string>
+    <string name="dismissed_title">Hidden from picks</string>
+    <string name="hide_dismissed">Hide titles marked “Not interested”</string>
+    <string name="keep_reading">Keep reading</string>
+    <string name="new_titles">Notify about new titles</string>
+    <string name="no_desktop_tabs">Sync with your PC to see its open tabs here.</string>
+    <string name="no_dismissed">Titles you mark “Not interested” will appear here.</string>
+    <string name="no_unlocks">No upcoming unlock dates for titles in your library.</string>
+    <string name="private_hint">No reading history, progress, stats or sync.</string>
+    <string name="private_read">Read privately</string>
+    <string name="private_session">Private</string>
+    <string name="restore_title">Restore</string>
+    <string name="saved_searches">Saved searches</string>
+    <string name="search_alert">%1$s · New titles: %2$d</string>
+    <string name="search_baseline">The first check records existing matches. Alerts start with the next check.</string>
+    <string name="search_name">Search name</string>
+    <string name="search_saved">Search saved</string>
+    <string name="stop_search_watch">Stop search alerts</string>
+    <string name="stop_wait">Cancel reminder</string>
+    <string name="try_reading">Try it</string>
+    <string name="uninterested">Not interested</string>
+    <string name="unlock_calendar">Unlock calendar</string>
+    <string name="unlock_time">%1$s MSK</string>
+    <string name="wait_explanation">Unread now · %1$d. Until you reach the target, this title stays out of Continue reading and chapter alerts.</string>
+    <string name="wait_for_chapters">Wait for chapters</string>
+    <string name="wait_more">Choose more than %1$d</string>
+    <string name="wait_progress">Waiting · %1$d of %2$d</string>
 </resources>

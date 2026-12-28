@@ -18,6 +18,7 @@ pub struct WorkInfo {
     pub needs_rating_terms: bool,
     pub rating_only: bool,
     pub exclude_splits: bool,
+    pub wait_for: i32,
 }
 
 #[derive(uniffi::Record)]
@@ -50,6 +51,18 @@ pub struct Shelf {
     pub history: Vec<Mark>,
     pub pins: Vec<Mark>,
     pub continuous: bool,
+    pub desktop_tabs: Vec<Title>,
+    pub dismissed: Vec<Title>,
+    pub hide_dismissed: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct Unlock {
+    pub title: Title,
+    pub volume: Option<String>,
+    pub number: String,
+    pub at: i64,
+    pub team: String,
 }
 fn select_card(work: &mut application::library::Work, item: SearchResult) {
     if item
@@ -113,6 +126,7 @@ impl Mobile {
                     needs_rating_terms: w.needs_rating_terms(),
                     rating_only: w.rating_only(),
                     exclude_splits: w.exclude_splits,
+                    wait_for: if w.waiting() { w.wait_for as i32 } else { 0 },
                     continuous: w.reader.as_ref().map(|r| r.continuous),
                 })
                 .collect(),
@@ -126,6 +140,19 @@ impl Mobile {
                 })
                 .collect(),
             continuous: lib.continuous,
+            desktop_tabs: lib
+                .collection
+                .desktop_tabs
+                .iter()
+                .map(|t| Title::from_item(t.clone(), &self.registry))
+                .collect(),
+            dismissed: lib
+                .collection
+                .dismissed
+                .iter()
+                .map(|t| Title::from_item(t.clone(), &self.registry))
+                .collect(),
+            hide_dismissed: lib.collection.hide_dismissed,
         }
     }
     pub(crate) fn change(&self, op: impl FnOnce(&mut Library)) -> Result<Shelf, Failure> {
@@ -182,6 +209,79 @@ impl Mobile {
             .map(|index| index as i32))
     }
 
+    pub fn set_wait(
+        &self,
+        title: Title,
+        count: i32,
+        volume: Option<Arc<Volume>>,
+    ) -> Result<Shelf, Failure> {
+        let item = title.item();
+        let count = usize::try_from(count).map_err(|_| Failure::Unavailable)?;
+        self.change(|lib| {
+            if count > 0
+                && let Some(v) = volume.filter(|v| v.title.item().id == item.id)
+            {
+                lib.track(&item, &v.book);
+            }
+            lib.work_mut(&item).set_wait(count);
+        })
+    }
+
+    pub fn calendar(&self) -> Result<Vec<Unlock>, Failure> {
+        let lib = self.library.lock().map_err(|_| Failure::Storage)?.1.clone();
+        Ok(lib
+            .calendar()
+            .into_iter()
+            .map(|(item, opening)| Unlock {
+                title: Title::from_item(item, &self.registry),
+                volume: opening.volume,
+                number: opening.number,
+                at: opening.at,
+                team: opening.team,
+            })
+            .collect())
+    }
+
+    pub fn dismiss(
+        &self,
+        title: Title,
+        editions: Vec<Title>,
+        volume: Option<Arc<Volume>>,
+    ) -> Result<Shelf, Failure> {
+        let item = title.item();
+        let mut aliases: Vec<_> = editions.into_iter().map(|t| t.item().id).collect();
+        if let Some(v) = volume.filter(|v| v.title.item().id == item.id) {
+            for id in v
+                .book
+                .chapters
+                .iter()
+                .flat_map(|row| row.editions.iter().map(|e| &e.chapter.manga_id))
+            {
+                if !id.external_id.is_empty() && !aliases.contains(id) {
+                    aliases.push(id.clone());
+                }
+            }
+        }
+        self.change(|lib| lib.dismiss(&item, aliases))
+    }
+
+    pub fn restore_dismissed(&self, title: Title) -> Result<Shelf, Failure> {
+        self.change(|lib| lib.restore_dismissed(&title.item().id))
+    }
+
+    pub fn set_hide_dismissed(&self, hide: bool) -> Result<Shelf, Failure> {
+        self.change(|lib| lib.collection.hide_dismissed = hide)
+    }
+
+    pub fn dismissed_keys(&self, titles: Vec<Title>) -> Result<Vec<String>, Failure> {
+        let lib = self.library.lock().map_err(|_| Failure::Storage)?.1.clone();
+        Ok(titles
+            .iter()
+            .filter(|t| lib.dismissed(&t.item()))
+            .map(|t| format!("{}:{}", t.site, t.slug))
+            .collect())
+    }
+
     pub fn edit_work(&self, title: Title, edit: WorkEdit) -> Result<Shelf, Failure> {
         let status = Status::ALL
             .into_iter()
@@ -194,6 +294,7 @@ impl Mobile {
             w.status = status;
             w.watch = edit.watch;
             if !w.watch {
+                w.set_wait(0);
                 w.fresh.clear();
             }
             w.folders.clear();

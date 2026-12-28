@@ -36,22 +36,32 @@ fun Home(m: MangaModel) {
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var matches by remember { mutableStateOf(emptyList<Title>()) }
+    var searchDialog by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<List<Saved>?>(null) }
+    val focus = LocalFocusManager.current
     val request = notifications()
     val browsing = m.section == Section.Browse
     val lib = m.shelf!!
+    val ignored = dismissedKeys(m, when {
+        browsing && (lib.hideDismissed || m.similar != null) -> m.results
+        m.section == Section.Home -> m.featured + m.suggestions
+        else -> emptyList()
+    })
+    val featured = remember(m.featured, ignored) { m.featured.filterNot { it.key in ignored } }
+    val suggestions = remember(m.suggestions, ignored) { m.suggestions.filterNot { it.key in ignored } }
+    val calendar = if (m.section == Section.Library && filter == "Календарь") unlocks(m) else null
     val groups = m.groups
     if (browsing) LaunchedEffect(groups, lib) {
         snapshotFlow { m.results }.collect { rows ->
             groups.verify(m.mangaApp.core, rows, lib)
         }
     }
-    val merged by remember(groups, lib, browsing) {
+    val merged by remember(groups, lib, browsing, ignored) {
         derivedStateOf {
             if (!browsing) emptyList() else groups.visible(m.results).filterNot { group ->
-                m.hideRead && group.any { lib.work(it.key)?.status == "Прочитано" }
+                group.any { it.key in ignored } || m.hideRead && group.any { lib.work(it.key)?.status == "Прочитано" }
             }
         }
     }
@@ -62,7 +72,7 @@ fun Home(m: MangaModel) {
             m.interests.load(m.mangaApp.core, lib)
         }
     }
-    val recent = remember(lib) { lib.history.filter { it.number.isNotEmpty() }.distinctBy { it.title.key }.take(12) }
+    val recent = remember(lib) { lib.continuations().distinctBy { it.title.key }.take(12) }
     val fresh = remember(lib, m.checking) { lib.works.filter { updates(m, it).isNotEmpty() }.sortedByDescending { it.lastRead } }
     fun enabled(row: ShelfRow) = row.name !in m.hiddenShelves
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -94,6 +104,9 @@ fun Home(m: MangaModel) {
                     Text(if (home) "RustyManga" else m.section.label, fontWeight = FontWeight.Bold,
                         fontSize = if (m.section == Section.Library) 20.sp else 23.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (m.section == Section.Library) Tool(tr(R.string.saved_panels), { gallery = true }) { Symbol(Glyph.Crop) }
+                    if (browsing) Tool(tr(R.string.saved_searches), { focus.clearFocus(); searchDialog = true }) {
+                        Symbol(Glyph.Bookmark, if (m.searches.isNotEmpty()) Link else TextMain)
+                    }
                     if (home) Tool(tr(R.string.customize_home), { personalize = true }) { Icon(Icons.Default.Edit, null) }
                     if (m.section == Section.Library) Tool(tr(R.string.statistics), { stats = true }) { Symbol(Glyph.Stats) }
                     Tool(tr(R.string.settings), { settings = true }) { Icon(Icons.Default.Settings, null) }
@@ -111,20 +124,20 @@ fun Home(m: MangaModel) {
                     if (shelf == ShelfRow.Fresh && fresh.isNotEmpty()) item(span = full, key = "fresh") {
                         Column { FreshShelf(m, fresh) }
                     }
-                    if (shelf == ShelfRow.Picks && m.suggestions.isNotEmpty()) item(span = full, key = "picks") {
+                    if (shelf == ShelfRow.Picks && suggestions.isNotEmpty()) item(span = full, key = "picks") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Heading(tr(R.string.for_you))
-                            RelatedRow(m, m.suggestions, m.reasons)
+                            RelatedRow(m, suggestions, m.reasons)
                         }
                     }
-                    if (shelf == ShelfRow.Mood && m.featured.isNotEmpty()) item(span = full, key = "mood") { MoodShelf(m) }
-                    if (shelf == ShelfRow.Popular && m.featured.isNotEmpty()) {
+                    if (shelf == ShelfRow.Mood && featured.isNotEmpty()) item(span = full, key = "mood") { MoodShelf(m, featured) }
+                    if (shelf == ShelfRow.Popular && featured.isNotEmpty()) {
                         item(span = full) { Heading(tr(R.string.popular)) }
-                        items(m.featured.take(18), key = { it.key }) { title -> Tile(title) { m.book(title) } }
+                        items(featured.take(18), key = { it.key }) { title -> Tile(title) { m.book(title) } }
                     }
                 }
-                if (m.featured.isEmpty() && m.searching) item(span = full) { RunningFox() }
-                if (m.featured.isEmpty() && !m.searching && m.catalogError && m.choices.isEmpty() && m.query.isBlank() && m.byline == null)
+                if (featured.isEmpty() && m.searching) item(span = full) { RunningFox() }
+                if (featured.isEmpty() && !m.searching && m.catalogError && m.choices.isEmpty() && m.query.isBlank() && m.byline == null)
                     item(span = full) { Retry(tr(R.string.recommendations_failed)) { m.search() } }
                 item(span = full) { TextButton({ m.navigate(Section.Browse) }) { Text(tr(R.string.browse_the_catalog)) } }
             } else if (m.section == Section.New) {
@@ -150,10 +163,9 @@ fun Home(m: MangaModel) {
                     }
                 }
                 item(span = full, key = "catalog-search") {
-                    val focus = LocalFocusManager.current
                     SearchBox(m.query, { m.query = it }, tr(R.string.title_or_tags), { m.search() }) {
                         Tool(tr(R.string.filters), { focus.clearFocus(); filters = true }) {
-                            val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead || m.flexible
+                            val active = m.choices.isNotEmpty() || m.hidden.isNotEmpty() || m.sort != 0 || m.hideRead || m.flexible || lib.hideDismissed
                             Symbol(Glyph.Filter, if (active) Link else TextMain)
                         }
                     }
@@ -231,6 +243,7 @@ fun Home(m: MangaModel) {
                 val history = filter == "История"
                 val term = (if (interests) interestQuery else libraryQuery).trim()
                 fun Title.matchesQuery() = term.isEmpty() || names().any { it.contains(term, ignoreCase = true) }
+                val watches = m.searches.filter { it.watch && it.name.contains(term, ignoreCase = true) }
                 val people = m.people.filter { it.name.contains(term, ignoreCase = true) }
                 item(span = full, key = "library-search") {
                     if (interests) SearchBox(interestQuery, { interestQuery = it }, tr(R.string.interest_search))
@@ -239,15 +252,26 @@ fun Home(m: MangaModel) {
                 item(span = full) {
                     Column {
                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            (listOf("Все", "Интересы", "История", "Избранное", "Закладки", "Загрузки", "Подписки") + statuses).forEach { label ->
+                            (listOf("Все", "Интересы", "История", "Избранное", "Закладки", "Загрузки", "Подписки", "Календарь", "Вкладки с ПК", "Не интересно") + statuses).forEach { label ->
                                 FilterChip(filter == label, { filter = label; folder = null; tag = null }, { Text(libraryLabel(label)) })
                             }
                         }
-                        if (!interests && filter !in listOf("История","Избранное","Закладки","Загрузки","Подписки")) {
+                        if (!interests && filter !in listOf("История","Избранное","Закладки","Загрузки","Подписки","Календарь","Вкладки с ПК","Не интересно")) {
                             CollectionFilters(m, folder, tag, { folder = it }, { tag = it })
                         }
                         if (filter == "Подписки") {
                             TextButton(m::checkUpdates, enabled = !m.checking) { Text(if (m.checking) tr(R.string.checking) else tr(R.string.check_for_updates)) }
+                            watches.forEach { saved ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).clickable { m.applySearch(saved) }) {
+                                        Text(saved.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Caption(tr(R.string.saved_searches))
+                                    }
+                                    Tool(tr(R.string.stop_search_watch), { m.changeSearch(saved.copy(watch = false)) }) {
+                                        Icon(Icons.Default.Close, null)
+                                    }
+                                }
+                            }
                             people.forEach { by ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f).clickable { m.browse(by) }) { Text(by.name); Caption(by.roleLabel) }
@@ -263,6 +287,21 @@ fun Home(m: MangaModel) {
                 }
                 if (interests) {
                     interestGrid(m.interests, lib, term) { m.book(it) }
+                } else if (filter == "Календарь") {
+                    calendarRows(calendar?.filter { it.title.matchesQuery() }) { m.book(it) }
+                } else if (filter == "Вкладки с ПК" || filter == "Не интересно") {
+                    val tabs = filter == "Вкладки с ПК"
+                    val titles = (if (tabs) lib.desktopTabs else lib.dismissed).distinctBy { it.key }.filter { it.matchesQuery() }
+                    if (titles.isEmpty()) item(span = full) {
+                        Caption(tr(if (term.isNotEmpty()) R.string.no_matches else if (tabs) R.string.no_desktop_tabs
+                            else R.string.no_dismissed), lines = 4)
+                    }
+                    items(titles, key = { it.key }) { title ->
+                        Column {
+                            Tile(title) { m.book(title) }
+                            if (!tabs) TextButton({ m.restoreTitle(title) }) { Text(tr(R.string.restore_title)) }
+                        }
+                    }
                 } else if (history || filter in listOf("Закладки","Избранное")) {
                     val list = when {
                         history -> lib.history.filter { it.number.isNotEmpty() }
@@ -308,14 +347,15 @@ fun Home(m: MangaModel) {
                         !w.ratingOnly && matching && w.title.matchesQuery() && (folder == null || folder in w.folders) &&
                             (tag == null || tag in m.library.options(w.title.key).tags)
                     }.sortedByDescending { it.lastRead }
-                    if (books.isEmpty() && (filter != "Подписки" || people.isEmpty())) item(span = full) {
+                    if (books.isEmpty() && (filter != "Подписки" || people.isEmpty() && watches.isEmpty())) item(span = full) {
                         Caption(tr(if (term.isEmpty()) R.string.library_empty else R.string.no_matches), lines = 3)
                     }
                     items(books, key = { it.title.key }) { work ->
                         Column {
                             Tile(work.title) { m.book(work.title) }
                             Caption(libraryLabel(work.status) + (work.score?.let { " · ★ $it/10" } ?: ""))
-                            if (work.unread > 0) Caption(tr(R.string.remaining, work.unread))
+                            if (work.waitFor > 0) Caption(tr(R.string.wait_progress, work.unread, work.waitFor))
+                            else if (work.unread > 0) Caption(tr(R.string.remaining, work.unread))
                         }
                     }
                 }
@@ -355,6 +395,7 @@ fun Home(m: MangaModel) {
                 }
             }
         },confirmButton = { TextButton({ matches = emptyList() }) { Text(tr(R.string.close)) } })
+    if (browsing && searchDialog) SavedSearchDialog(m) { searchDialog = false }
     if (personalize) ShelfSettings(m) { personalize = false }
     if (stats) StatsDialog(m) { stats = false }
     if (gallery) Gallery(m) { gallery = false }

@@ -64,7 +64,7 @@ class PageImages(private val app: MangaApp) {
     }
 
     @Suppress("DEPRECATION")
-    suspend fun open(url: String, referer: String, privatePage: Boolean = false): BitmapRegionDecoder = withContext(Dispatchers.IO) {
+    suspend fun open(url: String, referer: String, privatePage: Boolean = false, temporary: Boolean = false): BitmapRegionDecoder = withContext(Dispatchers.IO) {
         val key = "$referer\n$url"
         locks[key.hashCode() and 15].withLock {
             fun decoder(file: String): BitmapRegionDecoder {
@@ -76,12 +76,13 @@ class PageImages(private val app: MangaApp) {
                 return d
             }
             if (url.startsWith("offline:") && !privatePage) return@withLock decoder(app.vault.file(url).path)
-            if (!privatePage) {
+            val ephemeral = privatePage || temporary
+            if (!ephemeral) {
                 val hit = cache.openSnapshot(key)?.use { runCatching { decoder(it.data.toString()) }.getOrNull() }
                 if (hit != null) return@withLock hit
                 cache.remove(key)
             }
-            val edit = if (privatePage) null else cache.openEditor(key) ?: throw IOException("Disk")
+            val edit = if (ephemeral) null else cache.openEditor(key) ?: throw IOException("Disk")
             val file = edit?.data?.toFile() ?: java.io.File.createTempFile("session-", ".page", app.cacheDir)
             try {
                 network.withPermit {
@@ -123,14 +124,14 @@ class PageImages(private val app: MangaApp) {
                 runCatching { edit?.abort() }
                 throw e
             } finally {
-                if (privatePage) file.delete()
+                if (ephemeral) file.delete()
             }
         }
     }
 }
 
 @Composable
-fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: Int, privatePage: Boolean, options: Options, strip: Boolean, ready: (Int) -> Unit) {
+fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: Int, privatePage: Boolean, options: Options, strip: Boolean, temporary: Boolean, ready: (Int) -> Unit) {
     val images = (LocalContext.current.applicationContext as MangaApp).pages
     var retry by remember(url) { mutableIntStateOf(0) }
     var error by remember(url, retry) { mutableStateOf(false) }
@@ -138,7 +139,7 @@ fun PageImage(url: String, referer: String, index: Int, viewport: Int, width: In
     var source by remember(url, retry) { mutableStateOf<BitmapRegionDecoder?>(null) }
     LaunchedEffect(url, retry) {
         try {
-            val file = images.open(url, referer, privatePage)
+            val file = images.open(url, referer, privatePage, temporary)
             try {
                 region = withContext(Dispatchers.Default) {
                     images.decode.withPermit { if (options.trim) file.margins() else Rect(0,0,file.width,file.height) }

@@ -1,6 +1,9 @@
 package dev.rustymanga
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -121,6 +124,179 @@ class ChapterAccessTest {
         ui.onNodeWithText(rows[2].caption).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun privateAndTrial() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("fixtureLibrary") == "yes" &&
+            android.os.Build.MODEL.contains("sdk", true))
+        val m = model()
+        val title = Title("mangalib", java.util.UUID.randomUUID().toString(), "Пробное чтение", null, null, "", null, null, null)
+        val dir = m.mangaApp.filesDir.resolve("offline/" + title.slug).apply { mkdirs() }
+        val before = m.mangaApp.core.shelf()
+        try {
+            val bitmap = Bitmap.createBitmap(240, 320, Bitmap.Config.RGB_565)
+            repeat(2) { i ->
+                dir.resolve(i.toString()).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            bitmap.recycle()
+            val files = (1..3).map { Saved(title, LocalChapter(it.toString(), "1", title.site, "Fox"), it, dir, 2, 0) }
+            ui.runOnIdle {
+                m.stored = files
+                m.offline(title)
+                m.continuous = false
+            }
+            ui.onNodeWithContentDescription(tr(R.string.chapter_options, "2")).performScrollTo().performClick()
+            ui.onNodeWithText(tr(R.string.private_read)).performClick()
+            ui.waitUntil(15000) { m.reading?.session == ReadingSession.Private }
+            ui.runOnIdle {
+                assertEquals("2", m.reading?.row?.number)
+                m.turn(1)
+                m.save(true)
+                m.step(1, true)
+            }
+            ui.waitUntil(15000) { m.reading?.row?.number == "3" }
+            ui.runOnIdle {
+                assertEquals(ReadingSession.Private, m.reading?.session)
+                m.closeReader()
+            }
+            ui.onNodeWithText(tr(R.string.try_reading)).performScrollTo().assertIsDisplayed()
+            capture("seven-card")
+            ui.onNodeWithText(tr(R.string.try_reading)).performClick()
+            ui.waitUntil(15000) { m.reading?.session == ReadingSession.Trial }
+            ui.runOnIdle {
+                assertEquals("1", m.reading?.row?.number)
+                m.turn(1)
+            }
+            val after = m.mangaApp.core.shelf()
+            assertEquals(before.history, after.history)
+            assertEquals(before.pins, after.pins)
+            assertNull(after.work(title.key))
+            ui.onNodeWithContentDescription(tr(R.string.show_controls)).performClick()
+            ui.onNodeWithText(tr(R.string.keep_reading)).performClick()
+            ui.waitUntil(15000) { m.mark?.page == 1 }
+            ui.runOnIdle {
+                assertEquals(ReadingSession.Normal, m.reading?.session)
+                m.closeReader()
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun readingLibraryScreens() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("fixtureLibrary") == "yes" &&
+            android.os.Build.MODEL.contains("sdk", true))
+        val m = model()
+        val title = Title("mangalib", "from-pc", "Очень длинное название тайтла из вкладки с ПК", null, null, "", null, null, null)
+        val before = m.shelf!!.history
+        ui.runOnIdle {
+            m.shelf = m.shelf!!.copy(desktopTabs = listOf(title), dismissed = listOf(title))
+            m.navigate(Section.Library)
+        }
+        ui.onNodeWithText(tr(R.string.unlock_calendar)).performScrollTo().performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText(tr(R.string.no_unlocks)).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(tr(R.string.uninterested)).performScrollTo().performClick()
+        ui.onNodeWithText(tr(R.string.restore_title)).assertIsDisplayed()
+        capture("seven-dismissed")
+        ui.onNodeWithText(tr(R.string.desktop_tabs)).performScrollTo().performClick()
+        ui.onNodeWithText(title.name).assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertEquals(title, m.title)
+            assertNull(m.reading)
+            assertEquals(before, m.shelf!!.history)
+            m.closeBook()
+            m.navigate(Section.Browse)
+        }
+        ui.onNodeWithContentDescription(tr(R.string.saved_searches)).performClick()
+        ui.onNodeWithText(tr(R.string.search_name)).assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.new_titles)).assertIsDisplayed()
+        val name = "Test-" + java.util.UUID.randomUUID()
+        val field = ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        field.performTextInput(name)
+        field.performImeAction()
+        ui.onNodeWithText(tr(R.string.save)).performClick()
+        ui.waitUntil(5000) { m.searches.any { it.name == name } }
+        val saved = m.searches.single { it.name == name }
+        try {
+            assertTrue(m.library.savedSearches().contains(saved))
+            ui.runOnIdle { m.query = "changed" }
+            ui.onNodeWithContentDescription(tr(R.string.saved_searches)).performClick()
+            ui.onNodeWithText(name).performScrollTo().performClick()
+            ui.runOnIdle { assertEquals(saved.query, m.query) }
+        } finally { ui.runOnIdle { m.changeSearch(saved, remove = true) } }
+    }
+
+    @Test fun unlockCalendar() {
+        val title = Title("mangalib", "time", "Календарь новых глав", null, null, "", null, null, null)
+        val midnight = Instant.parse("2030-04-04T21:00:00Z").epochSecond
+        val dates = listOf(
+            Unlock(title, "1", "5", midnight - 60, "Север"),
+            Unlock(title, "1", "6", midnight, "Переводчики с очень длинным названием команды")
+        )
+        var opened: Title? = null
+        ui.runOnIdle {
+            ui.activity.setContent {
+                LazyVerticalGrid(columns = GridCells.Fixed(3)) { calendarRows(dates) { opened = it } }
+            }
+        }
+        ui.onNodeWithText("04.04.2030").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.unlock_time, "23:59")).assertIsDisplayed()
+        ui.onNodeWithText("05.04.2030").assertIsDisplayed()
+        ui.onNodeWithText(tr(R.string.unlock_time, "00:00")).assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(title, opened) }
+    }
+
+    @Test fun readingCollections() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("fixtureLibrary") == "yes" &&
+            android.os.Build.MODEL.contains("sdk", true))
+        val folder = ui.activity.cacheDir.resolve("collections-" + java.util.UUID.randomUUID())
+        check(folder.mkdir())
+        val title = Title("mangalib", "threshold", "Ожидание", null, null, "", null, null, null)
+        val other = title.copy(site = "remanga", slug = "other", name = "Другой перевод")
+        val chapters = (1..5).map { LocalChapter(it.toString(), null, title.site, null) }
+        val lib = model().library
+        val saved = SavedSearch("Первый", "Ким", CatalogFilters(1, listOf("Манга"), listOf(
+            CatalogChoice(CatalogTerm("Боевик", false), false), CatalogChoice(CatalogTerm("ГГ имба", true), true)
+        )), true, true, true, Byline("mangalib", "Автор", 42, "Автор"), true)
+        val previous = lib.savedSearches()
+        try {
+            assertEquals(saved, SavedSearch.parse(org.json.JSONObject(saved.json().toString())))
+            lib.saveSearches(previous + saved)
+            assertTrue(lib.newMatches(saved, listOf(listOf(title))).isEmpty())
+            assertTrue(lib.newMatches(saved, listOf(listOf(title, other))).isEmpty())
+            val fresh = title.copy(slug = "fresh")
+            assertEquals(listOf(fresh), lib.newMatches(saved, listOf(listOf(fresh))))
+            assertTrue(lib.newMatches(saved, listOf(listOf(fresh))).isEmpty())
+            assertTrue(lib.newMatches(saved, emptyList(), setOf("mangabuff")).isEmpty())
+            val first = title.copy(site = "mangabuff")
+            assertEquals(listOf(first), lib.newMatches(saved, listOf(listOf(first))))
+            Mobile(folder.absolutePath).use { core ->
+                val short = core.localVolume(title, chapters.take(3))
+                core.progress(short, 0, 0, 0, 0f, false)
+                val waiting = core.setWait(title, 4, short)
+                assertEquals(4, waiting.work(title.key)!!.waitFor)
+                assertTrue(waiting.continuations().isEmpty())
+                val long = core.localVolume(title, chapters)
+                val ready = core.inspectBook(long, emptyList())
+                assertEquals(0, ready.work(title.key)!!.waitFor)
+                assertEquals(4, ready.work(title.key)!!.unread)
+                assertEquals(title.key, ready.continuations().single().title.key)
+                core.setWait(title, 10, long)
+                core.editWork(title, WorkEdit("Читаю", emptyList(), false, null))
+                val resumed = core.editWork(title, WorkEdit("Читаю", emptyList(), true, null))
+                assertEquals(0, resumed.work(title.key)!!.waitFor)
+                val hidden = core.dismiss(title, listOf(other), null)
+                assertEquals(1, hidden.dismissed.size)
+                assertFalse(hidden.hideDismissed)
+                assertEquals(setOf(title.key, other.key), core.dismissedKeys(listOf(title, other)).toSet())
+                assertTrue(core.setHideDismissed(true).hideDismissed)
+                core.restoreDismissed(title)
+                assertTrue(core.dismissedKeys(listOf(title, other)).isEmpty())
+                assertTrue(core.calendar().isEmpty())
+            }
+        } finally {
+            lib.saveSearches(previous)
+            lib.changes.edit().remove("search:${saved.id}").apply()
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun availabilityAndNavigation() {
         val m = model()
         val title = Title("mangalib", "access-fixture", "Герою непозволителен отдых",
@@ -152,7 +328,7 @@ class ChapterAccessTest {
             ui.onNodeWithText(current.caption).performScrollTo().assertIsDisplayed()
             ui.onNodeWithText(next.caption).assertDoesNotExist()
             val work = WorkInfo(title, listOf("remanga:test"), "Читаю", emptyList(), true,
-                emptyList(), 7, emptyList(), 0f, 0L, null, null, false, false, false)
+                emptyList(), 7, emptyList(), 0f, 0L, null, null, false, false, false, 0)
             m.library.clearLocked(work, rows, listOf("remanga"))
             assertTrue(next.id in m.library.changes.getStringSet(key, null).orEmpty())
             m.library.clearLocked(work, rows, listOf("readmanga"))

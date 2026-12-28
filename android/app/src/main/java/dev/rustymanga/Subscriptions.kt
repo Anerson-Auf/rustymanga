@@ -31,7 +31,7 @@ fun MangaApp.canPrefetch(): Boolean {
 
 fun schedule(app: MangaApp, shelf: Shelf) {
     val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
-    if (shelf.works.none { it.watch || app.library.options(it.title.key).auto > 0 } && app.library.following().isEmpty()) {
+    if (shelf.works.none { it.watch || app.library.options(it.title.key).auto > 0 } && app.library.following().isEmpty() && app.library.savedSearches().none { it.watch }) {
         scheduler.cancel(JobId)
         return
     }
@@ -122,7 +122,10 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
                 val labels = old.optJSONArray(row.id)?.strings().orEmpty()
                 fingerprint(row).any { it !in labels }
             }
-            if (w.watch && current.watch && added.isNotEmpty()) {
+            if (app.remind(w, current)) {
+                count += current.unread
+                widget(app, updated)
+            } else if (w.watch && current.watch && current.waitFor == 0 && added.isNotEmpty()) {
                 count += added.size
                 val row = added.first()
                 val label = if (old.has(row.id)) tr(R.string.new_translation) else tr(R.string.new_chapter)
@@ -139,12 +142,20 @@ suspend fun scan(app: MangaApp): String = scanLock.withLock {
             }
         } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
     }
+    for (search in lib.savedSearches().filter { it.watch }) {
+        try {
+            val matches = search.matches(app.core, shelf)
+            val fresh = lib.newMatches(search, matches.groups, matches.sites).filter { (shelf.work(it.key)?.waitFor ?: 0) == 0 }
+            count += fresh.size
+            fresh.firstOrNull()?.let { app.alert(it, tr(R.string.search_alert, search.name, fresh.size), null) }
+        } catch (_: Exception) { currentCoroutineContext().ensureActive(); failed++ }
+    }
     for (by in lib.following()) {
         try {
             val works = app.core.search(by.site, "", by, newestWorks, 1).titles
             val known = lib.changes.getStringSet(by.json(), null)
             if (known != null && known.isNotEmpty()) {
-                val fresh = works.filter { it.key !in known }
+                val fresh = works.filter { it.key !in known && (shelf.work(it.key)?.waitFor ?: 0) == 0 }
                 count += fresh.size
                 fresh.firstOrNull()?.let { app.alert(it, tr(R.string.new_item_by, by.name), null) }
             }
@@ -163,6 +174,13 @@ private fun Context.openLink(key: String) = PendingIntent.getActivity(this, key.
     Intent(this, MainActivity::class.java).setAction("dev.rustymanga.READ").putExtra("open", key)
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+internal fun MangaApp.remind(before: WorkInfo?, current: WorkInfo): Boolean {
+    val threshold = before?.waitFor ?: return false
+    if (threshold <= 0 || !current.watch || current.waitFor != 0 || current.unread < threshold) return false
+    alert(current.title, tr(R.string.chapters_ready, current.unread), null)
+    return true
+}
 
 private fun MangaApp.alert(title: Title, line: String, row: Row?) {
     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
@@ -193,7 +211,7 @@ fun widget(context: Context, shelf: Shelf) {
     val manager = AppWidgetManager.getInstance(context)
     val ids = manager.getAppWidgetIds(ComponentName(context, ContinueWidget::class.java))
     if (ids.isEmpty()) return
-    val mark = shelf.history.firstOrNull { it.number.isNotEmpty() }
+    val mark = shelf.continuations().firstOrNull()
     val view = RemoteViews(context.packageName, R.layout.continue_widget)
     view.setTextViewText(R.id.chapter, tr(R.string.continue_reading))
     if (mark != null) {

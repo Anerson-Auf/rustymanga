@@ -55,6 +55,8 @@ fun BookScreen(m: MangaModel, item: Title) {
     LaunchedEffect(item.key, needsTerms, details) {
         if (needsTerms && details != null) m.fillRatingTerms(item, details)
     }
+    val ignored = dismissedKeys(m, listOf(item) + m.related)
+    val related = m.related.filterNot { it.key in ignored }
     val catalogChoices = if (m.section == Section.Browse) m.choices else emptyList()
     val snapshot = m.selection
     val rows = snapshot?.chapters(m.excludeSplits).orEmpty()
@@ -190,9 +192,10 @@ fun BookScreen(m: MangaModel, item: Title) {
                         if (terms.isNotEmpty()) AssistChip({ m.alike(item, terms) }, { Text(tr(R.string.similar_titles)) })
                     }
                 }
-                if (m.related.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                BookActions(m, item, rows, item.key in ignored)
+                if (related.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    m.related.forEach { other ->
+                    related.forEach { other ->
                         Row(Modifier.clip(Shape).clickable { m.book(other) }, verticalAlignment = Alignment.CenterVertically) {
                             Cover(other, Modifier.size(32.dp, 44.dp))
                             Caption(other.name, Modifier.padding(start = 6.dp).widthIn(max = 145.dp), 2)
@@ -320,6 +323,7 @@ private fun translations(count: Int) = Languages.resources.getQuantityString(R.p
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection? = m.failedSelection, close: () -> Unit) {
+    val session = if (failed) m.failedSession else ReadingSession.Normal
     val page = if (failed) m.failedStart else m.mark?.takeIf { it.matches(row) }?.page ?: 0
     val preferred = m.options.preferred(row)
     ModalBottomSheet(onDismissRequest = close, containerColor = Bg, contentColor = TextMain,
@@ -327,6 +331,13 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item {
                 Heading(row.caption)
+                if (!failed && row.available) {
+                    TextButton({
+                        close()
+                        m.open(row, from = snapshot, session = ReadingSession.Private)
+                    }) { Text(tr(R.string.private_read)) }
+                    Caption(tr(R.string.private_hint), lines = 3)
+                }
                 if (failed && row.available) Caption(when {
                     row.choices.none { it.site == "mangabuff" } -> tr(R.string.chapter_error)
                     m.buffSignedIn == true -> tr(R.string.buff_pages_error)
@@ -344,22 +355,22 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
                     if ((failed || choice.locked) && choice.site == "mangabuff" && choice.link != null && snapshot != null) {
                         TextButton({
                             close()
-                            if (m.buffSignedIn == true) m.open(row, choice.index, page, snapshot, profile = true)
-                            else m.sitePage = SitePage(BuffLogin, snapshot, row, choice.index, page)
+                            if (m.buffSignedIn == true) m.open(row, choice.index, page, snapshot, profile = true, session = session)
+                            else m.sitePage = SitePage(BuffLogin, snapshot, row, choice.index, page, session)
                         }) { Text(if (m.buffSignedIn == true) tr(R.string.read_with_account) else tr(R.string.sign_in_to_mangabuff)) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!choice.locked) TextButton({
                             close()
-                            m.open(row, choice.index, page, from = snapshot)
+                            m.open(row, choice.index, page, from = snapshot, session = session)
                         }) { Text(tr(R.string.read)) }
                         choice.link?.let { url ->
                             TextButton({
                                 close()
-                                m.sitePage = SitePage(url, snapshot, row, choice.index, page)
+                                m.sitePage = SitePage(url, snapshot, row, choice.index, page, session)
                             }) { Text(tr(R.string.on_website)) }
                         }
-                        if (snapshot?.offline == false && !choice.locked) {
+                        if (session == ReadingSession.Normal && snapshot?.offline == false && !choice.locked) {
                             Spacer(Modifier.weight(1f))
                             TextButton({
                                 val opt = if (selected) m.options.copy(site = "", team = "")
@@ -373,7 +384,7 @@ fun ChapterOptions(m: MangaModel, row: Row, failed: Boolean, snapshot: Selection
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (snapshot?.offline == false && !failed && row.available) {
+                    if (session == ReadingSession.Normal && snapshot?.offline == false && !failed && row.available) {
                         TextButton({ m.download(row, 1); close() }) { Text(tr(R.string.download_chapter)) }
                     }
                     TextButton(close) { Text(tr(R.string.close)) }
