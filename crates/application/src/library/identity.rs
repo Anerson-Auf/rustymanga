@@ -17,7 +17,28 @@ pub(crate) fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
             .map(title_key)
             .filter(|s| !s.is_empty())
     };
-    !matches!((original(a), original(b)), (Some(x), Some(y)) if x != y)
+    let (Some(x), Some(y)) = (original(a), original(b)) else {
+        return true;
+    };
+    if x == y {
+        return true;
+    }
+    // MangaLib may repeat the English title as the original, whereas ReManga
+    // supplies a slash-separated list of aliases. Only accept that mismatch
+    // with an independent, matching English field and no second native title.
+    let (lib, alias) = match (a.id.source.as_str(), b.id.source.as_str()) {
+        ("mangalib" | "slashlib", "remanga") => (x, y),
+        ("remanga", "mangalib" | "slashlib") => (y, x),
+        _ => return false,
+    };
+    let (Some(en_a), Some(en_b)) = (&a.english_title, &b.english_title) else {
+        return false;
+    };
+    alias.contains(" / ")
+        && lib.chars().any(|c| c.is_ascii_alphabetic())
+        && !lib.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+        && lib == title_key(en_a)
+        && lib == title_key(en_b)
 }
 
 // A bare one-word title is weak evidence for merging personal data.

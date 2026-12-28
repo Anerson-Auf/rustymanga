@@ -169,6 +169,71 @@ mod tests {
     }
 
     #[test]
+    fn dash_spacing_does_not_remove_punctuation_or_numbers() {
+        for variant in [
+            "Игра — убийство",
+            "Игра–убийство",
+            "игра ‑ убийство",
+            "Игра - убийство!",
+        ] {
+            assert_eq!(title_key(variant), title_key("игра-убийство"));
+        }
+        assert_ne!(title_key("Игра 1-2"), title_key("Игра 12"));
+        assert_ne!(title_key("Игра - 2"), title_key("Игра 2"));
+    }
+
+    #[test]
+    fn dash_variants_keep_all_three_sources_in_one_card() {
+        let mut ml = title(
+            "mangalib",
+            "Для меня игра — убийство",
+            "To me, the game is murder",
+        );
+        ml.original_title = ml.english_title.clone();
+        ml.year = None;
+        let mut buff = title("mangabuff", "Для меня игра - убийство", "");
+        buff.english_title = None;
+        buff.year = None;
+        let mut re = title(
+            "remanga",
+            "Для меня игра - убийство",
+            "To me, the game is murder.",
+        );
+        re.original_title = Some("내게 게임은 살인이다 / Naege game-eun sal-in-ida / To Me, Games Are Murder / CAGE: Murderous Level Up / Game Over (wuwang)".into());
+        re.year = Some(2021);
+        let mut lib = Library::default();
+        for order in [
+            [&ml, &buff, &re],
+            [&ml, &re, &buff],
+            [&re, &buff, &ml],
+            [&re, &ml, &buff],
+            [&buff, &ml, &re],
+            [&buff, &re, &ml],
+        ] {
+            let rows = order.map(Clone::clone);
+            assert_eq!(lib.group_results(&rows[..2]).len(), 1);
+            let groups = lib.group_results(&rows);
+            assert_eq!(groups.len(), 1);
+            let ids = groups[0].iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+            assert_eq!(ids[0], rows[0].id);
+            assert_eq!(lib.edition_plan(&ids[0], &ids).direct.len(), 3);
+        }
+        let mut sequel = buff.clone();
+        sequel.title.push_str(" 2");
+        assert_eq!(lib.group_results(&[ml.clone(), sequel]).len(), 2);
+        let mut other = ml.clone();
+        other.original_title = Some("다른 작품입니다".into());
+        assert_eq!(lib.group_results(&[other, re.clone()]).len(), 2);
+        let mut index = EditionIndex::default();
+        index
+            .names
+            .insert(ml.id.clone(), original("다른 작품입니다"));
+        assert_eq!(lib.group_catalog(&[ml.clone(), re], &index).len(), 2);
+        lib.work_mut(&ml).excluded.push(buff.id.clone());
+        assert_eq!(lib.group_results(&[ml, buff]).len(), 2);
+    }
+
+    #[test]
     fn translations_need_verification_and_keep_both_editions() {
         let a = title(
             "mangalib",

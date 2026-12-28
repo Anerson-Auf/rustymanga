@@ -23,10 +23,19 @@ pub fn normalized(title: &str) -> String {
 }
 
 pub(crate) fn title_key(title: &str) -> String {
-    normalized(title)
+    let name = normalized(title);
+    let name = name
         .trim_end_matches(['!', '！', '?', '？', '.', '…'])
-        .trim_end()
-        .to_owned()
+        .trim_end();
+    // Keep the separator itself: "1-2" must not collide with "12".
+    const DASHES: [char; 7] = ['-', '‐', '‑', '‒', '–', '—', '―'];
+    if !name.contains(DASHES) {
+        return name.to_owned();
+    }
+    name.split(DASHES)
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 pub(crate) fn known_kind(kind: &Option<MangaKind>) -> Option<&MangaKind> {
