@@ -1,6 +1,6 @@
 use super::{Book, Library, Status, Work};
 use crate::catalog::{EditionIndex, compatible_format};
-use crate::reader::{equivalent, known_kind, title_key};
+use crate::reader::{equivalent, known_kind, normalized, title_key};
 use domain::{MangaId, SearchResult};
 use std::{
     collections::{HashMap, HashSet},
@@ -8,6 +8,10 @@ use std::{
 };
 
 pub(crate) fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
+    compatible_names(a, b, false)
+}
+
+fn compatible_names(a: &SearchResult, b: &SearchResult, catalog: bool) -> bool {
     if matches!((a.year, b.year), (Some(x), Some(y)) if x != y) {
         return false;
     }
@@ -26,19 +30,43 @@ pub(crate) fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
     // MangaLib may repeat the English title as the original, whereas ReManga
     // supplies a slash-separated list of aliases. Only accept that mismatch
     // with an independent, matching English field and no second native title.
-    let (lib, alias) = match (a.id.source.as_str(), b.id.source.as_str()) {
-        ("mangalib" | "slashlib", "remanga") => (x, y),
-        ("remanga", "mangalib" | "slashlib") => (y, x),
+    let (lib, alias, lib_row, re_row) = match (a.id.source.as_str(), b.id.source.as_str()) {
+        ("mangalib" | "slashlib", "remanga") => (x, y, a, b),
+        ("remanga", "mangalib" | "slashlib") => (y, x, b, a),
         _ => return false,
     };
-    let (Some(en_a), Some(en_b)) = (&a.english_title, &b.english_title) else {
+    let (Some(en_a), Some(en_b)) = (&lib_row.english_title, &re_row.english_title) else {
         return false;
     };
-    alias.contains(" / ")
-        && lib.chars().any(|c| c.is_ascii_alphabetic())
-        && !lib.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
-        && lib == title_key(en_a)
-        && lib == title_key(en_b)
+    if !alias.contains(" / ")
+        || !lib.chars().any(|c| c.is_ascii_alphabetic())
+        || lib.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+    {
+        return false;
+    }
+    let en = title_key(en_a);
+    // MangaLib also puts romanized names here. Require explicit evidence
+    // from ReManga's aliases in addition to the two matching catalog titles.
+    (lib == en && lib == title_key(en_b))
+        || (catalog && en.contains(' ') && alias.split(" / ").any(|s| title_key(s) == en))
+}
+
+// Only relax the English article for the catalog. Personal library matching
+// and automatic progress reconciliation keep their stricter rules.
+fn catalog_title(a: &SearchResult, b: &SearchResult) -> bool {
+    if equivalent(a, b) {
+        return true;
+    }
+    let (Some(x), Some(y)) = (&a.english_title, &b.english_title) else {
+        return false;
+    };
+    let (x, y) = (title_key(x), title_key(y));
+    let x = x.strip_prefix("the ").unwrap_or(&x);
+    let y = y.strip_prefix("the ").unwrap_or(&y);
+    x == y
+        && x.contains(' ')
+        && a.title.split_whitespace().nth(1).is_some()
+        && normalized(&a.title) == normalized(&b.title)
 }
 
 // A bare one-word title is weak evidence for merging personal data.
@@ -444,14 +472,31 @@ impl Library {
         let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_work = HashMap::new();
         let mut seen = HashSet::new();
-        let mut counts = HashMap::new();
+        let mut homonyms = HashMap::new();
         for row in rows {
             if seen.insert(&row.id) {
-                *counts
+                homonyms
                     .entry((title_key(&row.title), &row.id.source))
-                    .or_insert(0usize) += 1;
+                    .or_insert_with(Vec::new)
+                    .push(row);
             }
         }
+        // When stripping punctuation creates a collision within a site, use
+        // exact spelling only if metadata also rules out all its other rows.
+        let unique = |row: &SearchResult, other: &SearchResult, key: &str| {
+            let Some(siblings) = homonyms.get(&(key.to_owned(), &row.id.source)) else {
+                return false;
+            };
+            match siblings.as_slice() {
+                [_] => true,
+                [a, b] => {
+                    normalized(&row.title) == normalized(&other.title)
+                        && normalized(&a.title) != normalized(&b.title)
+                        && !catalog_title(a, b)
+                }
+                _ => false,
+            }
+        };
         seen.clear();
         for row in rows {
             if !seen.insert(&row.id) {
@@ -463,15 +508,13 @@ impl Library {
             let indices = by_title.entry(key.clone()).or_default();
             let slot = exact
                 .or_else(|| {
-                    if counts[&(key.clone(), &row.id.source)] != 1 {
-                        return None;
-                    }
                     let mut possible = indices.iter().copied().filter(|&n| {
                         groups[n].iter().all(|other| {
-                            counts.get(&(key.clone(), &other.id.source)) == Some(&1)
-                                && can_join(other,row)
-                                && equivalent(other,row)
-                                && compatible(other,row)
+                            can_join(other, row)
+                                && unique(row, other, &key)
+                                && unique(other, row, &key)
+                                && catalog_title(other, row)
+                                && compatible_names(other, row, true)
                                 && !matches!((index.key(row), index.key(other)),(Some(a),Some(b)) if a!=b)
                         })
                     });

@@ -234,6 +234,54 @@ mod tests {
     }
 
     #[test]
+    fn english_article_and_missing_translation_do_not_split_pick_me_up() {
+        let mut ml = title("mangalib", "Выбери меня!", "Pick Me Up!");
+        ml.original_title = Some("pigmieob!".into());
+        ml.year = None;
+        let mut re = title("remanga", "Выбери меня!", "The Pick Me Up!");
+        re.year = Some(2022);
+        let mut buff = title("mangabuff", "Выбери меня!", "");
+        buff.english_title = None;
+        buff.year = None;
+        let mut other_ml = title("mangalib", "Выбери меня", "Pick me");
+        other_ml.kind = Some(MangaKind::Other("Комикс".into()));
+        other_ml.original_title = Some("HorrorTale pick me".into());
+        other_ml.id.external_id = "164027--horrortale-pick-me".into();
+        let mut other_re = title("remanga", "Выбери меня", "Pick me");
+        other_re.kind = Some(MangaKind::Other("Другое".into()));
+        other_re.original_title = Some("Undertale".into());
+        other_re.id.external_id = "pick-me".into();
+        other_re.year = Some(2018);
+        let lib = Library::default();
+        for order in [
+            [&re, &ml, &buff],
+            [&re, &buff, &ml],
+            [&ml, &re, &buff],
+            [&ml, &buff, &re],
+            [&buff, &re, &ml],
+            [&buff, &ml, &re],
+        ] {
+            let mut rows = order.map(Clone::clone).to_vec();
+            assert_eq!(lib.group_results(&rows).len(), 1);
+            let r = rows.iter_mut().find(|r| r.id == re.id).unwrap();
+            r.original_title =
+                Some("픽 미 업! / Infinite Gacha / Pick Me Up! / Me Escolhe!".into());
+            rows.extend([other_ml.clone(), other_re.clone()]);
+            let groups = lib.group_results(&rows);
+            assert_eq!(groups.len(), 3);
+            assert_eq!(groups[0].len(), 3);
+            assert_eq!(groups[0][0].id, rows[0].id);
+        }
+        re.original_title = Some("다른 작품입니다 / Infinite Gacha / Another Title".into());
+        assert_eq!(lib.group_results(&[ml.clone(), re.clone()]).len(), 2);
+        re.original_title = None;
+        for name in ["The Pick Me", "The Pick Me Up 2", "Pick Me Up Again"] {
+            re.english_title = Some(name.into());
+            assert_eq!(lib.group_results(&[ml.clone(), re.clone()]).len(), 2);
+        }
+    }
+
+    #[test]
     fn translations_need_verification_and_keep_both_editions() {
         let a = title(
             "mangalib",
