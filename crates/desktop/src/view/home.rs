@@ -485,7 +485,7 @@ impl Shell {
             .relative()
             .overflow_hidden()
             .bg(rgb(0x1b202b))
-            .when_some(self.backdrop.as_ref(), |b, (pic, _)| {
+            .when_some(self.backdrop(), |b, (pic, _)| {
                 b.child(
                     img(pic.image.clone())
                         .absolute()

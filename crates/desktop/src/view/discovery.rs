@@ -268,9 +268,9 @@ impl Shell {
             .rounded(px(13.))
             .bg(rgb(RAISED))
             .overflow_hidden();
-        if let Some(t) = self.covers.get(&item.id) {
+        if let Some(t) = self.covers.get(&item.id).and_then(|c| c.poster.as_ref()) {
             card = card.child(
-                img(t.poster.image.clone())
+                img(t.image.clone())
                     .rounded(px(13.))
                     .size_full()
                     .object_fit(ObjectFit::Cover),

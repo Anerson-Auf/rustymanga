@@ -1541,10 +1541,7 @@ impl Shell {
                     source(&t.seed.id.source),
                     discovery::meta(&t.seed)
                 ))
-                .text_color(rgb(self
-                    .backdrop
-                    .as_ref()
-                    .map_or(0x92bdff, |(_, accent)| *accent))),
+                .text_color(rgb(self.backdrop().map_or(0x92bdff, |(_, accent)| *accent))),
             )
             .child(
                 div()
@@ -1962,8 +1959,7 @@ impl Render for Shell {
             .bg(rgb(BG))
             .relative()
             .when_some(
-                self.backdrop
-                    .as_ref()
+                self.backdrop()
                     .filter(|_| self.tab().is_some_and(|t| t.reading.is_none())),
                 |b, (image, _)| {
                     b.child(

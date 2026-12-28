@@ -20,6 +20,7 @@ mod browse;
 #[cfg(windows)]
 mod browser;
 mod connection;
+mod covers;
 mod feed;
 mod grid;
 mod offline;
@@ -44,10 +45,6 @@ impl Drop for Job {
     fn drop(&mut self) {
         self.0.abort()
     }
-}
-struct Cover {
-    url: String,
-    poster: Texture,
 }
 struct Texture {
     image: Arc<RenderImage>,
@@ -220,7 +217,6 @@ struct Shell {
     fox: Texture,
     controls: view::reader::Controls,
     menu: Option<view::tabs::Menu>,
-    backdrop: Option<(Texture, u32)>,
     offline: offline::Offline,
     books: view::library::Shelves,
     search_name: Entity<InputState>,
@@ -267,9 +263,7 @@ struct Shell {
     active: Option<usize>,
     serial: usize,
     preview: view::preview::Preview,
-    covers: HashMap<domain::MangaId, Cover>,
-    cover_jobs: Vec<Job>,
-    cover_rev: usize,
+    covers: HashMap<domain::MangaId, covers::Cover>,
     pages: HashMap<usize, Vec<Texture>>,
     originals: HashMap<usize, PageSource>,
     decode_window: Option<(usize, usize)>,
@@ -418,7 +412,6 @@ fn main() {
                         controls: Default::default(),
                         books: Default::default(),
                         menu: None,
-                        backdrop: None,
                         offline: offline::Offline {
                             dir: base.join("Downloads"),
                             ..Default::default()
@@ -483,8 +476,6 @@ fn main() {
                         serial: 0,
                         preview: Default::default(),
                         covers: HashMap::new(),
-                        cover_jobs: vec![],
-                        cover_rev: 0,
                         pages: HashMap::new(),
                         originals: HashMap::new(),
                         decode_window: None,
@@ -512,6 +503,13 @@ fn main() {
                         return shell;
                     }
                     shell.watch_picker(cx);
+                    cx.observe_window_activation(window, |s, w, cx| {
+                        if w.is_window_active() {
+                            s.restore_covers(cx);
+                            w.refresh();
+                        }
+                    })
+                    .detach();
                     shell.start_hide_timer(cx);
                     #[cfg(debug_assertions)]
                     if std::env::args().any(|a| a == "--probe-pages")

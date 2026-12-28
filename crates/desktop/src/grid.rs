@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const MAX_COVERS: usize = 48;
+
 pub(super) struct Grid {
     pub columns: usize,
     pub size: f32,
@@ -16,7 +18,7 @@ impl Grid {
         Self {
             columns,
             size,
-            capacity: columns * rows.clamp(2, 48 / columns),
+            capacity: columns * rows.clamp(2, MAX_COVERS / columns),
         }
     }
 }
@@ -36,7 +38,7 @@ impl Shell {
         {
             self.per_page = grid.capacity;
             self.offset = self.offset / self.per_page * self.per_page;
-            self.refresh_covers(cx);
+            self.resize_covers(cx);
         }
         grid
     }
