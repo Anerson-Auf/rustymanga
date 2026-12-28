@@ -946,7 +946,9 @@ impl Shell {
                     b.child(
                         btn(
                             "keep-reading",
-                            if width < 830. {
+                            if t.session == Session::Private {
+                                tr!("Save progress", "Вести историю")
+                            } else if width < 830. {
                                 tr!("Save", "Сохранить")
                             } else {
                                 tr!("Keep reading", "Продолжить читать")
@@ -1443,11 +1445,21 @@ impl Shell {
             } else {
                 let seed = t.seed.clone();
                 let id = t.id;
+                let session = t.session;
                 info = info.child(
                     btn("reload", tr!("Reload", "Загрузить снова"), true).on_click(cx.listener(
                         move |s, _, _, cx| {
                             s.tabs.retain(|tab| tab.id != id);
-                            s.open(seed.clone(), cx)
+                            if session.temporary() {
+                                let mode = if session == Session::Trial {
+                                    Session::TrialPending
+                                } else {
+                                    session
+                                };
+                                s.temporary_tab(seed.clone(), mode, cx)
+                            } else {
+                                s.open(seed.clone(), cx)
+                            }
                         },
                     )),
                 )
@@ -1550,10 +1562,22 @@ impl Shell {
             );
         if t.session.temporary() {
             info = info.child(
-                label(tr!(
-                    "Private • Progress is not saved",
-                    "Приватно · Прогресс не сохраняется"
-                ))
+                label(if t.session == Session::Private {
+                    tr!(
+                        "Private • Progress is not saved",
+                        "Приватно · Прогресс не сохраняется"
+                    )
+                } else if t.discovering && t.session == Session::TrialPending {
+                    tr!(
+                        "Finding the first available chapter…",
+                        "Ищем первую доступную главу…"
+                    )
+                } else {
+                    tr!(
+                        "Sample · Progress is not saved",
+                        "Проба · Прогресс не сохраняется"
+                    )
+                })
                 .text_color(rgb(0x9ec5ff)),
             );
         } else if t.archive.is_none() {

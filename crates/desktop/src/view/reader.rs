@@ -796,7 +796,11 @@ impl Shell {
             line = line.child(
                 btn(
                     "keep-at-end",
-                    tr!("Keep reading", "Продолжить читать"),
+                    if t.session == Session::Private {
+                        tr!("Save progress", "Вести историю")
+                    } else {
+                        tr!("Keep reading", "Продолжить читать")
+                    },
                     true,
                 )
                 .on_click(cx.listener(|s, _, _, cx| s.keep_reading(cx))),

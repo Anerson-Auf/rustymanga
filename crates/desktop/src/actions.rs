@@ -298,6 +298,7 @@ impl Shell {
         {
             let previous = self.tabs.remove(i);
             self.tab_mut(id).unwrap().fixed = previous.fixed;
+            self.tabs.sort_by_key(|t| !t.fixed);
         }
         self.tab_mut(id).unwrap().session = Session::Normal;
         self.library.link_existing(&seed);
@@ -626,6 +627,13 @@ impl Shell {
             ));
             cx.notify();
             return;
+        }
+        // An explicit choice while other sites are still loading wins over auto-start.
+        if let Some(id) = self.active
+            && let Some(t) = self.tab_mut(id)
+            && t.session == Session::TrialPending
+        {
+            t.session = Session::Trial;
         }
         if manual.is_none() && !resume && self.use_prefetch(idx, cx) {
             return;
