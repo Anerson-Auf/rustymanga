@@ -36,7 +36,7 @@ pub fn kind_label(k: &MangaKind) -> &str {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum FacetKind {
     Genre,
     Tag,
@@ -51,13 +51,13 @@ impl FacetKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Facet {
     pub kind: FacetKind,
     pub name: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct FacetFilter {
     pub facet: Facet,
     pub excluded: bool,
@@ -78,7 +78,7 @@ impl Facet {
     }
 }
 
-#[derive(Default, Debug, Clone, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Query {
     pub any_genre: bool,
     pub facets: Vec<FacetFilter>,

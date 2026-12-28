@@ -1,6 +1,8 @@
 pub mod home;
 mod identity;
 mod reading;
+mod searches;
+pub use searches::SavedSearch;
 pub use reading::Opening;
 pub mod interests;
 pub mod picks;
@@ -135,6 +137,7 @@ pub struct Work {
 #[serde(default)]
 pub struct Collection {
     pub tabs: Vec<SavedTab>,
+    pub searches: Vec<SavedSearch>,
     pub desktop_tabs: Vec<SearchResult>,
     pub dismissed: Vec<SearchResult>,
     dismissed_ids: Vec<(MangaId, Vec<MangaId>)>,
@@ -161,6 +164,7 @@ impl Default for Collection {
     fn default() -> Self {
         Self {
             tabs: vec![],
+            searches: vec![],
             desktop_tabs: vec![],
             dismissed: vec![],
             dismissed_ids: vec![],
