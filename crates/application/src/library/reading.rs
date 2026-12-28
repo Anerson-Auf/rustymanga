@@ -89,27 +89,41 @@ impl Library {
     }
 
     pub fn dismissed(&self, item: &SearchResult) -> bool {
+        self.dismissed_seed(item).is_some()
+    }
+
+    fn dismissed_seed(&self, item: &SearchResult) -> Option<&MangaId> {
         let c = &self.collection;
         if c.dismissed.is_empty() {
-            return false;
+            return None;
         }
-        if c.dismissed.iter().any(|d| d.id == item.id) {
-            return true;
+        if let Some(d) = c.dismissed.iter().find(|d| d.id == item.id) {
+            return Some(&d.id);
         }
-        if c.dismissed_ids
+        if let Some((id, _)) = c
+            .dismissed_ids
             .iter()
-            .any(|(id, ids)| ids.contains(&item.id) && !self.separated(id, &item.id))
+            .find(|(id, ids)| ids.contains(&item.id) && !self.separated(id, &item.id))
         {
-            return true;
+            return Some(id);
         }
         let linked = self.work(&item.id);
-        c.dismissed.iter().any(|d| {
-            linked.is_some_and(|w| w.matches(&d.id))
-                || (d.id.source != item.id.source
-                    && crate::catalog::compatible_format(d, item)
-                    && same_title(d, item)
-                    && !self.separated(&d.id, &item.id))
-        })
+        c.dismissed
+            .iter()
+            .find(|d| {
+                linked.is_some_and(|w| w.matches(&d.id))
+                    || (d.id.source != item.id.source
+                        && crate::catalog::compatible_format(d, item)
+                        && same_title(d, item)
+                        && !self.separated(&d.id, &item.id))
+            })
+            .map(|d| &d.id)
+    }
+
+    pub fn restore_dismissed_item(&mut self, item: &SearchResult) {
+        if let Some(id) = self.dismissed_seed(item).cloned() {
+            self.restore_dismissed(&id);
+        }
     }
 
     pub fn dismiss(&mut self, item: &SearchResult, aliases: Vec<MangaId>) {
@@ -195,6 +209,7 @@ mod tests {
         book.chapters.push(chapter(&item, "3", None));
         assert_eq!(lib.track(&item, &book), 3);
         assert!(!lib.work(&item.id).unwrap().waiting());
+        assert_eq!(lib.work(&item.id).unwrap().fresh.len(), 3);
         assert_eq!(lib.track(&item, &book), 0);
     }
 
@@ -209,7 +224,7 @@ mod tests {
         assert!(!lib.collection.hide_dismissed);
         assert!(lib.collection.works.is_empty());
         assert_eq!(lib.collection.dismissed.len(), 1);
-        lib.restore_dismissed(&item.id);
+        lib.restore_dismissed_item(&other);
         assert!(!lib.dismissed(&other));
     }
 }

@@ -298,6 +298,11 @@ fn desktop_tabs_do_not_create_reading_history_or_echo_from_phone() {
     assert_eq!(phone.collection.desktop_tabs[0].id, item.id);
     assert!(phone.collection.works.is_empty() && phone.history.is_empty());
     assert!(Snapshot::from_library(&phone).0.is_empty());
+    let closed = Snapshot::from_desktop(&phone, vec![]);
+    server.merge(&closed, &desktop, true);
+    server.apply(&mut phone);
+    assert!(phone.collection.desktop_tabs.is_empty());
+    assert!(phone.collection.works.is_empty());
     server.merge(&Snapshot::from_desktop(&book(1, 1), vec![]), &desktop, true);
     server.apply(&mut phone);
     assert!(phone.collection.desktop_tabs.is_empty());

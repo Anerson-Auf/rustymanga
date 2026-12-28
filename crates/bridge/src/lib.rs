@@ -67,16 +67,20 @@ impl Snapshot {
 
     pub fn from_desktop(lib: &Library, tabs: Vec<domain::SearchResult>) -> Self {
         let mut snapshot = Self::from_library(lib);
-        snapshot.set_tabs(tabs);
+        snapshot.set_tabs(tabs, lib.collection.desktop_tabs.first());
         snapshot
     }
 
     // Keep the existing array wire format. Only desktop publishes a tab list.
     // An empty library may still have open cards; its carrier is never imported as a work.
-    fn set_tabs(&mut self, mut tabs: Vec<domain::SearchResult>) {
+    fn set_tabs(
+        &mut self,
+        mut tabs: Vec<domain::SearchResult>,
+        previous: Option<&domain::SearchResult>,
+    ) {
         tabs.truncate(40);
         if self.0.is_empty()
-            && let Some(item) = tabs.first()
+            && let Some(item) = tabs.first().or(previous)
         {
             let work = Library::default().work_mut(item).clone();
             self.0.push(Record {
@@ -132,9 +136,9 @@ impl Snapshot {
     }
 
     fn matching(&self, item: &Work) -> Option<&Record> {
-        self.0
-            .iter()
-            .find(|r| r.work.matches(&item.item.id) || item.matches(&r.work.item.id))
+        self.0.iter().find(|r| {
+            !r.tabs_only && (r.work.matches(&item.item.id) || item.matches(&r.work.item.id))
+        })
     }
     pub fn apply(&self, lib: &mut Library) {
         if let Some(tabs) = self.0.first().and_then(|r| r.desktop_tabs.as_ref()) {
@@ -272,7 +276,14 @@ impl Snapshot {
         self.0.retain(|r| !r.tabs_only);
         self.merge_works(incoming, base, authoritative);
         if let Some(tabs) = tabs {
-            self.set_tabs(tabs);
+            self.set_tabs(
+                tabs,
+                incoming
+                    .0
+                    .first()
+                    .or_else(|| base.0.first())
+                    .map(|r| &r.work.item),
+            );
         }
     }
 

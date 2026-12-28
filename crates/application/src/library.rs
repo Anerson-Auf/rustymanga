@@ -480,6 +480,14 @@ impl Library {
             w.known.retain(|key| !closed.contains(key));
         }
         w.checked = true;
+        let reached = w.waiting() && unread >= w.wait_for;
+        if reached {
+            w.fresh = present
+                .iter()
+                .filter(|key| !ignored.contains(*key))
+                .cloned()
+                .collect();
+        }
         let known: HashSet<_> = w.known.iter().collect();
         let added: Vec<_> = present.into_iter().filter(|n| !known.contains(n)).collect();
         // Remember hidden and previously skipped rows without reporting them
@@ -488,7 +496,7 @@ impl Library {
         for key in added {
             if !initial && !ignored.contains(&key) {
                 n += 1;
-                if w.watch {
+                if w.watch && !reached {
                     w.fresh.push(key.clone());
                 }
             }
