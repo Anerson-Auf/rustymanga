@@ -1248,7 +1248,7 @@ impl Shell {
                         .gap_3()
                         .bg(rgb(PANEL));
                     if let Some(error) = self.errors.get(&i) {
-                        skeleton = skeleton.child(label(error.clone())).child(
+                        skeleton = skeleton.child(label(i18n::message(error))).child(
                             btn("retry", tr!("Retry", "Повторить"), true).on_click(cx.listener(
                                 move |s, _, _, cx| {
                                     cx.stop_propagation();

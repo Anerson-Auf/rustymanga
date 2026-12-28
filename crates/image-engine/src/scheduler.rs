@@ -71,6 +71,21 @@ fn secondary_page(request: &ImageRequest, status: reqwest::StatusCode) -> Option
     Some(other)
 }
 
+fn account_page_error(error: &crate::ImageError) -> &'static str {
+    let crate::ImageError::Http(http) = error else {
+        return "Ошибка ответа";
+    };
+    match http.status().map(|status| status.as_u16()) {
+        Some(401) => "Нужен вход",
+        Some(403) => "Доступ ограничен",
+        Some(404 | 410) => "Страница не найдена",
+        Some(429) => "Лимит запросов",
+        Some(500..=599) => "Сайт не отвечает",
+        None => "Ошибка сети",
+        _ => "Ошибка ответа",
+    }
+}
+
 pub struct ImageEngine {
     loader: CachedImageLoader,
     disk: Option<Arc<Disk>>,
@@ -204,7 +219,7 @@ impl ImageEngine {
                 self.loader
                     .uncached(req.clone())
                     .await
-                    .map_err(|_| "Изображение доступно только на сайте")?
+                    .map_err(|error| account_page_error(&error))?
                     .bytes,
             )
         } else if let Some(img) = self.loader.cache().get(&req) {
@@ -320,6 +335,30 @@ mod tests {
         req.url.set_query(None);
         req.headers.remove(REFERER);
         assert!(secondary_page(&req, down).is_none());
+    }
+
+    #[tokio::test]
+    async fn account_page_distinguishes_denial_from_transport_errors() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let server = MockServer::start().await;
+        let engine = ImageEngine::new(None).unwrap();
+        let url = server.uri();
+        for (code, expected) in [(403, "Доступ ограничен"), (503, "Сайт не отвечает")]
+        {
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(code))
+                .mount(&server)
+                .await;
+            let result = engine.page_source(&url, "", Priority::Account).await;
+            assert_eq!(result.err().as_deref(), Some(expected));
+            server.reset().await;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let result = engine.page_source(&url, "", Priority::Account).await;
+        assert_eq!(result.err().as_deref(), Some("Ошибка сети"));
     }
 
     #[tokio::test]

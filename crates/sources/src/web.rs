@@ -554,6 +554,10 @@ impl WebSource {
             Com => {
                 let d = data(body)?;
                 let host = d["host"].as_str().ok_or("Нет адреса")?;
+                let host = match (host, d["host_ru"].as_str()) {
+                    ("img.com-x.life", Some("rus.com-x.life")) => "rus.com-x.life",
+                    _ => host,
+                };
                 for img in d["images"]
                     .as_array()
                     .ok_or("Нет страниц")?
@@ -950,6 +954,33 @@ mod tests {
             "https://img.com-x.life/comix/a.jpg"
         );
         assert!(s.pages("verification").is_err());
+    }
+    #[test]
+    fn com_chapter_uses_only_the_advertised_regional_host() {
+        let site = WebSource::new(Com).unwrap();
+        for (host, regional, expected) in [
+            ("img.com-x.life", "rus.com-x.life", "rus.com-x.life"),
+            ("img.com-x.life", "rus.com-x.life.example", "img.com-x.life"),
+            ("img.com-x.life", "", "img.com-x.life"),
+            ("other.com-x.life", "rus.com-x.life", "other.com-x.life"),
+        ] {
+            let data = serde_json::json!({
+                "host": host,
+                "host_ru": regional,
+                "images": ["34840/1146409/01.jpg?a=1&b=2", "34840/1146409/02.jpg"]
+            });
+            let pages = site.pages(&format!("window.__DATA__ = {data};")).unwrap();
+            assert_eq!(pages.len(), 2);
+            assert_eq!(
+                pages[0].image_url,
+                format!("https://{expected}/comix/34840/1146409/01.jpg?a=1&b=2")
+            );
+            assert_eq!(pages[1].index, 1);
+            assert_eq!(
+                pages[1].image_url,
+                format!("https://{expected}/comix/34840/1146409/02.jpg")
+            );
+        }
     }
     #[test]
     fn timeline_readmanga() {
