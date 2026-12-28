@@ -367,6 +367,11 @@ impl Shell {
 
     fn choose_priority(&mut self, pref: Option<Preference>, cx: &mut Cx) {
         let Some(tab) = self.tab() else { return };
+        if tab.session.temporary() {
+            self.tab_mut(tab.id).unwrap().preferred = pref;
+            cx.notify();
+            return;
+        }
         let seed = tab.seed.clone();
         if let Some(book) = tab.book.clone() {
             self.library.track(&seed, &book);

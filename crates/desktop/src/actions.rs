@@ -274,7 +274,44 @@ impl Shell {
     }
 
     fn ensure_tab(&mut self, seed: SearchResult, cx: &mut Cx) -> Option<usize> {
-        if let Some(index) = self.tabs.iter().position(|t| t.seed.id == seed.id) {
+        self.make_tab(seed, Session::Normal, cx)
+    }
+
+    pub(super) fn temporary_tab(&mut self, seed: SearchResult, session: Session, cx: &mut Cx) {
+        self.menu = None;
+        self.preview.dismiss();
+        if let Some(index) = self.make_tab(seed, session, cx) {
+            self.activate(self.tabs[index].id, cx);
+        }
+    }
+
+    pub(super) fn keep_reading(&mut self, cx: &mut Cx) {
+        let Some(t) = self.tab().filter(|t| t.session.temporary()) else {
+            return;
+        };
+        let (id, seed, reading) = (t.id, t.seed.clone(), t.reading.is_some());
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.session == Session::Normal && t.seed.id == seed.id)
+        {
+            let previous = self.tabs.remove(i);
+            self.tab_mut(id).unwrap().fixed = previous.fixed;
+        }
+        self.tab_mut(id).unwrap().session = Session::Normal;
+        self.library.link_existing(&seed);
+        if reading {
+            self.record(false, cx);
+        }
+        self.persist(cx);
+    }
+
+    fn make_tab(&mut self, seed: SearchResult, session: Session, cx: &mut Cx) -> Option<usize> {
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| t.seed.id == seed.id && t.session == session)
+        {
             return Some(index);
         }
         let source = self.registry.get(&seed.id.source)?;
@@ -282,7 +319,9 @@ impl Shell {
         let id = self.serial;
         let registry = self.registry.clone();
         let selected = seed.clone();
-        self.library.link_existing(&seed);
+        if !session.temporary() {
+            self.library.link_existing(&seed);
+        }
         let plan = self
             .library
             .edition_plan(&seed.id, self.editions.ids(&seed.id));
@@ -293,7 +332,8 @@ impl Shell {
             move |s, info, cx| {
                 let mut enriched = false;
                 if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
-                    if let Some(info) = info.as_ref()
+                    if !t.session.temporary()
+                        && let Some(info) = info.as_ref()
                         && s.library.work(&t.seed.id).is_some()
                     {
                         let work = s.library.work_mut(&t.seed);
@@ -366,6 +406,7 @@ impl Shell {
             .or_else(|| mark.and_then(|m| m.preferred.clone()));
         self.tabs.push(Tab {
             id,
+            session,
             seed,
             book: None,
             discovering: true,
@@ -432,6 +473,7 @@ impl Shell {
             return;
         };
         if !partial
+            && !t.session.temporary()
             && self
                 .library
                 .work(&t.seed.id)
@@ -439,7 +481,10 @@ impl Shell {
         {
             self.library.track(&t.seed, &book);
         }
-        let mark = self.library.find(&t.seed.id);
+        let mark = self
+            .library
+            .find(&t.seed.id)
+            .filter(|_| !t.session.temporary());
         let saved = mark.and_then(|m| {
             book.chapters
                 .iter()
@@ -485,7 +530,10 @@ impl Shell {
         t.book = Some(book);
     }
     pub(super) fn toggle_splits(&mut self, id: usize, cx: &mut Cx) {
-        let Some(t) = self.tab().filter(|t| t.id == id && t.archive.is_none()) else {
+        let Some(t) = self
+            .tab()
+            .filter(|t| t.id == id && t.archive.is_none() && !t.session.temporary())
+        else {
             return;
         };
         let Some(book) = t.book.clone() else { return };
@@ -654,7 +702,7 @@ impl Shell {
         let reg = self.registry.clone();
         let offset = self
             .tab()
-            .filter(|t| resume && t.chapter == idx)
+            .filter(|t| !t.session.temporary() && resume && t.chapter == idx)
             .filter(|t| {
                 self.library.find(&t.seed.id).is_some_and(|mark| {
                     t.book
@@ -785,7 +833,7 @@ impl Shell {
                     let continuing = t.reading.is_some();
                     t.reading = Some(reading);
                     t.private = private;
-                    if private
+                    if private && !t.session.temporary()
                         && !s
                             .library
                             .accounts
@@ -846,7 +894,10 @@ impl Shell {
         cx.notify()
     }
     pub fn record(&mut self, toggle: bool, cx: &mut Cx) {
-        if self.tab().is_some_and(|t| t.archive.is_some()) {
+        if self
+            .tab()
+            .is_some_and(|t| t.archive.is_some() || t.session.temporary())
+        {
             return;
         }
         let Some(t) = self.tab() else { return };

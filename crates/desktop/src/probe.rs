@@ -95,6 +95,7 @@ impl Shell {
             preferred: None,
             jump: None,
             private: false,
+            session: Session::Normal,
             denied: None,
             error: None,
             busy: false,

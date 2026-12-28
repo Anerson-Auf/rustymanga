@@ -236,7 +236,14 @@ impl Shell {
         }));
         for t in &self.tabs {
             let id = t.id;
-            let title = if t.fixed {
+            let title = if t.session.temporary() {
+                let mode = if t.session == Session::Private {
+                    tr!("Private", "Приватно")
+                } else {
+                    tr!("Sample", "Проба")
+                };
+                format!("{mode} · {}", t.seed.title)
+            } else if t.fixed {
                 format!("◆  {}", t.seed.title)
             } else {
                 t.seed.title.clone()
@@ -753,7 +760,7 @@ impl Shell {
                         )
                     }),
             )
-            .when(t.archive.is_none(), |b| {
+            .when(t.archive.is_none() && !t.session.temporary(), |b| {
                 let enabled = t.rows.exclude;
                 let title = tr!("Hide split chapters", "Исключить дробление");
                 let tip = tr!(
@@ -901,7 +908,28 @@ impl Shell {
                     ))
                     .flex_shrink_0(),
                 )
-                .when(t.archive.is_none(), |b| {
+                .when(t.session.temporary(), |b| {
+                    b.child(
+                        btn(
+                            "keep-reading",
+                            if width < 830. {
+                                tr!("Save", "Сохранить")
+                            } else {
+                                tr!("Keep reading", "Продолжить читать")
+                            },
+                            true,
+                        )
+                        .tooltip(|w, cx| {
+                            Tooltip::new(tr!(
+                                "Save this position and start recording progress",
+                                "Сохранить это место и включить запись прогресса"
+                            ))
+                            .build(w, cx)
+                        })
+                        .on_click(cx.listener(|s, _, _, cx| s.keep_reading(cx))),
+                    )
+                })
+                .when(t.archive.is_none() && !t.session.temporary(), |b| {
                     b.child(
                         btn(
                             "pin",
@@ -1344,10 +1372,11 @@ impl Shell {
                     }))
                 });
         }
-        let started = self
-            .library
-            .find(&t.seed.id)
-            .is_some_and(|m| !m.number.is_empty());
+        let started = !t.session.temporary()
+            && self
+                .library
+                .find(&t.seed.id)
+                .is_some_and(|m| !m.number.is_empty());
         let small = width < 890.;
         let poster_width = if small { 146. } else { (width * 0.2).min(242.) };
         let mut info = col()
@@ -1391,20 +1420,45 @@ impl Shell {
             }
         }
         let favorite = self.library.find(&t.seed.id).is_some_and(|m| m.favorite);
-        if t.book.as_ref().is_some_and(|b| !b.chapters.is_empty()) {
+        if t.session.temporary() {
             info = info.child(
                 btn(
-                    "favorite",
-                    if favorite {
-                        tr!("★  In favorites", "★  В избранном")
-                    } else {
-                        tr!("Add to favorites", "В избранное")
-                    },
+                    "end-private",
+                    tr!("Exit private mode", "Вести историю"),
                     false,
                 )
                 .bg(rgb(RAISED))
-                .on_click(cx.listener(|s, _, _, cx| s.record(true, cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.keep_reading(cx))),
             );
+        } else if t.book.as_ref().is_some_and(|b| !b.chapters.is_empty()) {
+            let seed = t.seed.clone();
+            info = info
+                .child(
+                    btn("private-read", tr!("Read privately", "Приватно"), false)
+                        .tooltip(|w, cx| {
+                            Tooltip::new(tr!(
+                                "Choose a chapter without saving progress",
+                                "Выбрать главу без сохранения прогресса"
+                            ))
+                            .build(w, cx)
+                        })
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.temporary_tab(seed.clone(), Session::Private, cx)
+                        })),
+                )
+                .child(
+                    btn(
+                        "favorite",
+                        if favorite {
+                            tr!("★  In favorites", "★  В избранном")
+                        } else {
+                            tr!("Add to favorites", "В избранное")
+                        },
+                        false,
+                    )
+                    .bg(rgb(RAISED))
+                    .on_click(cx.listener(|s, _, _, cx| s.record(true, cx))),
+                );
         }
         if let Some(site) = self.registry.get(&t.seed.id.source) {
             let path = match t.seed.id.source.as_str() {
@@ -1460,7 +1514,15 @@ impl Shell {
                     .or_else(|| t.seed.english_title.clone()),
                 |b, v| b.child(label(v)),
             );
-        if t.archive.is_none() {
+        if t.session.temporary() {
+            info = info.child(
+                label(tr!(
+                    "Private • Progress is not saved",
+                    "Приватно · Прогресс не сохраняется"
+                ))
+                .text_color(rgb(0x9ec5ff)),
+            );
+        } else if t.archive.is_none() {
             info = info.child(self.score_bar(t, cx));
         }
         if started
@@ -1622,9 +1684,11 @@ impl Shell {
             }
             info = info.child(sites);
         }
-        info = info
-            .child(self.edition_panel(t, cx))
-            .child(self.library_edit(t, cx));
+        if !t.session.temporary() {
+            info = info
+                .child(self.edition_panel(t, cx))
+                .child(self.library_edit(t, cx));
+        }
         if let Some(details) = &t.info {
             if !details.credits.is_empty() {
                 let id = t.id;

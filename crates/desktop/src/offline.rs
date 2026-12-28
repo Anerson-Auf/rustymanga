@@ -324,6 +324,7 @@ impl Shell {
                     preferred: None,
                     jump: None,
                     private: false,
+                    session: Session::Normal,
                     denied: None,
                     error: None,
                     busy: false,
@@ -347,7 +348,7 @@ impl Shell {
     }
     pub fn after_open(&mut self, cx: &mut Cx) {
         let Some(t) = self.tab() else { return };
-        if t.archive.is_some() || t.private {
+        if t.archive.is_some() || t.private || t.session.temporary() {
             return;
         }
         let Some(book) = &t.book else { return };

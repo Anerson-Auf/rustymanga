@@ -235,7 +235,7 @@ impl Shell {
         let Some(r) = &t.reading else { return };
         let page = t.page;
         let referer = r.referer;
-        let private = t.private;
+        let private = t.private || t.session.temporary();
         let archive = t.archive.clone();
         let mut range = page_window(page, r.pages.len());
         range.end = range.end.max(page + ahead + 1);
@@ -560,7 +560,10 @@ impl Shell {
             .position(|p| p.matches(&t.seed.id, &ch.number, ch.volume.as_deref(), t.page))
     }
     pub fn pin(&mut self, cx: &mut Cx) {
-        if self.tab().is_some_and(|t| t.archive.is_some()) {
+        if self
+            .tab()
+            .is_some_and(|t| t.archive.is_some() || t.session.temporary())
+        {
             return;
         }
         let Some(t) = self.tab() else { return };

@@ -82,7 +82,7 @@ impl Shell {
     pub fn save_options(&mut self, cx: &mut Cx) {
         if let Some(seed) = self
             .tab()
-            .filter(|t| t.archive.is_none())
+            .filter(|t| t.archive.is_none() && !t.session.temporary())
             .map(|t| t.seed.clone())
         {
             let opts = &mut self.controls.options;
@@ -578,6 +578,7 @@ impl Shell {
         }
         let Some(t) = self.tab() else { return };
         if t.private
+            || t.session.temporary()
             || t.discovering
             || t.reading
                 .as_ref()
@@ -791,6 +792,15 @@ impl Shell {
                     }
                 })),
             );
+        } else if t.session.temporary() {
+            line = line.child(
+                btn(
+                    "keep-at-end",
+                    tr!("Keep reading", "Продолжить читать"),
+                    true,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.keep_reading(cx))),
+            );
         } else {
             let watch = self.library.work(&t.seed.id).is_some_and(|w| w.watch);
             line = line
@@ -850,7 +860,7 @@ impl Shell {
         let url = p.image_url.clone();
         let archive = t.archive.clone();
         let referer = r.referer;
-        let priority = if t.private {
+        let priority = if t.private || t.session.temporary() {
             Priority::Account
         } else {
             Priority::Cover

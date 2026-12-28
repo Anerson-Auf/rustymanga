@@ -74,9 +74,9 @@ impl Library {
         self.history.iter().filter(|m| {
             !m.number.is_empty()
                 && self.filters.allows(m.kind.as_ref())
-                && self
-                    .work(&m.id)
-                    .is_none_or(|w| matches!(w.status, Status::Reading | Status::None))
+                && self.work(&m.id).is_none_or(|w| {
+                    !w.waiting() && matches!(w.status, Status::Reading | Status::None)
+                })
         })
     }
 }

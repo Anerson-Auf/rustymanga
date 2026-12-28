@@ -204,6 +204,7 @@ impl Shell {
     ) -> Option<impl IntoElement + use<>> {
         let t = self.preview.target.as_ref().filter(|t| t.visible)?;
         let item = &t.item;
+        let sample = item.clone();
         let size = w.viewport_size();
         let (x, width, forward) = placement(
             size.width.into(),
@@ -248,6 +249,13 @@ impl Shell {
                     .text_size(px(19.))
                     .font_weight(FontWeight::BOLD)
                     .child(item.title.clone()),
+            )
+            .child(
+                btn("trial", tr!("Try first chapter", "Попробовать"), true)
+                    .h(px(30.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.temporary_tab(sample.clone(), Session::TrialPending, cx)
+                    })),
             );
         if self.section == Section::Catalog
             && let Some(terms) = self.editions.skipped.get(item.id.source.as_str())

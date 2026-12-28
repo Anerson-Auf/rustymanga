@@ -57,6 +57,13 @@ fn qr(endpoint: &Endpoint) -> Option<Arc<RenderImage>> {
 }
 
 impl Shell {
+    fn sharing_snapshot(&self) -> Snapshot {
+        Snapshot::from_desktop(
+            &self.library,
+            self.capture_tabs().into_iter().map(|t| t.item).collect(),
+        )
+    }
+
     pub fn resume_links(&mut self, cx: &mut Cx) {
         let dir = &self.connection.pairing.dir;
         if self.save.is_some() && Link::path(dir, Mode::Direct).is_file() {
@@ -196,7 +203,7 @@ impl Shell {
                     s.listen_phone(cx);
                     return;
                 };
-                let current = Snapshot::from_library(&s.library);
+                let current = s.sharing_snapshot();
                 let initial = current.clone();
                 s.connection.pairing.accept = Some(s.run(
                     cx,
@@ -208,7 +215,7 @@ impl Shell {
                     },
                     move |s, result, cx| {
                         if let Ok(Ok(mut merged)) = result {
-                            merged.merge(&Snapshot::from_library(&s.library), &initial, false);
+                            merged.merge(&s.sharing_snapshot(), &initial, false);
                             s.apply_exchange(&merged, cx);
                             s.hide_pairing();
                             s.connection.pairing.status =
@@ -334,7 +341,7 @@ impl Shell {
         }
         self.connection.pairing.pending = None;
         let dir = self.connection.pairing.dir.clone();
-        let initial = Snapshot::from_library(&self.library);
+        let initial = self.sharing_snapshot();
         let local = initial.clone();
         self.connection.pairing.status =
             tr!("Connecting to server…", "Подключаемся к серверу…").into();
@@ -352,7 +359,7 @@ impl Shell {
                 s.connection.pairing.sync = None;
                 if let Ok(Some((link, mut merged))) = result {
                     let acknowledged = link.acknowledge(&merged).is_ok();
-                    merged.merge(&Snapshot::from_library(&s.library), &initial, true);
+                    merged.merge(&s.sharing_snapshot(), &initial, true);
                     s.apply_exchange(&merged, cx);
                     s.connection.pairing.status = if acknowledged {
                         tr!("Synced with server", "Синхронизировано с сервером").into()

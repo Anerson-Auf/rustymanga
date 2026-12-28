@@ -225,7 +225,34 @@ impl Shell {
         self.jump_to_pin(id, cx)
     }
     pub fn jump_to_pin(&mut self, id: usize, cx: &mut Cx) {
+        let active = self.active == Some(id);
         let Some(t) = self.tab_mut(id) else { return };
+        if t.session == Session::TrialPending {
+            if !active || t.discovering {
+                return;
+            }
+            let Some(book) = t.book.as_ref() else {
+                return;
+            };
+            t.session = Session::Trial;
+            if let Some(index) = book
+                .chapters
+                .iter()
+                .enumerate()
+                .position(|(i, c)| c.accessible() && !t.rows.parents.contains_key(&i))
+            {
+                self.read(index, None, false, cx);
+            } else if t.error.is_none() {
+                t.error = Some(
+                    tr!(
+                        "No chapters available to sample",
+                        "Нет доступных глав для пробы"
+                    )
+                    .into(),
+                );
+            }
+            return;
+        }
         let (Some(mark), Some(book)) = (&t.jump, &t.book) else {
             return;
         };

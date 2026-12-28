@@ -59,7 +59,23 @@ fn texture(mut rgba: image::RgbaImage) -> Texture {
     let image = Arc::new(RenderImage::new([image::Frame::new(rgba)]));
     Texture { image, ratio }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Session {
+    #[default]
+    Normal,
+    Private,
+    TrialPending,
+    Trial,
+}
+
+impl Session {
+    fn temporary(self) -> bool {
+        self != Self::Normal
+    }
+}
+
 struct Tab {
+    session: Session,
     id: usize,
     seed: SearchResult,
     book: Option<Arc<Book>>,

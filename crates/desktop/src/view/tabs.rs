@@ -34,6 +34,9 @@ pub(crate) enum Menu {
 impl Shell {
     pub fn remember_closed(&mut self, index: usize) {
         let t = self.tabs.remove(index);
+        if t.session.temporary() {
+            return;
+        }
         let saved = SavedTab {
             item: t.seed.clone(),
             pinned: t.fixed,
@@ -94,7 +97,7 @@ impl Shell {
     pub fn capture_tabs(&self) -> Vec<SavedTab> {
         self.tabs
             .iter()
-            .filter(|t| t.archive.is_none())
+            .filter(|t| t.archive.is_none() && !t.session.temporary())
             .take(40)
             .map(|t| SavedTab {
                 item: t.seed.clone(),
@@ -127,6 +130,7 @@ impl Shell {
                 preferred: None,
                 jump: None,
                 private: false,
+                session: Session::Normal,
                 denied: None,
                 error: None,
                 busy: false,
@@ -197,6 +201,7 @@ impl Shell {
                     Some((52. + choices.len() as f32 * 62. + logins as f32 * 36.).min(460.))
                 })
                 .unwrap_or(235.),
+            Menu::Work(_, _) => 288.,
             _ => 235.,
         };
         let height = height.min((f32::from(size.height) - 16.).max(40.));
@@ -429,6 +434,8 @@ impl Shell {
             Menu::Work(item, _) => {
                 let item = item.clone();
                 let open = item.clone();
+                let sample = item.clone();
+                let private = item.clone();
                 let watch = item.clone();
                 let subscribed = self.library.work(&item.id).is_some_and(|w| w.watch);
                 panel = panel
@@ -443,6 +450,28 @@ impl Shell {
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.menu = None;
                             s.open_background(open.clone(), cx)
+                        })),
+                    )
+                    .child(
+                        btn(
+                            "sample-work",
+                            tr!("Try first chapter", "Попробовать"),
+                            false,
+                        )
+                        .justify_start()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.temporary_tab(sample.clone(), Session::TrialPending, cx)
+                        })),
+                    )
+                    .child(
+                        btn(
+                            "private-work",
+                            tr!("Read privately", "Читать приватно"),
+                            false,
+                        )
+                        .justify_start()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.temporary_tab(private.clone(), Session::Private, cx)
                         })),
                     )
                     .child(
