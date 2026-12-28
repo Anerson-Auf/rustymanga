@@ -242,13 +242,22 @@ fn direct_and_account_exchange_keep_server_progress_on_conflict() {
     }
     let old = Snapshot::from_library(&book(10, 1));
     let local = Snapshot::from_library(&book(30, 8));
+    let mut pc = book(40, 9);
+    let mut tab = pc.history[0].item();
+    pc.work_mut(&tab).set_wait(7);
+    tab.id.external_id = "tab-only".into();
     let via_wifi = roundtrip(
         Mode::Direct,
-        Snapshot::from_library(&book(40, 9)),
+        Snapshot::from_desktop(&pc, vec![tab.clone()]),
         &local,
         &old,
     );
     assert_eq!(via_wifi.0[0].mark.as_ref().unwrap().page, 9);
+    let mut phone = Library::default();
+    via_wifi.apply(&mut phone);
+    assert_eq!(phone.collection.desktop_tabs[0].id, tab.id);
+    assert_eq!(phone.collection.works[0].wait_for, 7);
+    assert!(phone.work(&tab.id).is_none());
     let via_server = roundtrip(
         Mode::Account,
         Snapshot::from_library(&book(20, 3)),
@@ -258,6 +267,9 @@ fn direct_and_account_exchange_keep_server_progress_on_conflict() {
     let mut client = book(30, 8);
     via_server.apply(&mut client);
     assert_eq!(client.history[0].page, 3);
+    assert_eq!(client.collection.desktop_tabs[0].id, tab.id);
+    assert_eq!(client.collection.works[0].wait_for, 7);
+    assert!(client.work(&tab.id).is_none());
     assert_eq!(client.accounts.len(), 1);
 }
 

@@ -86,6 +86,12 @@ impl Shell {
     fn set_reminder(&mut self, id: usize, count: usize, cx: &mut Cx) {
         self.books.reminder = None;
         self.change_work(id, cx, |work| work.set_wait(count));
+        if count > 0
+            && let Some(w) = self.tab().and_then(|t| self.library.work(&t.seed.id))
+            && count <= w.unread
+        {
+            self.books.reminder = Some((id, w.unread.saturating_add(1)));
+        }
         self.reset_recent();
         self.queue_account_sync(cx);
     }

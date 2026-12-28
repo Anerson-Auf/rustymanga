@@ -117,6 +117,9 @@ impl Shell {
                 {
                     tray.notify(count)
                 }
+                if count > 0 {
+                    s.queue_account_sync(cx);
+                }
                 s.rebuild_list();
                 if s.active.is_none()
                     && matches!(

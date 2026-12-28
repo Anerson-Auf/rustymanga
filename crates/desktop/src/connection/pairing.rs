@@ -319,6 +319,8 @@ impl Shell {
                 self.section,
                 Section::Library
                     | Section::Interests
+                    | Section::Calendar
+                    | Section::Dismissed
                     | Section::History
                     | Section::Favorites
                     | Section::Pins
