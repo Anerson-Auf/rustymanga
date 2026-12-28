@@ -189,6 +189,27 @@ impl Tray {
         .detach();
     }
     pub fn notify(&self, count: usize) {
+        self.balloon(
+            tr!("RustyManga · New chapters", "RustyManga · Новые главы"),
+            &format_ui!(
+                "New chapters available · {count}. See the New tab for details.",
+                "Доступно новых глав: {count}. Подробности во вкладке «Новое»."
+            ),
+        );
+    }
+    pub fn matches(&self, name: &str, count: usize) {
+        self.balloon(
+            tr!(
+                "RustyManga · Saved searches",
+                "RustyManga · Сохранённые поиски"
+            ),
+            &format_ui!(
+                "New matches · {count} — {name}",
+                "Новых совпадений · {count} — {name}"
+            ),
+        );
+    }
+    fn balloon(&self, title: &str, text: &str) {
         let hwnd = self.0 as HWND;
         if !register(hwnd) {
             return;
@@ -196,17 +217,8 @@ impl Tray {
         let mut msg = data(hwnd);
         msg.uFlags = NIF_INFO;
         msg.dwInfoFlags = NIIF_INFO;
-        copy(
-            &mut msg.szInfoTitle,
-            tr!("RustyManga · New chapters", "RustyManga · Новые главы"),
-        );
-        copy(
-            &mut msg.szInfo,
-            &format_ui!(
-                "New chapters available · {count}. See the New tab for details.",
-                "Доступно новых глав: {count}. Подробности во вкладке «Новое»."
-            ),
-        );
+        copy(&mut msg.szInfoTitle, title);
+        copy(&mut msg.szInfo, text);
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &msg);
         }

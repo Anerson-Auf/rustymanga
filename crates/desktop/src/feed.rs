@@ -9,7 +9,13 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_secs(delay))
                     .await;
-                if weak.update(cx, |s, cx| s.check_feed(cx)).is_err() {
+                if weak
+                    .update(cx, |s, cx| {
+                        s.check_searches(cx);
+                        s.check_feed(cx)
+                    })
+                    .is_err()
+                {
                     break;
                 }
                 delay = 3600;

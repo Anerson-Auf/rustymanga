@@ -99,7 +99,24 @@ impl Shell {
                     })),
                 )
             }
-            content = content.child(order);
+            let count: usize = self
+                .library
+                .collection
+                .searches
+                .iter()
+                .map(|q| q.unseen)
+                .sum();
+            let text = if count == 0 {
+                tr!("Saved searches", "Сохранённые").to_owned()
+            } else {
+                format_ui!("Saved · +{count}", "Сохранённые · +{count}")
+            };
+            content = content.child(
+                row().flex_shrink_0().child(order.flex_1().min_w_0()).child(
+                    btn("saved-searches", text, self.saved_open)
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_searches(w, cx))),
+                ),
+            );
             if !self.picker.applied.is_empty() {
                 content = content.child(self.active_filters(cx));
             }

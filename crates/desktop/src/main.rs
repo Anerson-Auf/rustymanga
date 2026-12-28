@@ -223,6 +223,12 @@ struct Shell {
     backdrop: Option<(Texture, u32)>,
     offline: offline::Offline,
     books: view::library::Shelves,
+    search_name: Entity<InputState>,
+    saved_open: bool,
+    removing_search: Option<usize>,
+    search_checks: HashMap<String, Job>,
+    search_limit: Arc<tokio::sync::Semaphore>,
+    search_failures: std::collections::HashSet<String>,
     folder_input: Entity<InputState>,
     #[cfg(windows)]
     tray: Option<tray::Tray>,
@@ -417,6 +423,15 @@ fn main() {
                             dir: base.join("Downloads"),
                             ..Default::default()
                         },
+                        saved_open: false,
+                        removing_search: None,
+                        search_checks: Default::default(),
+                        search_limit: Arc::new(tokio::sync::Semaphore::new(1)),
+                        search_failures: Default::default(),
+                        search_name: cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .placeholder(tr!("Search name", "Название поиска"))
+                        }),
                         folder_input: cx.new(|cx| {
                             InputState::new(window, cx)
                                 .placeholder(tr!("New folder", "Новая папка"))

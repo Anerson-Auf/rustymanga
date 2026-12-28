@@ -173,6 +173,7 @@ impl Shell {
         }
     }
     pub fn switch(&mut self, section: Section, cx: &mut Cx) {
+        self.saved_open = false;
         self.editions.cancel();
         self.picker.open = false;
         if section == Section::Catalog && self.results.is_empty() && self.pending == 0 {

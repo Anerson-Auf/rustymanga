@@ -29,6 +29,7 @@ impl Shell {
         self.search_current(q, batch, cx)
     }
     pub fn search_current(&mut self, q: String, batch: u32, cx: &mut Cx) {
+        self.saved_open = false;
         self.active = None;
         self.menu = None;
         if self.credit.is_some() || !q.trim().is_empty() || self.picker.applied.is_empty() {

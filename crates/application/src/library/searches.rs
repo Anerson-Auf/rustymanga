@@ -4,7 +4,6 @@ use crate::{
     catalog::{Filters, Query, Sort},
     timeline::Feed,
 };
-use futures::{StreamExt, stream};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SavedSearch {
@@ -83,16 +82,17 @@ impl SavedSearch {
                 .filter(|s| self.query.supported(s.as_ref(), &self.filters))
                 .cloned()
                 .collect::<Vec<_>>();
-            let mut pages =
-                stream::iter(sources)
-                    .map(|s| async move {
-                        (s.id(), self.query.fetch(s.as_ref(), &self.filters, 1).await)
-                    })
-                    .buffer_unordered(2);
-            while let Some((id, result)) = pages.next().await {
-                if let Ok(page) = result {
-                    sites.insert(id.as_str().to_owned());
-                    rows.extend(page.results);
+            for pair in sources.chunks(2) {
+                let pages = futures::future::join_all(
+                    pair.iter()
+                        .map(|s| self.query.fetch(s.as_ref(), &self.filters, 1)),
+                )
+                .await;
+                for (site, result) in pair.iter().zip(pages) {
+                    if let Ok(page) = result {
+                        sites.insert(site.id().as_str().to_owned());
+                        rows.extend(page.results);
+                    }
                 }
             }
         }

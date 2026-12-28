@@ -13,6 +13,7 @@ impl Shell {
                     &self.library_input,
                     tr!("Search my library", "Поиск в моём списке"),
                 ),
+                (&self.search_name, tr!("Search name", "Название поиска")),
                 (&self.folder_input, tr!("New folder", "Новая папка")),
                 (
                     &self.term_input,

@@ -11,6 +11,7 @@ pub(crate) mod picker;
 pub(crate) mod preview;
 pub(crate) mod reader;
 mod reading;
+mod searches;
 pub(crate) mod tabs;
 
 const BG: u32 = 0x111216;
@@ -339,6 +340,9 @@ impl Shell {
             .py_4()
             .child(self.navigation(width, cx));
         content = self.filters(content, cx);
+        if self.section == Section::Catalog && self.saved_open {
+            return content.child(self.saved_searches(cx));
+        }
         if self.section == Section::Home {
             return content.child(self.homepage(width, cx));
         }
@@ -1974,6 +1978,18 @@ impl Render for Shell {
                     cx.stop_propagation();
                     cx.notify();
                     return;
+                }
+                if s.saved_open && s.active.is_none() && !s.picker.open && s.menu.is_none() {
+                    if e.keystroke.key == "escape" {
+                        s.toggle_searches(w, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if e.keystroke.key == "enter" && s.search_name.focus_handle(cx).is_focused(w) {
+                        s.save_search(w, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 s.picker_keys(e, w, cx)
             }))
