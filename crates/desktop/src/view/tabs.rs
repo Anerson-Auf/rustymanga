@@ -434,12 +434,16 @@ impl Shell {
                 panel = panel
                     .child(label(item.title.clone()).mx_2())
                     .child(
-                        btn("open-work", tr!("Open in tab", "Открыть во вкладке"), false)
-                            .justify_start()
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.menu = None;
-                                s.open(open.clone(), cx)
-                            })),
+                        btn(
+                            "open-work",
+                            tr!("Open in background tab", "Открыть в фоновой вкладке"),
+                            false,
+                        )
+                        .justify_start()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.menu = None;
+                            s.open_background(open.clone(), cx)
+                        })),
                     )
                     .child(
                         btn("plan-work", tr!("Plan to read", "В планы"), false)

@@ -257,10 +257,27 @@ impl Shell {
             .extend(previous.into_values().map(|c| c.poster.image));
     }
     pub fn open(&mut self, seed: SearchResult, cx: &mut Cx) {
-        if let Some(tab) = self.tabs.iter().find(|t| t.seed.id == seed.id) {
-            self.activate(tab.id, cx);
-            return;
+        if let Some(index) = self.ensure_tab(seed, cx) {
+            self.activate(self.tabs[index].id, cx);
+        } else {
+            self.switch(Section::Downloads, cx);
         }
+    }
+
+    pub(super) fn open_background(&mut self, seed: SearchResult, cx: &mut Cx) {
+        if let Some(index) = self.ensure_tab(seed, cx) {
+            self.tab_scroll.scroll_to_item(index);
+            self.persist(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn ensure_tab(&mut self, seed: SearchResult, cx: &mut Cx) -> Option<usize> {
+        if let Some(index) = self.tabs.iter().position(|t| t.seed.id == seed.id) {
+            return Some(index);
+        }
+        let source = self.registry.get(&seed.id.source)?;
         self.serial += 1;
         let id = self.serial;
         let registry = self.registry.clone();
@@ -269,10 +286,6 @@ impl Shell {
         let plan = self
             .library
             .edition_plan(&seed.id, self.editions.ids(&seed.id));
-        let Some(source) = registry.get(&seed.id.source) else {
-            self.switch(Section::Downloads, cx);
-            return;
-        };
         let slug = seed.id.external_id.clone();
         let info = self.run(
             cx,
@@ -382,8 +395,9 @@ impl Shell {
             y: 0.,
             x: 0.,
         });
-        self.activate(id, cx)
+        Some(self.tabs.len() - 1)
     }
+
     pub fn retry_chapters(&mut self, id: usize, cx: &mut Cx) {
         let registry = self.registry.clone();
         let Some(t) = self.tab_mut(id) else {
