@@ -16,6 +16,8 @@ pub(crate) struct Shelves {
     pub pick_job: Option<Job>,
     pub editor: Option<usize>,
     pub calendar: bool,
+    pub openings: Vec<application::library::Opening>,
+    pub reminder: Option<(usize, usize)>,
 }
 
 impl Shelves {
@@ -95,7 +97,24 @@ impl Shell {
             return;
         }
         let ui = &mut self.books;
-        if self.section == Section::Picks {
+        if self.section == Section::Calendar {
+            (ui.rows, ui.openings) = self
+                .library
+                .calendar()
+                .into_iter()
+                .filter(|(t, _)| ui.matches(&t.title))
+                .unzip();
+        } else if self.section == Section::Dismissed {
+            ui.rows = self
+                .library
+                .collection
+                .dismissed
+                .iter()
+                .rev()
+                .filter(|t| ui.matches(&t.title))
+                .cloned()
+                .collect();
+        } else if self.section == Section::Picks {
             if ui.personal.enabled {
                 ui.personal.build(&self.library, &mut ui.rows);
                 return;
@@ -115,7 +134,10 @@ impl Shell {
                 reason.push_str(tr!(" · No matches yet", " · Пока нет совпадений"))
             }
             ui.reason = reason;
-            ui.rows = rows;
+            ui.rows = rows
+                .into_iter()
+                .filter(|item| !self.library.dismissed(item))
+                .collect();
         } else if matches!(self.section, Section::Library | Section::News) {
             let mut works = self
                 .library
@@ -128,6 +150,7 @@ impl Shell {
                     }
                     if self.section == Section::News {
                         w.watch
+                            && !w.waiting()
                             && !w.fresh.is_empty()
                             && self.library.filters.allows(w.item.kind.as_ref())
                     } else {
@@ -421,6 +444,9 @@ impl Shell {
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change_work(id, cx, |w| {
                         w.watch = !watching;
+                        if watching {
+                            w.set_wait(0);
+                        }
                         w.fresh.clear()
                     })
                 })),
@@ -433,7 +459,8 @@ impl Shell {
         let mut panel = col()
             .flex_shrink_0()
             .gap_2()
-            .child(self.download_options(t, bar, cx));
+            .child(self.download_options(t, bar, cx))
+            .child(self.reminder_options(t, cx));
         if !self.offline.message.is_empty() {
             panel = panel.child(label(self.offline.message.clone()))
         }

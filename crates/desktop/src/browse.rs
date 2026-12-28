@@ -119,7 +119,12 @@ impl Shell {
                 .map(|(_, _, t)| t.clone())
                 .collect(),
             Section::Picks if self.books.personal.overview() => self.books.personal.visible_cards(),
-            Section::News | Section::Library | Section::Picks | Section::Interests => self
+            Section::Calendar
+            | Section::Dismissed
+            | Section::News
+            | Section::Library
+            | Section::Picks
+            | Section::Interests => self
                 .books
                 .rows
                 .iter()
@@ -147,13 +152,21 @@ impl Shell {
         } else {
             self.results.as_slice()
         };
-        entries.iter().filter(|t| self.allowed(t))
+        entries.iter().filter(|t| {
+            self.allowed(t)
+                && (!(self.section == Section::Catalog
+                    && (self.library.collection.hide_dismissed || self.landing.similar.is_some()))
+                    || !self.library.dismissed(t))
+        })
     }
     pub fn count(&self) -> usize {
         match self.section {
-            Section::News | Section::Library | Section::Picks | Section::Interests => {
-                self.books.rows.len()
-            }
+            Section::Calendar
+            | Section::Dismissed
+            | Section::News
+            | Section::Library
+            | Section::Picks
+            | Section::Interests => self.books.rows.len(),
             Section::Catalog | Section::Shelf => self.entries().count(),
             Section::Collections => self.visible_collections().count(),
             _ => self.marks().count(),

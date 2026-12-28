@@ -354,6 +354,14 @@ impl Shell {
             self.library
                 .work(&item.id)
                 .map(|w| {
+                    if w.waiting() {
+                        return format_ui!(
+                            "Waiting · {}/{}",
+                            "Копится · {}/{}",
+                            w.unread,
+                            w.wait_for
+                        );
+                    }
                     format_ui!(
                         "{} · {} unread",
                         "{} · {} в запасе",

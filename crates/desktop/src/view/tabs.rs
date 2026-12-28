@@ -32,10 +32,13 @@ pub(crate) enum Menu {
     Work(SearchResult, Point<Pixels>),
 }
 impl Shell {
-    pub fn remember_closed(&mut self, index: usize) {
+    pub fn remember_closed(&mut self, index: usize, cx: &mut Cx) {
         let t = self.tabs.remove(index);
         if t.session.temporary() {
             return;
+        }
+        if t.archive.is_none() {
+            self.queue_account_sync(cx);
         }
         let saved = SavedTab {
             item: t.seed.clone(),
@@ -414,7 +417,7 @@ impl Shell {
                                     s.menu = None;
                                     for i in (0..s.tabs.len()).rev() {
                                         if !s.tabs[i].fixed && s.tabs[i].id != id {
-                                            s.remember_closed(i);
+                                            s.remember_closed(i, cx);
                                         }
                                     }
                                     s.activate(id, cx)
@@ -436,6 +439,8 @@ impl Shell {
                 let open = item.clone();
                 let sample = item.clone();
                 let private = item.clone();
+                let dismiss = item.clone();
+                let dismissed = self.library.dismissed(&item);
                 let watch = item.clone();
                 let subscribed = self.library.work(&item.id).is_some_and(|w| w.watch);
                 panel = panel
@@ -498,10 +503,27 @@ impl Shell {
                         .justify_start()
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.menu = None;
-                            s.library.work_mut(&watch).watch = !subscribed;
+                            let work = s.library.work_mut(&watch);
+                            work.watch = !subscribed;
+                            if subscribed {
+                                work.set_wait(0);
+                            }
                             s.rebuild_list();
                             s.persist(cx)
                         })),
+                    )
+                    .child(
+                        btn(
+                            "dismiss-title",
+                            if dismissed {
+                                tr!("Show again", "Вернуть")
+                            } else {
+                                tr!("Not interested", "Не интересно")
+                            },
+                            false,
+                        )
+                        .justify_start()
+                        .on_click(cx.listener(move |s, _, _, cx| s.toggle_dismissed(&dismiss, cx))),
                     )
             }
         }

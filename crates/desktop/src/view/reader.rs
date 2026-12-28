@@ -817,6 +817,9 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.change_work(id, cx, |w| {
                             w.watch = !watch;
+                            if watch {
+                                w.set_wait(0);
+                            }
                             w.fresh.clear()
                         })
                     })),

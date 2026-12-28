@@ -193,6 +193,8 @@ enum Section {
     News,
     Library,
     Interests,
+    Calendar,
+    Dismissed,
     Picks,
     Downloads,
     Sources,

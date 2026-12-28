@@ -300,6 +300,7 @@ impl Shell {
         }
         self.tab_mut(id).unwrap().session = Session::Normal;
         self.library.link_existing(&seed);
+        self.queue_account_sync(cx);
         if reading {
             self.record(false, cx);
         }
@@ -420,7 +421,11 @@ impl Shell {
             reopen: false,
             chapter: 0,
             reading: None,
-            page: mark.map_or(0, |m| m.page),
+            page: if session.temporary() {
+                0
+            } else {
+                mark.map_or(0, |m| m.page)
+            },
             jump: None,
             private: false,
             denied: None,
@@ -436,6 +441,9 @@ impl Shell {
             y: 0.,
             x: 0.,
         });
+        if !session.temporary() {
+            self.queue_account_sync(cx);
+        }
         Some(self.tabs.len() - 1)
     }
 
@@ -590,7 +598,7 @@ impl Shell {
         {
             self.record(false, cx);
         }
-        self.remember_closed(pos);
+        self.remember_closed(pos, cx);
         if self.active == Some(id) {
             if let Some(t) = self.tabs.get(pos).or(self.tabs.last()) {
                 self.activate(t.id, cx)

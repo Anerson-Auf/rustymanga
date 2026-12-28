@@ -10,6 +10,7 @@ pub(crate) mod personal;
 pub(crate) mod picker;
 pub(crate) mod preview;
 pub(crate) mod reader;
+mod reading;
 pub(crate) mod tabs;
 
 const BG: u32 = 0x111216;
@@ -356,6 +357,8 @@ impl Shell {
             Section::Pins => tr!("Bookmarks", "Закладки"),
             Section::Library => tr!("Library", "Библиотека"),
             Section::Interests => tr!("Interests", "Интересы"),
+            Section::Calendar => tr!("Unlock calendar", "Календарь разблокировок"),
+            Section::Dismissed => tr!("Not interested", "Не интересно"),
             Section::News => tr!("New chapters", "Новые главы"),
             Section::Picks => self.books.personal.heading(),
             Section::Collections => tr!("ReManga collections", "Коллекции ReManga"),
@@ -428,6 +431,27 @@ impl Shell {
         if self.section == Section::Interests {
             status = status.child(self.interests_status(cx));
         }
+        if self.section == Section::Dismissed {
+            let hidden = self.library.collection.hide_dismissed;
+            status = status.child(
+                btn(
+                    "hide-dismissed",
+                    if hidden {
+                        tr!("✓ Hide in catalog", "✓ Скрывать в каталоге")
+                    } else {
+                        tr!("Hide in catalog", "Скрывать в каталоге")
+                    },
+                    hidden,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.library.collection.hide_dismissed = !s.library.collection.hide_dismissed;
+                    s.persist(cx);
+                })),
+            );
+        }
+        if self.section == Section::Calendar {
+            status = status.child(label(tr!("Moscow time", "Время МСК")));
+        }
         content = content.child(status.flex_shrink_0());
         let grid::Grid { columns, size, .. } = layout;
         let mut grid = div()
@@ -470,6 +494,8 @@ impl Shell {
             } else {
                 match self.section {
                     section if section.mine() && !self.books.local_query.is_empty() => tr!("No matches in this list.", "В этом списке ничего не найдено."),
+                    Section::Calendar=>tr!("No upcoming unlock dates for your library.","У глав в библиотеке пока нет дат открытия."),
+                    Section::Dismissed=>tr!("Right-click a title to hide it from recommendations.","Нажмите ПКМ по манге и выберите «Не интересно»."),
                     Section::Interests => self.interests_empty(),
                     Section::News => tr!("No new chapters yet.", "Новых глав пока нет."),
                     Section::Library => tr!("Add manga to your library from a title page.", "Добавьте мангу в библиотеку из карточки."),
@@ -490,6 +516,10 @@ impl Shell {
                 .take(self.per_page)
             {
                 grid = grid.child(self.collection_card(i, s, item, size, cx))
+            }
+        } else if matches!(self.section, Section::Calendar | Section::Dismissed) {
+            for (index, item) in self.list().into_iter().enumerate() {
+                grid = grid.child(self.reading_row(index, item, cx));
             }
         } else {
             for (index, item) in self.list().into_iter().enumerate() {

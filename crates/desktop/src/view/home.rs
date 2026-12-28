@@ -66,10 +66,12 @@ fn progress_bar(page: usize, total: usize) -> Div {
             .w(relative((page + 1) as f32 / total as f32)),
     )
 }
-fn mine() -> [(Section, &'static str); 6] {
+fn mine() -> [(Section, &'static str); 8] {
     [
         (Section::Library, tr!("All titles", "Библиотека")),
         (Section::Interests, tr!("Interests", "Интересы")),
+        (Section::Calendar, tr!("Unlocks", "Разблокировки")),
+        (Section::Dismissed, tr!("Not interested", "Не интересно")),
         (Section::History, tr!("History", "История")),
         (Section::Favorites, tr!("Favorites", "Избранное")),
         (Section::Pins, tr!("Bookmarks", "Закладки")),
@@ -79,6 +81,8 @@ fn mine() -> [(Section, &'static str); 6] {
 pub(crate) fn primary(section: Section) -> Section {
     match section {
         Section::Interests
+        | Section::Calendar
+        | Section::Dismissed
         | Section::Pins
         | Section::Favorites
         | Section::History
@@ -223,7 +227,7 @@ impl Shell {
             )
         };
         if primary(self.section) == Section::Library {
-            let mut list = row().id("mine").overflow_x_scroll().gap_1();
+            let mut list = row().id("mine").flex_wrap().gap_1();
             for (i, (sec, name)) in mine().into_iter().enumerate() {
                 list = list.child(
                     btn(("mine", i), name, false)
