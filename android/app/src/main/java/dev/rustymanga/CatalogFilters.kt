@@ -130,6 +130,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
     var order by rememberSaveable { mutableIntStateOf(m.sort) }
     var flexible by rememberSaveable { mutableStateOf(m.flexible) }
     var hideRead by rememberSaveable { mutableStateOf(m.hideRead) }
+    var hideDismissed by rememberSaveable { mutableStateOf(m.shelf?.hideDismissed == true) }
     var hidden by rememberSaveable { mutableStateOf(m.hidden) }
     var choices by rememberSaveable(stateSaver = choiceSaver) { mutableStateOf(m.choices) }
     var tab by rememberSaveable { mutableIntStateOf(if (choices.firstOrNull()?.term?.tag == true) 1 else 0) }
@@ -167,6 +168,7 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                         }
                     }
                     Toggle(tr(R.string.hide_completed_titles), hideRead) { hideRead = it }
+                    Toggle(tr(R.string.hide_dismissed), hideDismissed) { hideDismissed = it }
                     Caption(tr(R.string.hide_formats))
                     listOf("Манга","Манхва","Маньхуа","Новелла").forEach { label ->
                         Toggle(kindLabel(label), label in hidden) { hidden = if (it) hidden + label else hidden - label }
@@ -182,10 +184,11 @@ fun Filters(m: MangaModel, close: () -> Unit) {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ order = 0; flexible = false; hidden = emptyList(); choices = emptyList(); hideRead = false }) {
+                    TextButton({ order = 0; flexible = false; hidden = emptyList(); choices = emptyList(); hideRead = false; hideDismissed = false }) {
                         Text(tr(R.string.reset))
                     }
                     Button({
+                        m.hideDismissed(hideDismissed)
                         m.hideRead = hideRead
                         m.library.toggle("hideRead", hideRead)
                         m.hidden = hidden

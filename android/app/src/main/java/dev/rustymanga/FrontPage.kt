@@ -114,7 +114,7 @@ internal fun ContinueShelf(m: MangaModel, recent: List<Mark>) {
 }
 
 internal fun updates(m: MangaModel, w: WorkInfo) =
-    (w.fresh + m.library.changes.getStringSet("changed:${w.title.key}", emptySet()).orEmpty()).distinct()
+    if (w.waitFor > 0) emptyList() else (w.fresh + m.library.changes.getStringSet("changed:${w.title.key}", emptySet()).orEmpty()).distinct()
 
 @Composable
 internal fun FreshShelf(m: MangaModel, fresh: List<WorkInfo>) {
@@ -153,10 +153,10 @@ internal enum class Mood(private val titleRes: Int, private val hintRes: Int) {
 }
 
 @Composable
-internal fun MoodShelf(m: MangaModel) {
+internal fun MoodShelf(m: MangaModel, featured: List<Title>) {
     var mood by rememberSaveable { mutableStateOf(Mood.Evening) }
-    val books = remember(m.lengths, m.featured, mood, m.categories) {
-        m.featured.filter { mood.matches(m.lengths[it.key], m.categories[it.key]) }
+    val books = remember(m.lengths, featured, mood, m.categories) {
+        featured.filter { mood.matches(m.lengths[it.key], m.categories[it.key]) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Heading(tr(R.string.by_mood))

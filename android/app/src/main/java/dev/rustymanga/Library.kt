@@ -11,6 +11,15 @@ val statuses = listOf("Без статуса", "Читаю", "В планах", 
 internal val Row.available get() = choices.any { !it.locked }
 val Row.id get() = volume?.let { "$it:$number" } ?: number
 fun WorkInfo.contains(key: String) = title.key == key || key in aliases
+fun Shelf.continuations(): List<Mark> {
+    val waiting = buildSet {
+        for (work in works) if (work.waitFor > 0) {
+            add(work.title.key)
+            addAll(work.aliases)
+        }
+    }
+    return history.filter { it.number.isNotEmpty() && it.title.key !in waiting }
+}
 fun Shelf?.work(key: String?) = if (key == null) null else this?.works?.find { it.contains(key) }
 fun WorkInfo?.edit() = WorkEdit(this?.status ?: statuses.first(), this?.folders.orEmpty(), this?.watch ?: false, this?.continuous)
 fun Title.names() = listOfNotNull(name, english, original).filter(String::isNotBlank)
@@ -126,6 +135,8 @@ class Library(context: Context) {
         prefs.edit().putStringSet("people", names).apply()
     }
 
+    private fun terms(d: Details) = (d.genres + d.tags + d.credits.filter { it.role.startsWith("Автор") }.map { it.name }).distinct()
+
     fun remember(item: Title, d: Details) {
         val edit = catalog.edit()
         val rows = catalog.all
@@ -136,15 +147,15 @@ class Library(context: Context) {
         edit.putString(item.key, JSONObject().apply {
             put("title", item.copy(original = d.original.ifBlank { item.original }).json())
             put("date", System.currentTimeMillis())
-            put("tags", JSONArray((d.genres + d.tags + d.credits.filter { it.role.startsWith("Автор") }.map { it.name }).distinct()))
+            put("tags", JSONArray(terms(d)))
         }.toString()).apply()
     }
     fun known() = catalog.all.values.map { value ->
         val data = JSONObject(value.toString())
         data.getJSONArray("title").title() to data.getJSONArray("tags").strings()
     }
-    fun related(shelf: Shelf, item: Title) = picks(shelf, item).map { it.first }
-    fun picks(shelf: Shelf, item: Title? = null): List<Pair<Title, List<String>>> {
+    fun related(shelf: Shelf, item: Title, details: Details) = picks(shelf, item, terms(details)).map { it.first }
+    fun picks(shelf: Shelf, item: Title? = null, terms: List<String> = emptyList()): List<Pair<Title, List<String>>> {
         val cached = known()
         val library = shelf.works.filterNot { it.ratingOnly }.flatMap { listOf(it.title.key) + it.aliases }.toSet()
         val weights = mutableMapOf<String, Int>()
@@ -154,7 +165,7 @@ class Library(context: Context) {
                 val tags = cached.find { it.first.key == w.title.key }?.second ?: w.tags
                 tags.forEach { weights[it] = (weights[it] ?: 0) + 1 + o.stars }
             }
-        } else cached.find { it.first.key == item.key }?.second?.forEach { weights[it] = 1 }
+        } else terms.forEach { weights[it] = 1 }
         return cached.filter { (t, _) -> t.key != item?.key && (item != null || t.key !in library) }
             .map { (title, tags) -> title to tags.filter { it in weights }.sortedByDescending { weights[it] } }
             .filter { it.second.isNotEmpty() }.sortedByDescending { (_, tags) -> tags.sumOf { weights.getValue(it) } }.take(12)

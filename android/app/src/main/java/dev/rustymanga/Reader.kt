@@ -31,7 +31,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
     var config by remember { mutableStateOf(false) }
     if (frame) FrameDialog(m,r) { frame = false }
     if (config) WorkDialog(m, reader = true) { config = false }
-    ReadingTime(m, r.page, r.fraction)
+    if (!r.temporary) ReadingTime(m, r.page, r.fraction)
     val current by rememberUpdatedState(r)
     val show by rememberUpdatedState(controls)
     var returnTo by remember(r.pages, mode) { mutableStateOf<Pair<Int, Float>?>(null) }
@@ -60,7 +60,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
     val images = (LocalContext.current.applicationContext as MangaApp).pages
     LaunchedEffect(r.pages, r.page, mode) {
         val next = urls.getOrNull(r.page + 1) ?: return@LaunchedEffect
-        if (!mode && !r.privatePage && !m.economy && m.mangaApp.canPrefetch()) {
+        if (!mode && !r.temporary && !r.privatePage && !m.economy && m.mangaApp.canPrefetch()) {
             delay(550)
             try { images.open(next, r.pages.referer).recycle() } catch (_: Exception) { ensureActive() }
         }
@@ -145,7 +145,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 }) {
                 items(if (mode) urls.size else 1, key = { if (mode) it else r.page }) { i ->
                     val page = if (mode) i else r.page
-                    PageImage(urls[page], r.pages.referer, page, height, width, r.privatePage, options, mode) { total ->
+                    PageImage(urls[page], r.pages.referer, page, height, width, r.privatePage, options, mode, r.temporary) { total ->
                         if (!restored && page == restore.first) scope.launch {
                             withFrameNanos { }
                             state.scrollToItem(if (mode) page else 0, (total * restore.second).roundToInt().coerceIn(0,total-1))
@@ -153,7 +153,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                         }
                     }
                 }
-                if (mode || r.page == urls.lastIndex) item(key = "end") { ChapterEnd(m, r) { menu(false) } }
+                if (mode || r.page == urls.lastIndex) item(key = "end") { ChapterEnd(m, r, controls) { menu(false) } }
             }
             if (mode && state.isScrollInProgress && !controls) {
                 LinearProgressIndicator(progress = {
@@ -164,8 +164,10 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
             }
         }
         if (!controls) {
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp)
-                .background(Color.Black.copy(alpha = .54f), Shape)) {
+            Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp)
+                .background(Color.Black.copy(alpha = .65f), Shape), verticalAlignment = Alignment.CenterVertically) {
+                if (r.temporary) Text(tr(if (r.session == ReadingSession.Trial) R.string.try_reading else R.string.private_session),
+                    Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
                 Tool(tr(R.string.show_controls), { menu(true) }) { Icon(Icons.Default.MoreVert, null) }
             }
         } else {
@@ -176,15 +178,18 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                     Text(m.title?.name.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Caption("${r.row.caption} · ${r.edition.label}")
                 }
-                Tool(tr(R.string.title_settings), { config = true }) { Icon(Icons.Default.Settings, null) }
+                if (!r.temporary) Tool(tr(R.string.title_settings), { config = true }) { Icon(Icons.Default.Settings, null) }
                 val pinned = m.shelf?.pins?.any { it.title.key == m.title?.key && it.matches(r.row) && it.page == r.page } == true
-                Tool(if (pinned) tr(R.string.remove_bookmark) else tr(R.string.add_bookmark), { m.save(pin = true) }) {
+                if (!r.temporary) Tool(if (pinned) tr(R.string.remove_bookmark) else tr(R.string.add_bookmark), { m.save(pin = true) }) {
                     Symbol(Glyph.Bookmark, if (pinned) Link else TextMain, pinned)
                 }
                 Tool(tr(R.string.hide_controls), { menu(false) }) { Icon(Icons.Default.Close, null) }
             }
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(Bg)
                 .padding(horizontal = 16.dp, vertical = 4.dp)) {
+                if (r.session == ReadingSession.Trial) TextButton(m::continueTrial, enabled = m.opening == null) {
+                    Text(tr(R.string.keep_reading))
+                } else if (r.temporary) Caption(tr(R.string.private_hint), lines = 2)
                 returnTo?.let { (page, fraction) ->
                     TextButton({
                         reset()
@@ -218,8 +223,11 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Tool(tr(R.string.previous_chapter), { m.step(-1, true) }) { Symbol(Glyph.Previous) }
-                    Tool(tr(R.string.save_panel), { frame = true }) { Symbol(Glyph.Crop) }
-                    TextButton({ m.edit(m.work.edit().copy(continuous = !mode), m.options) }) {
+                    if (!r.temporary) Tool(tr(R.string.save_panel), { frame = true }) { Symbol(Glyph.Crop) }
+                    TextButton({
+                        if (r.temporary) m.continuous = !mode
+                        else m.edit(m.work.edit().copy(continuous = !mode), m.options)
+                    }) {
                         Symbol(if (mode) Glyph.Strip else Glyph.Books)
                         Spacer(Modifier.width(8.dp))
                         Text(if (mode) tr(R.string.scroll) else tr(R.string.pages))
@@ -232,7 +240,7 @@ fun Reader(m: MangaModel, r: Reading, mode: Boolean, controls: Boolean, menu: (B
 }
 
 @Composable
-private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
+private fun ChapterEnd(m: MangaModel, r: Reading, controls: Boolean, hide: () -> Unit) {
     val selection = m.selection ?: r.selection
     val next = remember(selection, r.row.id, m.excludeSplits) {
         selection.adjacent(r.row, 1, m.excludeSplits)
@@ -240,6 +248,12 @@ private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
     val request = notifications()
     Column(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
+        if (r.session == ReadingSession.Trial) {
+            if (controls) Spacer(Modifier.height(48.dp))
+            else Button(m::continueTrial, shape = Shape, enabled = m.opening == null) {
+                Text(tr(R.string.keep_reading))
+            }
+        }
         if (next != null) {
             Button({ hide(); m.step(1, true) }, shape = Shape, enabled = m.opening == null) {
                 if (!next.available) Icon(Icons.Default.Lock, null, Modifier.size(16.dp))
@@ -248,6 +262,7 @@ private fun ChapterEnd(m: MangaModel, r: Reading, hide: () -> Unit) {
             if (!next.available) Caption(next.accessLabel(), lines = 3)
         } else {
             when {
+                r.temporary -> TextButton(m::closeReader) { Text(tr(R.string.back_to_chapters)) }
                 selection.offline -> TextButton(m::closeReader) { Text(tr(R.string.downloaded_chapters)) }
                 m.discovering -> Caption(tr(R.string.checking_for_more_chapters))
                 m.details?.completed == true -> Heading(tr(R.string.end_of_this_title))

@@ -412,4 +412,34 @@
         <item quantity="many">%1$d переводов</item>
         <item quantity="other">%1$d перевода</item>
     </plurals>
+    <string name="chapter_threshold">Непрочитанных глав</string>
+    <string name="chapters_ready">Накопилось глав · %1$d</string>
+    <string name="delete_search">Удалить поиск</string>
+    <string name="desktop_tabs">Вкладки с ПК</string>
+    <string name="dismissed_title">Скрыто из рекомендаций</string>
+    <string name="hide_dismissed">Скрывать «Не интересно»</string>
+    <string name="keep_reading">Продолжить читать</string>
+    <string name="new_titles">Сообщать о новых тайтлах</string>
+    <string name="no_desktop_tabs">Здесь появятся открытые вкладки после синхронизации с ПК.</string>
+    <string name="no_dismissed">Здесь появятся тайтлы с отметкой «Не интересно».</string>
+    <string name="no_unlocks">Для тайтлов в библиотеке пока нет дат открытия глав.</string>
+    <string name="private_hint">Без истории, прогресса, статистики и синхронизации.</string>
+    <string name="private_read">Читать приватно</string>
+    <string name="private_session">Приватно</string>
+    <string name="restore_title">Вернуть</string>
+    <string name="saved_searches">Сохранённые поиски</string>
+    <string name="search_alert">%1$s · Новых тайтлов: %2$d</string>
+    <string name="search_baseline">Первая проверка запомнит текущие совпадения. О новых сообщим со следующей проверки.</string>
+    <string name="search_name">Название поиска</string>
+    <string name="search_saved">Поиск сохранён</string>
+    <string name="stop_search_watch">Отключить уведомления о поиске</string>
+    <string name="stop_wait">Отменить напоминание</string>
+    <string name="try_reading">Попробовать</string>
+    <string name="uninterested">Не интересно</string>
+    <string name="unlock_calendar">Календарь</string>
+    <string name="unlock_time">%1$s МСК</string>
+    <string name="wait_explanation">Сейчас непрочитанных глав · %1$d. До выбранного числа скроем тайтл из «Продолжить» и отключим уведомления о главах.</string>
+    <string name="wait_for_chapters">Напомнить, когда накопится</string>
+    <string name="wait_more">Укажите число больше %1$d</string>
+    <string name="wait_progress">Ждём · %1$d из %2$d</string>
 </resources>

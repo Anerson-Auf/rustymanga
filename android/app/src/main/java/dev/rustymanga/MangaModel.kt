@@ -60,11 +60,16 @@ class Selection(val volume: Volume, val rows: List<Row>, val failed: List<String
 }
 
 fun Mark?.resumePage(row: Row) = if (this?.matches(row) == true) page else 0
-data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false, val fraction: Float = 0f) {
+enum class ReadingSession { Normal, Trial, Private }
+
+data class Reading(val selection: Selection, val row: Row, val pages: Pages, val page: Int, val privatePage: Boolean = false, val fraction: Float = 0f,
+    val session: ReadingSession = ReadingSession.Normal) {
+    val temporary get() = session != ReadingSession.Normal
     val edition get() = row.choices.first { it.index == pages.edition }
 }
 
-data class SitePage(val url: String, val selection: Selection? = null, val row: Row? = null, val edition: Int? = null, val start: Int = 0)
+data class SitePage(val url: String, val selection: Selection? = null, val row: Row? = null, val edition: Int? = null, val start: Int = 0,
+    val session: ReadingSession = ReadingSession.Normal)
 
 class MangaModel(app: Application) : AndroidViewModel(app) {
     val updates get() = mangaApp.updates
@@ -102,7 +107,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     val workKey get() = work?.title?.key ?: title?.key.orEmpty()
     fun resumeLink(token: String) {
         if (token == "recent") {
-            shelf?.history?.firstOrNull { it.number.isNotEmpty() }?.let { book(it.title, it) }
+            shelf?.continuations()?.firstOrNull()?.let { book(it.title, it) }
         } else runCatching {
             val data = mangaApp.getSharedPreferences("alerts",0).objectAt(token)
             val item = data.getJSONArray("book").title()
@@ -129,6 +134,65 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         suggestions = picks.map { it.first }
         reasons = picks.associate { it.first.key to it.second }
     }
+    internal var searches by mutableStateOf(library.savedSearches())
+        private set
+
+    internal fun currentSearch(name: String) = SavedSearch(name, query, CatalogFilters(sort, hidden, choices),
+        flexible, hideRead, shelf?.hideDismissed == true, byline)
+
+    internal fun applySearch(saved: SavedSearch) {
+        navigate(Section.Browse)
+        query = saved.query
+        byline = saved.credit
+        sort = saved.filters.sort
+        hidden = saved.filters.hidden
+        choices = saved.filters.choices
+        flexible = saved.flexible
+        hideRead = saved.hideRead
+        library.toggle("hideRead", hideRead)
+        hideDismissed(saved.hideDismissed)
+        search()
+    }
+
+    internal fun changeSearch(saved: SavedSearch, remove: Boolean = false) {
+        val old = searches
+        searches = when {
+            remove -> old.filterNot { it.id == saved.id }
+            old.any { it.id == saved.id } -> old.map { if (it.id == saved.id) saved else it }
+            else -> listOf(saved) + old
+        }
+        synchronized(library.changes) {
+            library.saveSearches(searches)
+            if (remove || !saved.watch) library.changes.edit().remove("search:${saved.id}").apply()
+        }
+        shelf?.let { state -> viewModelScope.launch(Dispatchers.IO) { schedule(mangaApp, state) } }
+    }
+
+    fun hideDismissed(hide: Boolean) {
+        if (shelf?.hideDismissed != hide) write { core.setHideDismissed(hide) }
+    }
+
+    fun dismissTitle(item: Title) {
+        val editions = groups.sources(item)
+        val volume = selection?.takeIf { title?.key == item.key && !it.offline }?.volume
+        write { core.dismiss(item, editions, volume) }
+    }
+
+    fun restoreTitle(item: Title) = write { core.restoreDismissed(item) }
+
+    fun waitForChapters(count: Int) {
+        val item = title ?: return
+        val book = selection?.takeUnless { it.offline || discovering }
+        write {
+            val state = core.setWait(item, count, book?.volume)
+            val chosen = state.work(item.key)
+            if (count > 0 && book != null && chosen != null) baseline(library, chosen.title.key, book.rows)
+            schedule(mangaApp, state)
+            widget(mangaApp, state)
+            state
+        }
+    }
+
     fun follow(by: Byline) {
         library.follow(by)
         people = library.following()
@@ -183,6 +247,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
             if (edit.watch && book != null) baseline(library, chosen, book.rows)
             if (!edit.watch) library.changes.edit().remove(chosen).remove("changed:$chosen").apply()
             schedule(mangaApp, updated)
+            widget(mangaApp, updated)
             updated
         }
     }
@@ -409,6 +474,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         buffSignedIn = signedIn
         viewModelScope.launch(Dispatchers.IO) { android.webkit.CookieManager.getInstance().flush() }
     }
+    var failedSession = ReadingSession.Normal
+        private set
     var failedStart = 0
         private set
     var failedRow by mutableStateOf<Row?>(null)
@@ -578,6 +645,8 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         search()
     }
 
+    private var rememberCard = true
+
     fun book(item: Title, resume: Mark? = null) {
         closeBook()
         if (resume != null && stored.any { it.title.key == item.key && it.chapter.number == resume.number && it.chapter.volume == resume.volume }) {
@@ -596,8 +665,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                     details = info
                     categories = categories + (item.key to info.category())
                     related = withContext(Dispatchers.IO) {
-                        library.remember(item, info)
-                        library.related(shelf!!, item)
+                        library.related(shelf!!, item, info)
                     }
                 } catch (_: Exception) { ensureActive() }
             }
@@ -630,9 +698,13 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 lengths = lengths + (item.key to final.rows.count { it.available })
                 measured = measured + item.key
                 if (work?.ratingOnly == false || excludeSplits) {
+                    val before = work
                     write {
                         val state = core.inspectBook(volume, emptyList())
-                        state.work(item.key)?.let { library.clearHidden(it, final, core.readThrough(volume)) }
+                        state.work(item.key)?.let {
+                            library.clearHidden(it, final, core.readThrough(volume))
+                            if (mangaApp.remind(before, it)) widget(mangaApp, state)
+                        }
                         state
                     }
                 }
@@ -649,6 +721,12 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     private fun Volume.snapshot() = Selection(this, rows(), unavailable())
 
     fun closeBook() {
+        val item = title
+        val info = details
+        if (rememberCard && item != null && info != null) {
+            viewModelScope.launch(Dispatchers.IO) { library.remember(item, info) }
+        }
+        rememberCard = true
         sitePage = null
         bookJob?.cancel()
         closeReader()
@@ -669,14 +747,26 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         opening = null
         failedSelection = null
         failedRow = null
-        if (reading != null) links.afterReading()
+        if (reading?.temporary == true) continuous = readingMode.continuous(title?.kind, work?.continuous)
+        if (reading?.temporary == false) links.afterReading()
         reading = null
     }
 
-    fun open(row: Row, choice: Int? = null, start: Int = 0, from: Selection? = selection, profile: Boolean = false) {
+    fun continueTrial() {
+        val r = reading?.takeIf { it.session == ReadingSession.Trial } ?: return
+        if (opening != null) return
+        rememberCard = true
+        reading = r.copy(session = ReadingSession.Normal)
+        save()
+    }
+
+    fun open(row: Row, choice: Int? = null, start: Int = 0, from: Selection? = selection, profile: Boolean = false,
+        session: ReadingSession = reading?.session ?: ReadingSession.Normal) {
         val s = from ?: return
+        rememberCard = session == ReadingSession.Normal
+        failedSession = session
         val selected = choice ?: if (s.offline) null else options.preferred(row)
-        val startAt = if (mark?.matches(row) == true && mark?.page == start) work?.offset ?: 0f else 0f
+        val startAt = if (session == ReadingSession.Normal && mark?.matches(row) == true && mark?.page == start) work?.offset ?: 0f else 0f
         val local = stored.firstOrNull { it.title.key == title?.key && it.id == row.id }
         val savedChoice = local?.let { file -> row.choices.find {
             it.site == file.chapter.site && (selected == null || selected == it.index) &&
@@ -741,7 +831,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 }
                 val page = if (start < 0) pages.urls.lastIndex else start.coerceAtMost(pages.urls.lastIndex)
                 val last = reading
-                if (last != null && last.page == last.pages.urls.lastIndex && last.row.index < row.index && library.enabled("clean")) {
+                if (session == ReadingSession.Normal && last != null && last.page == last.pages.urls.lastIndex && last.row.index < row.index && library.enabled("clean")) {
                     val finished = stored.filter { it.title.key == title?.key && it.id == last.row.id }
                     if (finished.isNotEmpty()) remove(finished)
                 }
@@ -749,7 +839,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
                 prefetch?.cancel()
                 prefetch = null
                 warmTarget = null
-                reading = Reading(s, row, pages, page, privatePage, startAt)
+                reading = Reading(s, row, pages, page, privatePage, startAt, session)
                 save()
             } catch (e: Exception) {
                 ensureActive()
@@ -789,11 +879,11 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
         if (opening != null || r.page != index || kotlin.math.abs(r.fraction - fraction) < .0002f) return
         reading = r.copy(fraction = fraction)
         offsetJob?.cancel()
-        offsetJob = viewModelScope.launch { delay(600); save() }
+        if (!r.temporary) offsetJob = viewModelScope.launch { delay(600); save() }
     }
 
     fun warm(r: Reading) {
-        if (r.privatePage || economy || r.selection.offline || !mangaApp.canPrefetch()) return
+        if (r.temporary || r.privatePage || economy || r.selection.offline || !mangaApp.canPrefetch()) return
         val s = selection ?: r.selection
         val row = s.adjacent(r.row, 1, excludeSplits) ?: return
         if (warmTarget?.first === s || !row.available) return
@@ -846,7 +936,7 @@ class MangaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun save(pin: Boolean = false) {
-        val r = reading ?: return
+        val r = reading?.takeUnless { it.temporary } ?: return
         val key = workKey
         val tags = details?.let { it.genres + it.tags }.orEmpty()
         val describe = work?.tags.isNullOrEmpty() && tags.isNotEmpty() && !r.selection.offline

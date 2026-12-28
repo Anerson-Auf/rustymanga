@@ -93,7 +93,7 @@ class CatalogTest {
         val catalog = uniffi.rustymanga_mobile.Title("mangalib", "catalog", "Находка", null, null, "", null, null, null)
         fun work(name: String, english: String) = uniffi.rustymanga_mobile.WorkInfo(
             catalog.copy(slug = english, name = name, english = english), emptyList(), "Прочитано",
-            emptyList(), false, emptyList(), 0, emptyList(), 0f, 0L, null, null, false, false, false)
+            emptyList(), false, emptyList(), 0, emptyList(), 0f, 0L, null, null, false, false, false, 0)
         val choice = CatalogChoice(CatalogTerm("Боевик", false), false)
         val results = listOf(catalog)
         ui.runOnIdle {

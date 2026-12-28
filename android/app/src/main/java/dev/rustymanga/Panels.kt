@@ -62,7 +62,7 @@ fun Thumbnail(m: MangaModel, r: Reading, page: Int, crop: Boolean, content: @Com
         try {
             if (!crop) delay(200)
             image = withContext(Dispatchers.IO) {
-                val d = app.pages.open(url, r.pages.referer, r.privatePage)
+                val d = app.pages.open(url, r.pages.referer, r.privatePage, r.temporary)
                 try {
                     app.pages.decode.withPermit {
                         val h = min(d.height, d.width * 2)

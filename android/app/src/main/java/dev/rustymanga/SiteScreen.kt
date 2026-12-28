@@ -99,7 +99,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
             m.updateBuffSession(state)
             if (state && (login && page.row != null || seenGuest && (login || page.row != null))) {
                 close()
-                if (page.row != null) m.open(page.row, page.edition, page.start, page.selection, profile = true)
+                if (page.row != null) m.open(page.row, page.edition, page.start, page.selection, profile = true, session = page.session)
                 else m.issue = tr(R.string.signed_in_to_mangabuff)
             }
         }
@@ -122,7 +122,7 @@ fun SiteScreen(m: MangaModel, page: SitePage) {
                     scope.launch {
                         try {
                             val pages = view.collect(page)
-                            m.reading = Reading(page.selection, page.row, pages, 0, privatePage = true)
+                            m.reading = Reading(page.selection, page.row, pages, 0, privatePage = true, session = page.session)
                             m.save()
                             close()
                         } catch (_: Exception) {
