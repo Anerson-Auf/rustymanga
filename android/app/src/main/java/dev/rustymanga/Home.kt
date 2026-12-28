@@ -100,6 +100,10 @@ fun Home(m: MangaModel) {
                 }
             }
             if (home) {
+                if (!m.updates.busy && m.updates.release != null &&
+                    (m.updates.ready != null || !m.updates.autoDownload)) {
+                    item(span = full, key = "app-update") { UpdateNotice(m.updates) }
+                }
                 if (recent.isNotEmpty()) item(span = full, key = "recent") {
                     key(recent.first().key) { ContinueShelf(m, recent) }
                 }

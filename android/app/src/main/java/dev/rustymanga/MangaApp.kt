@@ -6,8 +6,10 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import kotlinx.coroutines.MainScope
 
 class MangaApp : Application(), ImageLoaderFactory {
+    val updates by lazy { AppUpdates(this, MainScope()) }
     val core by lazy { uniffi.rustymanga_mobile.Mobile(filesDir.absolutePath) }
     val library by lazy { Library(this) }
     val vault by lazy { Vault(this) }

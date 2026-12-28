@@ -160,8 +160,14 @@
     <string name="included">"Included"</string>
     <string name="inherited_gestures">"App default · %1$s"</string>
     <string name="install">"Install"</string>
-    <string name="install_help">"Allow installs from RustyManga in Android settings, then confirm the update."</string>
-    <string name="installer_failed">"Installer did not open. Download the file again."</string>
+    <string name="install_help">"Allow installs from RustyManga in Android settings to continue."</string>
+    <string name="installer_failed">Could not install the update. Try again.</string>
+    <string name="automatic_updates">Automatic updates</string>
+    <string name="automatic_updates_help">Download verified releases on unmetered networks. Tap Install on Home when you’re ready.</string>
+    <string name="update_schedule_failed">Could not schedule updates. Try again.</string>
+    <string name="update_storage">Free up space on the device and try again.</string>
+    <string name="applying_update">Preparing installation…</string>
+    <string name="update_declined">Update canceled. You can install it later.</string>
     <string name="invalid_source_address">"Invalid source address"</string>
     <string name="labels">"Labels"</string>
     <string name="labels_comma_separated">"Labels, comma-separated"</string>

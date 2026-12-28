@@ -160,8 +160,14 @@
     <string name="included">"Включено"</string>
     <string name="inherited_gestures">"Как в приложении · %1$s"</string>
     <string name="install">"Установить"</string>
-    <string name="install_help">"Разрешите установку из RustyManga в настройках Android. Затем подтвердите обновление."</string>
-    <string name="installer_failed">"Установщик не открылся. Повторите загрузку."</string>
+    <string name="install_help">"Чтобы продолжить, разрешите установку из RustyManga в настройках Android."</string>
+    <string name="installer_failed">Не удалось установить обновление. Попробуйте ещё раз.</string>
+    <string name="automatic_updates">Автоматические обновления</string>
+    <string name="automatic_updates_help">Новые версии скачиваются и проверяются в безлимитной сети. Когда удобно, нажмите «Установить» на главной.</string>
+    <string name="update_schedule_failed">Не удалось запланировать обновления. Попробуйте ещё раз.</string>
+    <string name="update_storage">Освободите место на устройстве и повторите установку.</string>
+    <string name="applying_update">Подготовка к установке…</string>
+    <string name="update_declined">Установка отменена. Обновить приложение можно позже.</string>
     <string name="invalid_source_address">"Некорректный адрес источника"</string>
     <string name="labels">"Метки"</string>
     <string name="labels_comma_separated">"Метки через запятую"</string>
