@@ -127,6 +127,7 @@ impl Library {
         copy.accounts.clear();
         copy.collection.downloads.saved.clear();
         copy.collection.tabs.clear();
+        copy.collection.desktop_tabs.clear();
         copy.collection.tray = false;
         copy
     }

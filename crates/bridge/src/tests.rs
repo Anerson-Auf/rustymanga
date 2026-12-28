@@ -285,3 +285,21 @@ fn personal_rating_sync_is_independent_of_progress_and_remembers_removal() {
     assert!(phone.work(&item.id).unwrap().has_rating_record());
     assert_eq!(phone.interests().rated, 0);
 }
+
+#[test]
+fn desktop_tabs_do_not_create_reading_history_or_echo_from_phone() {
+    let item = book(1, 1).history[0].item();
+    let desktop = Snapshot::from_desktop(&Library::default(), vec![item.clone()]);
+    let mut server = Snapshot::default();
+    server.merge(&desktop, &Snapshot::default(), true);
+    let mut phone = Library::default();
+    let wire = Snapshot::decode(&serde_json::to_vec(&server).unwrap()).unwrap();
+    wire.apply(&mut phone);
+    assert_eq!(phone.collection.desktop_tabs[0].id, item.id);
+    assert!(phone.collection.works.is_empty() && phone.history.is_empty());
+    assert!(Snapshot::from_library(&phone).0.is_empty());
+    server.merge(&Snapshot::from_desktop(&book(1, 1), vec![]), &desktop, true);
+    server.apply(&mut phone);
+    assert!(phone.collection.desktop_tabs.is_empty());
+    assert_eq!(phone.history.len(), 1);
+}

@@ -1,5 +1,7 @@
 pub mod home;
 mod identity;
+mod reading;
+pub use reading::Opening;
 pub mod interests;
 pub mod picks;
 use crate::reader::{Book, Library, known_kind};
@@ -118,6 +120,10 @@ pub struct Work {
     #[serde(default)]
     pub unread: usize,
     #[serde(default)]
+    pub wait_for: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<Opening>,
+    #[serde(default)]
     pub last_page_count: usize,
     #[serde(default)]
     pub offset: f32,
@@ -129,6 +135,10 @@ pub struct Work {
 #[serde(default)]
 pub struct Collection {
     pub tabs: Vec<SavedTab>,
+    pub desktop_tabs: Vec<SearchResult>,
+    pub dismissed: Vec<SearchResult>,
+    dismissed_ids: Vec<(MangaId, Vec<MangaId>)>,
+    pub hide_dismissed: bool,
     pub works: Vec<Arc<Work>>,
     pub activity: BTreeMap<u64, u32>,
     #[serde(default = "default_keys")]
@@ -151,6 +161,10 @@ impl Default for Collection {
     fn default() -> Self {
         Self {
             tabs: vec![],
+            desktop_tabs: vec![],
+            dismissed: vec![],
+            dismissed_ids: vec![],
+            hide_dismissed: false,
             works: vec![],
             activity: BTreeMap::new(),
             keys: default_keys(),
@@ -399,6 +413,8 @@ impl Library {
                 checked: false,
                 fresh: vec![],
                 unread: 0,
+                wait_for: 0,
+                openings: vec![],
                 last_page_count: 0,
                 offset: 0.,
                 completed: false,
@@ -455,6 +471,7 @@ impl Library {
         // An unrelated catalogue failing its title search should not preserve stale
         // unread badges. A missing linked edition could still have a free version.
         let complete = !w.ids().any(|id| book.unavailable.contains(&id.source));
+        w.update_openings(book, &hidden, complete);
         if complete || unread > w.unread {
             w.unread = unread;
         }
@@ -479,6 +496,14 @@ impl Library {
         }
         if n > 0 {
             w.updated = now();
+        }
+        if w.waiting() {
+            if unread < w.wait_for {
+                return 0;
+            }
+            w.wait_for = 0;
+            w.updated = now();
+            return unread;
         }
         if initial { 0 } else { n }
     }

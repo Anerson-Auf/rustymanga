@@ -19,6 +19,10 @@ struct Record {
     work: Work,
     mark: Option<Bookmark>,
     pins: Vec<Bookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_tabs: Option<Vec<domain::SearchResult>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tabs_only: bool,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -36,6 +40,7 @@ impl Snapshot {
         for w in copy.collection.works {
             let mut work = (*w).clone();
             work.known.clear();
+            work.openings.clear();
             work.checked = false;
             work.fresh.clear();
             work.reader = None;
@@ -49,9 +54,42 @@ impl Snapshot {
                 .filter(|m| w.matches(&m.id))
                 .cloned()
                 .collect();
-            records.push(Record { work, mark, pins });
+            records.push(Record {
+                work,
+                mark,
+                pins,
+                desktop_tabs: None,
+                tabs_only: false,
+            });
         }
         Self(records)
+    }
+
+    pub fn from_desktop(lib: &Library, tabs: Vec<domain::SearchResult>) -> Self {
+        let mut snapshot = Self::from_library(lib);
+        snapshot.set_tabs(tabs);
+        snapshot
+    }
+
+    // Keep the existing array wire format. Only desktop publishes a tab list.
+    // An empty library may still have open cards; its carrier is never imported as a work.
+    fn set_tabs(&mut self, mut tabs: Vec<domain::SearchResult>) {
+        tabs.truncate(40);
+        if self.0.is_empty()
+            && let Some(item) = tabs.first()
+        {
+            let work = Library::default().work_mut(item).clone();
+            self.0.push(Record {
+                work,
+                mark: None,
+                pins: Vec::new(),
+                desktop_tabs: None,
+                tabs_only: true,
+            });
+        }
+        if let Some(first) = self.0.first_mut() {
+            first.desktop_tabs = Some(tabs);
+        }
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {
@@ -72,6 +110,12 @@ impl Snapshot {
     fn decode(data: &[u8]) -> io::Result<Self> {
         let value: Self = serde_json::from_slice(data)?;
         if value.0.len() > 10000
+            || value.0.iter().enumerate().any(|(i, r)| {
+                r.desktop_tabs
+                    .as_ref()
+                    .is_some_and(|tabs| i != 0 || tabs.len() > 40)
+                    || r.tabs_only && (i != 0 || r.desktop_tabs.is_none())
+            })
             || value.0.iter().any(|r| {
                 let invalid = |m: &Bookmark| !r.work.matches(&m.id) || m.page > 100000;
                 r.work.uid.is_empty()
@@ -93,7 +137,13 @@ impl Snapshot {
             .find(|r| r.work.matches(&item.item.id) || item.matches(&r.work.item.id))
     }
     pub fn apply(&self, lib: &mut Library) {
+        if let Some(tabs) = self.0.first().and_then(|r| r.desktop_tabs.as_ref()) {
+            lib.collection.desktop_tabs.clone_from(tabs);
+        }
         for r in &self.0 {
+            if r.tabs_only {
+                continue;
+            }
             for id in &r.work.excluded {
                 if lib.work(&r.work.item.id).is_some_and(|w| w.matches(id)) {
                     lib.detach(&r.work.item, id);
@@ -124,6 +174,7 @@ impl Snapshot {
             w.status = r.work.status;
             w.folders.clone_from(&r.work.folders);
             w.watch = r.work.watch;
+            w.wait_for = r.work.wait_for;
             w.offset = r.work.offset;
             if !same_chapter {
                 w.last_page_count = 0;
@@ -213,6 +264,19 @@ impl Snapshot {
     }
 
     pub fn merge(&mut self, incoming: &Snapshot, base: &Snapshot, authoritative: bool) {
+        let tabs = incoming
+            .0
+            .first()
+            .and_then(|r| r.desktop_tabs.clone())
+            .or_else(|| self.0.first_mut().and_then(|r| r.desktop_tabs.take()));
+        self.0.retain(|r| !r.tabs_only);
+        self.merge_works(incoming, base, authoritative);
+        if let Some(tabs) = tabs {
+            self.set_tabs(tabs);
+        }
+    }
+
+    fn merge_works(&mut self, incoming: &Snapshot, base: &Snapshot, authoritative: bool) {
         let mut adjusted;
         let incoming = if self
             .0
@@ -228,10 +292,15 @@ impl Snapshot {
             incoming
         };
         for right in &incoming.0 {
+            if right.tabs_only {
+                continue;
+            }
             let Some(left) = self.0.iter_mut().find(|r| {
                 r.work.matches(&right.work.item.id) || right.work.matches(&r.work.item.id)
             }) else {
-                self.0.push(right.clone());
+                let mut record = right.clone();
+                record.desktop_tabs = None;
+                self.0.push(record);
                 continue;
             };
             left.work.fill_cover(&right.work.item);
@@ -279,6 +348,9 @@ impl Snapshot {
                 if left.work.status == before.work.status {
                     left.work.status = right.work.status;
                 }
+                if left.work.wait_for == before.work.wait_for {
+                    left.work.wait_for = right.work.wait_for;
+                }
                 if left.work.watch == before.work.watch {
                     left.work.watch = right.work.watch;
                 }
@@ -288,6 +360,7 @@ impl Snapshot {
                 left.pins
                     .retain(|p| !has_pin(&before.pins, p) || has_pin(&right.pins, p));
             } else if !authoritative {
+                left.work.wait_for = left.work.wait_for.max(right.work.wait_for);
                 left.work.watch |= right.work.watch;
                 if right.work.last_read > local.0 {
                     left.work.status = right.work.status;

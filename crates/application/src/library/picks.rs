@@ -108,7 +108,8 @@ impl Library {
                 .works
                 .iter()
                 .filter(|w| {
-                    self.filters.allows(w.item.kind.as_ref())
+                    !w.waiting()
+                        && self.filters.allows(w.item.kind.as_ref())
                         && match block {
                             Block::Resume => {
                                 w.status == Status::Reading
@@ -142,6 +143,7 @@ impl Library {
                 .iter()
                 .filter(|(b, item)| {
                     *b == block
+                        && !self.dismissed(item)
                         && self.filters.allows(item.kind.as_ref())
                         && self.work(&item.id).is_none_or(Work::rating_only)
                 })

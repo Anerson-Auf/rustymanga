@@ -220,7 +220,10 @@ impl Library {
     }
 
     pub fn unread_interest(&self, item: &SearchResult) -> bool {
-        if !self.filters.allows(item.kind.as_ref()) || self.find(&item.id).is_some() {
+        if !self.filters.allows(item.kind.as_ref())
+            || self.find(&item.id).is_some()
+            || self.dismissed(item)
+        {
             return false;
         }
         !self.collection.works.iter().any(|w| {

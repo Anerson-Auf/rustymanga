@@ -21,7 +21,7 @@ pub(crate) fn compatible(a: &SearchResult, b: &SearchResult) -> bool {
 }
 
 // A bare one-word title is weak evidence for merging personal data.
-fn same_title(a: &SearchResult, b: &SearchResult) -> bool {
+pub(super) fn same_title(a: &SearchResult, b: &SearchResult) -> bool {
     equivalent(a, b)
         && compatible(a, b)
         && (a.title.split_whitespace().nth(1).is_some()
@@ -77,6 +77,10 @@ impl Work {
             self.priority = other.priority.clone();
         }
         self.watch |= other.watch;
+        self.wait_for = self.wait_for.max(other.wait_for);
+        if self.openings.is_empty() {
+            self.openings.clone_from(&other.openings);
+        }
         self.checked |= other.checked;
         self.completed |= other.completed;
         self.updated = self.updated.max(other.updated);
